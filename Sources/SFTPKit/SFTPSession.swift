@@ -17,7 +17,7 @@ public actor SFTPSession {
     nonisolated(unsafe) var session: OpaquePointer?
     nonisolated(unsafe) var sftp: OpaquePointer?
     var sock: Int32 = -1
-    var recordedTypes: [String] = []
+    var hostHasRecordedKeys = false
 
     public init(config: SFTPConfig) { self.config = config }
 
@@ -40,8 +40,9 @@ public actor SFTPSession {
         let known: KnownHosts
         do { known = try KnownHosts(session: s, path: config.knownHostsPath) } catch { teardown(); throw error }
         defer { known.free() }
-        recordedTypes = known.recordedKeyTypes(host: config.host, port: config.port)
-        if let pref = KnownHosts.hostKeyPreference(recorded: recordedTypes) {
+        let recorded = known.recordedKeyTypes(host: config.host, port: config.port)
+        hostHasRecordedKeys = recorded.hasEntries
+        if let pref = KnownHosts.hostKeyPreference(recorded: recorded.names) {
             _ = libssh2_session_method_pref(s, LIBSSH2_METHOD_HOSTKEY, pref)
         }
         do {
@@ -110,7 +111,7 @@ public actor SFTPSession {
         case .notFound:
             // Keys are recorded for this host but none matches what the server offered: treat as changed,
             // never as a new host, or a man in the middle could offer a different key type.
-            if !recordedTypes.isEmpty { throw SFTPError.hostKeyChanged(info) }
+            if hostHasRecordedKeys { throw SFTPError.hostKeyChanged(info) }
             guard let prompter = config.prompter else { throw SFTPError.hostKeyRejected(info) }
             switch await prompter.decide(for: info) {
             case .reject: throw SFTPError.hostKeyRejected(info)

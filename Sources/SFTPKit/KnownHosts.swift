@@ -69,7 +69,7 @@ extension KnownHosts {
     /// matching (plain, "[host]:port", hashed, tabs, wildcards) by replaying each loaded entry's key
     /// against the host, so there is one source of truth and no second parser to disagree with it.
     /// This lets us negotiate a key type we can compare, so a changed key is a mismatch, not "unknown".
-    func recordedKeyTypes(host: String, port: Int) -> [String] {
+    func recordedKeyTypes(host: String, port: Int) -> (names: [String], hasEntries: Bool) {
         let p: Int32 = port == 22 ? -1 : Int32(port)
         var names: [String] = []
         var prev: UnsafeMutablePointer<libssh2_knownhost>? = nil
@@ -86,7 +86,19 @@ extension KnownHosts {
             let n = KnownHosts.methodNames(forKeyBits: bits)
             for m in n where !names.contains(m) { names.append(m) }
         }
-        return names
+        return (names, hostHasAnyEntry(host: host, port: port))
+    }
+
+    /// True when ANY entry matches this host, whatever its key type, including types libssh2 cannot
+    /// parse (they load as "unknown") and ones we cannot negotiate (DSS). Relies on libssh2's rule that a
+    /// check with no key type matches every entry of the host, so a probe key that equals nothing comes
+    /// back MISMATCH when the host is on record and NOTFOUND when it is not.
+    func hostHasAnyEntry(host: String, port: Int) -> Bool {
+        let p: Int32 = port == 22 ? -1 : Int32(port)
+        let probe = "macscp-probe-key-that-matches-nothing"
+        let rc = libssh2_knownhost_checkp(handle, host, p, probe, probe.utf8.count,
+                                          LIBSSH2_KNOWNHOST_TYPE_PLAIN | LIBSSH2_KNOWNHOST_KEYENC_BASE64, nil)
+        return rc == LIBSSH2_KNOWNHOST_CHECK_MISMATCH
     }
 
     private static func methodNames(forKeyBits bits: Int32) -> [String] {

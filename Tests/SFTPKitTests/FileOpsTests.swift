@@ -136,4 +136,9 @@ extension SFTPSession {
         await s.disconnect()
         await #expect(throws: SFTPError.notConnected) { _ = try await s.list(".") }
     }
+
+    @Test func unsafeEntryNamesAreRejected() {
+        for bad in ["", ".", "..", "../x", "a/b", "/abs", "nul\0byte"] { #expect(!SFTPSession.isSafeEntryName(bad), "\(bad.debugDescription)") }
+        for good in ["a", "résumé 🙂.txt", ".hidden", "..x", "x.."] { #expect(SFTPSession.isSafeEntryName(good), "\(good)") }
+    }
 }

@@ -89,9 +89,18 @@ extension SFTPSession {
             if n < 0 { throw failure(path) }
             let name = String(decoding: buf.prefix(Int(n)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
             if name == "." || name == ".." { continue }
+            guard SFTPSession.isSafeEntryName(name) else {
+                throw SFTPError.local("server returned an unsafe file name in \(path)")
+            }
             result.append(SFTPSession.entry(name: name, attrs))
         }
         return result
+    }
+
+    /// A directory entry name must be a single path component. A hostile server could otherwise send
+    /// "../../x" and steer later operations (such as recursive delete) outside the listed directory.
+    static func isSafeEntryName(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\0")
     }
 
     public func exists(_ path: String) throws -> Bool {
@@ -166,10 +175,19 @@ extension SFTPSession {
     }
 
     /// Deletes a file, symlink or directory tree. Symlinks are removed, never followed.
+    ///
+    /// Limit: SFTP v3 has no way to open a directory by handle without following links, so the check
+    /// "is this a real directory" and the listing are two requests. The path is re-checked after the
+    /// listing and the delete aborts if it changed, which narrows the window but cannot close it. Do not
+    /// run this on directories that other users can write to. DEFER(M1-rmrf-race)
     public func removeRecursive(_ path: String) throws {
         let info = try lstat(path)
         guard info.isDirectory else { try remove(path); return }
-        for child in try list(path) {
+        let children = try list(path)
+        guard let again = try? lstat(path), again.isDirectory, !again.isSymlink else {
+            throw SFTPError.local("\(path) changed while being deleted; aborting")
+        }
+        for child in children {
             try removeRecursive(path.hasSuffix("/") ? path + child.name : path + "/" + child.name)
         }
         try rmdir(path)

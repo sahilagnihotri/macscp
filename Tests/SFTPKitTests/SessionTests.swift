@@ -117,4 +117,16 @@ import CommonCrypto
             #expect(try String(contentsOfFile: kh, encoding: .utf8).split(separator: "\n").count == 1)
         }
     }
+
+    /// A host whose only recorded key is a type we cannot negotiate (DSS) is still a KNOWN host: any key
+    /// we are offered is a change, never a new host to trust.
+    @Test func hostWithOnlyUnnegotiableRecordedKeyIsNeverTreatedAsNew() async throws {
+        let kh = TestServer.tempKnownHosts()
+        try FileManager.default.createDirectory(atPath: (kh as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try "[127.0.0.1]:2222 ssh-dss AAAAB3NzaC1kc3MAAAAAAAAA\n".write(toFile: kh, atomically: true, encoding: .utf8)
+        let s = SFTPSession(config: TestServer.config(knownHosts: kh, prompter: TestServer.TrustAll()))
+        do { try await s.connect(); Issue.record("must not trust a host that has a recorded key of another type") }
+        catch SFTPError.hostKeyChanged { }
+        #expect(try String(contentsOfFile: kh, encoding: .utf8).split(separator: "\n").count == 1)
+    }
 }
