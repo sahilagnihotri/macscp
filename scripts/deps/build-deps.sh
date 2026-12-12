@@ -40,4 +40,6 @@ cmake -S "$BUILD/libssh2-1.11.1" -B "$BUILD/libssh2-build" \
   -DENABLE_ZLIB_COMPRESSION=OFF
 cmake --build "$BUILD/libssh2-build" -j"$JOBS"
 cmake --install "$BUILD/libssh2-build"
+mkdir -p "$ROOT/Sources/CSSH/include"
+cp "$PREFIX/include/"{libssh2.h,libssh2_sftp.h,libssh2_publickey.h} "$ROOT/Sources/CSSH/include/"
 echo "built: $(ls "$PREFIX/lib"/*.a | tr '\n' ' ')"

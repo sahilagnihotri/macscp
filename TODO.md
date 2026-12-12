@@ -14,9 +14,10 @@ Design approved (docs/superpowers/specs/2026-12-12-macscp-design.md). Plan: docu
 - [ ] S3 CI job that re-downloads both upstream archives and confirms they match the vendored bytes.
 
 ## P0
+- [ ] M1.1 SFTPSession actor (next). M0.3 and M0.4 done: CSSH target links vendored libssh2, real connection test green in debug and release and seen failing with server down (see Fixed.md).
+- [ ] T1 scripts/test.sh no longer runs in the sandbox (script exclusions removed on purpose). Run `swift test --disable-sandbox` bare, start the server with `docker start macscp-test-sftp` or `scripts/test/sftp-server.sh start` outside the sandbox.
+- [ ] T2 libssh2_sftp_open_ex returned nil once with literal args, then worked with an explicit UInt32 length. Cause not established; revisit when writing SFTPKit listing (M1.4).
 - [x] M0.2 skeleton built and `scripts/test.sh` green in debug and release (4 placeholder tests, 0 skipped; they only prove targets load).
-- [ ] M0.3 SPIKE, partly done: sources vendored in Vendor/archives (libssh2 1.11.1, OpenSSL 3.5.10 trimmed, 9 MB) and `scripts/deps/build-deps.sh` builds static arm64 libs offline in ~22 s; C smoke test links and creates a session. Remaining: `CSSH` SwiftPM system-library target + Swift test (blocked by B2), real connection test (needs M0.4), GPG verification of libssh2 .asc (hash currently trust-on-first-fetch, DEFER(M0.3-gpg)), x86_64 slice if wanted (DEFER(M0.3-x86)).
-- [ ] M0.4 Disposable OpenSSH test server: scripts/test/sftp-server.sh + Dockerfile written, syntax checked only. NOT yet run (Docker blocked in sandbox). Verify: `scripts/test/sftp-server.sh start`, then `sftp -P 2222 tester@127.0.0.1`.
 - [ ] M1 SFTPKit (session, auth, known_hosts, listing, streams, file ops, integration suite)
 - [ ] M2 FileSource and transfer engine
 - [ ] M3 Site store, Keychain, ssh_config import

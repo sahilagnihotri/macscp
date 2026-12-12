@@ -1,5 +1,9 @@
 // swift-tools-version:6.0
 import PackageDescription
+import Foundation
+
+let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().path
+let prefixLib = root + "/Vendor/prefix/lib"
 
 let package = Package(
     name: "MacSCP",
@@ -9,7 +13,14 @@ let package = Package(
         .executable(name: "MacSCP", targets: ["MacSCP"]),
     ],
     targets: [
-        .target(name: "SFTPKit"),
+        .target(
+            name: "CSSH",
+            publicHeadersPath: "include",
+            linkerSettings: [
+                .unsafeFlags(["-L" + prefixLib]),
+                .linkedLibrary("ssh2"), .linkedLibrary("ssl"), .linkedLibrary("crypto"),
+            ]),
+        .target(name: "SFTPKit", dependencies: ["CSSH"]),
         .target(name: "FileSystemKit", dependencies: ["SFTPKit"]),
         .target(name: "TransferKit", dependencies: ["FileSystemKit"]),
         .target(name: "SiteStore"),
