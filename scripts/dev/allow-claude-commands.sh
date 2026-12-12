@@ -1,5 +1,5 @@
 #!/bin/bash
-# Adds the build, test, docker and git commands to this project's Claude Code
+# Adds swift build/test, docker and git commands (NOT repo scripts: the agent can edit those, so excluding them would defeat the sandbox) to this project's Claude Code
 # sandbox.excludedCommands so they run outside the sandbox. Idempotent, keeps existing settings.
 # Run it yourself in a normal terminal, then restart the Claude Code session.
 set -euo pipefail
@@ -11,8 +11,7 @@ p = ".claude/settings.json"
 s = json.load(open(p)) if os.path.exists(p) else {}
 ex = s.setdefault("sandbox", {}).setdefault("excludedCommands", [])
 for c in ["swift build", "swift test", "docker",
-          "git init", "git add", "git commit", "git push",
-          "scripts/build.sh", "scripts/test.sh", "scripts/test/sftp-server.sh"]:
+          "git init", "git add", "git commit", "git push"]:
     if c not in ex:
         ex.append(c)
 json.dump(s, open(p, "w"), indent=2)
