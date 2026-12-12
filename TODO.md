@@ -16,7 +16,7 @@ Design approved (docs/superpowers/specs/2026-12-12-macscp-design.md). Plan: docu
 ## P0
 - [x] M0.2 skeleton written (Package.swift, 5 targets, 4 test targets, scripts/build.sh, scripts/test.sh) but NOT yet built or tested (see B2). Do not mark done until `scripts/test.sh` is green.
 - [ ] M0.3 SPIKE, partly done: sources vendored in Vendor/archives (libssh2 1.11.1, OpenSSL 3.5.10 trimmed, 9 MB) and `scripts/deps/build-deps.sh` builds static arm64 libs offline in ~22 s; C smoke test links and creates a session. Remaining: `CSSH` SwiftPM system-library target + Swift test (blocked by B2), real connection test (needs M0.4), GPG verification of libssh2 .asc (hash currently trust-on-first-fetch, DEFER(M0.3-gpg)), x86_64 slice if wanted (DEFER(M0.3-x86)).
-- [ ] M0.4 Disposable OpenSSH test server script
+- [ ] M0.4 Disposable OpenSSH test server: scripts/test/sftp-server.sh + Dockerfile written, syntax checked only. NOT yet run (Docker blocked in sandbox). Verify: `scripts/test/sftp-server.sh start`, then `sftp -P 2222 tester@127.0.0.1`.
 - [ ] M1 SFTPKit (session, auth, known_hosts, listing, streams, file ops, integration suite)
 - [ ] M2 FileSource and transfer engine
 - [ ] M3 Site store, Keychain, ssh_config import

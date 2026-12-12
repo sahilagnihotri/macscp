@@ -7,3 +7,4 @@ DerivedData/
 .claude/
 Vendor/prefix/
 Vendor/build/
+scripts/test/.keys/
