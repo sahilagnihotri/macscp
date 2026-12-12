@@ -4,5 +4,6 @@ build/
 DerivedData/
 *.xcodeproj
 .swiftpm/
-deps/
 .claude/
+Vendor/prefix/
+Vendor/build/

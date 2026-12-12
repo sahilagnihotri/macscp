@@ -1,0 +1,5 @@
+# Upstream: libssh2-1.11.1.tar.gz from libssh2.org (hash recorded at first fetch; GPG .asc not verified, see TODO).
+# Upstream: openssl-3.5.10.tar.gz sha256 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03 (matches published .sha256).
+# openssl-3.5.10-trimmed.tar.gz = upstream minus test/ fuzz/ demos/ doc/ (size only).
+d9ec76cbe34db98eec3539fe2c899d26b0c837cb3eb466a56b0f109cabf658f7  libssh2-1.11.1.tar.gz
+e4fb903c6e0621331a8fa5aed0b76addf194ed5c1a87b4e27a6e2ab9dad6ba68  openssl-3.5.10-trimmed.tar.gz
