@@ -212,4 +212,18 @@ final class Counter: @unchecked Sendable {
         #expect(mode == 0o644, "got \(String(mode, radix: 8))")
         await sc.cleanup(); l.cleanup()
     }
+
+    /// A hard link planted at the part path (to a file the user owns) must not be resumed into.
+    @Test func plantedLocalHardlinkAtPartPathIsNeverWrittenThrough() async throws {
+        let sc = try await Scratch.make(); let l = try LocalScratch.make()
+        let data = randomData(5000)
+        try await sc.session.upload(local: try l.write("src", data), to: sc.path("f"))
+        let victim = try l.write("victim", Data("precious".utf8))
+        let dst = l.url("dst")
+        #expect(Darwin.link(victim.path, dst.path + partSuffix) == 0, "test setup: hard link")
+        try await sc.session.download(remote: sc.path("f"), to: dst, resume: true)
+        #expect(try Data(contentsOf: victim) == Data("precious".utf8), "victim was written through the hard link")
+        #expect(try Data(contentsOf: dst) == data)
+        await sc.cleanup(); l.cleanup()
+    }
 }

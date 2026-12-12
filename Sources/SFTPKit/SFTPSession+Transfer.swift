@@ -7,10 +7,12 @@ public typealias TransferProgress = @Sendable (_ done: Int64, _ total: Int64) ->
 private let chunkSize = 64 * 1024
 public let partSuffix = ".macscp-part"
 
-/// Size of an existing part file, only if it is a regular file we own (never a symlink or someone else's).
+/// Size of an existing part file, only if it is a regular file we own with a single link (never a symlink,
+/// someone else's file, or a hard link that would also write into another file).
 private func resumableLocalSize(_ path: String) -> Int64? {
     var st = Darwin.stat()
-    guard Darwin.lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid() else { return nil }
+    guard Darwin.lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG,
+          st.st_uid == getuid(), st.st_nlink == 1 else { return nil }
     return Int64(st.st_size)
 }
 
@@ -20,7 +22,18 @@ private func resumableLocalSize(_ path: String) -> Int64? {
 private func openLocalPart(_ path: String, resumeAt offset: Int64) throws -> FileHandle {
     var fd: Int32
     if offset > 0 {
+        var before = Darwin.stat()
+        guard Darwin.lstat(path, &before) == 0 else { throw SFTPError.local("\(path) disappeared while resuming") }
         fd = Darwin.open(path, O_WRONLY | O_NOFOLLOW)
+        if fd >= 0 {
+            // Check the file we actually opened, not the path: same file as approved, still ours, one link.
+            var after = Darwin.stat()
+            guard Darwin.fstat(fd, &after) == 0, (after.st_mode & S_IFMT) == S_IFREG, after.st_uid == getuid(),
+                  after.st_nlink == 1, after.st_dev == before.st_dev, after.st_ino == before.st_ino else {
+                Darwin.close(fd)
+                throw SFTPError.local("\(path) changed while resuming; aborting")
+            }
+        }
     } else {
         var st = Darwin.stat()
         if Darwin.lstat(path, &st) == 0, Darwin.unlink(path) != 0 {
