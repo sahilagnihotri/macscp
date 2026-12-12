@@ -169,4 +169,47 @@ final class Counter: @unchecked Sendable {
         #expect(try await sc.session.stat(sc.path("g")).modified != when)
         await sc.cleanup(); l.cleanup()
     }
+
+    /// A symlink planted at the predictable part path must never be written through, fresh or resumed.
+    @Test func plantedLocalSymlinkAtPartPathIsNeverFollowed() async throws {
+        let sc = try await Scratch.make(); let l = try LocalScratch.make()
+        let data = randomData(5000)
+        try await sc.session.upload(local: try l.write("src", data), to: sc.path("f"))
+        let victim = try l.write("victim", Data("precious".utf8))
+        for resume in [false, true] {
+            let dst = l.url("dst-\(resume)")
+            try FileManager.default.createSymbolicLink(atPath: dst.path + partSuffix, withDestinationPath: victim.path)
+            try await sc.session.download(remote: sc.path("f"), to: dst, resume: resume)
+            #expect(try Data(contentsOf: victim) == Data("precious".utf8), "victim was written through the symlink (resume=\(resume))")
+            #expect(try Data(contentsOf: dst) == data)
+        }
+        await sc.cleanup(); l.cleanup()
+    }
+
+    @Test func plantedRemoteSymlinkAtPartPathIsNeverFollowed() async throws {
+        let sc = try await Scratch.make(); let l = try LocalScratch.make()
+        let data = randomData(5000)
+        let src = try l.write("src", data)
+        try await sc.session.upload(local: try l.write("victim-src", Data("precious".utf8)), to: sc.path("victim"))
+        for (i, resume) in [false, true].enumerated() {
+            let target = sc.path("g\(i)")
+            try await sc.session.symlink(target: sc.path("victim"), at: target + partSuffix)
+            try await sc.session.upload(local: src, to: target, resume: resume)
+            try await sc.session.download(remote: sc.path("victim"), to: l.url("victim-back-\(i)"))
+            #expect(try Data(contentsOf: l.url("victim-back-\(i)")) == Data("precious".utf8), "remote victim written through symlink (resume=\(resume))")
+            try await sc.session.download(remote: target, to: l.url("g-back-\(i)"))
+            #expect(try Data(contentsOf: l.url("g-back-\(i)")) == data)
+        }
+        await sc.cleanup(); l.cleanup()
+    }
+
+    @Test func downloadedFileIsNotLeftPrivateOnly() async throws {
+        let sc = try await Scratch.make(); let l = try LocalScratch.make()
+        try await sc.session.upload(local: try l.write("src", randomData(100)), to: sc.path("f"))
+        try await sc.session.chmod(sc.path("f"), mode: 0o644)
+        try await sc.session.download(remote: sc.path("f"), to: l.url("out"))
+        let mode = (try FileManager.default.attributesOfItem(atPath: l.url("out").path)[.posixPermissions] as! NSNumber).intValue
+        #expect(mode == 0o644, "got \(String(mode, radix: 8))")
+        await sc.cleanup(); l.cleanup()
+    }
 }

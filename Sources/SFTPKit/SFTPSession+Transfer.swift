@@ -7,6 +7,36 @@ public typealias TransferProgress = @Sendable (_ done: Int64, _ total: Int64) ->
 private let chunkSize = 64 * 1024
 public let partSuffix = ".macscp-part"
 
+/// Size of an existing part file, only if it is a regular file we own (never a symlink or someone else's).
+private func resumableLocalSize(_ path: String) -> Int64? {
+    var st = Darwin.stat()
+    guard Darwin.lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid() else { return nil }
+    return Int64(st.st_size)
+}
+
+/// Opens the local part file without ever following a symlink. A fresh transfer removes whatever is at the
+/// path first (unlink removes a planted symlink itself, never its target) and creates the file exclusively,
+/// private to the owner. A resume reopens only the regular file that `resumableLocalSize` approved.
+private func openLocalPart(_ path: String, resumeAt offset: Int64) throws -> FileHandle {
+    var fd: Int32
+    if offset > 0 {
+        fd = Darwin.open(path, O_WRONLY | O_NOFOLLOW)
+    } else {
+        var st = Darwin.stat()
+        if Darwin.lstat(path, &st) == 0, Darwin.unlink(path) != 0 {
+            throw SFTPError.local("cannot replace \(path): \(String(cString: strerror(errno)))")
+        }
+        fd = Darwin.open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+    }
+    guard fd >= 0 else { throw SFTPError.local("cannot open \(path): \(String(cString: strerror(errno)))") }
+    let h = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    do {
+        try h.truncate(atOffset: UInt64(offset))
+        try h.seek(toOffset: UInt64(offset))
+    } catch { throw SFTPError.local("cannot position \(path): \(error.localizedDescription)") }
+    return h
+}
+
 extension SFTPSession {
     /// Downloads `remote` to `local`.
     ///
@@ -23,22 +53,15 @@ extension SFTPSession {
         let fm = FileManager.default
 
         var offset: Int64 = 0
-        if resume, let n = (try? fm.attributesOfItem(atPath: part))?[.size] as? NSNumber {
-            offset = n.int64Value
-            if offset > total { offset = 0 }
+        if resume, let size = resumableLocalSize(part) {
+            offset = size > total ? 0 : size
         }
         guard let h = libssh2_sftp_open_ex(ch, remote, UInt32(remote.utf8.count), UInt(LIBSSH2_FXF_READ), 0, LIBSSH2_SFTP_OPENFILE) else {
             throw failure(remote)
         }
         defer { libssh2_sftp_close_handle(h) }
 
-        let out: FileHandle
-        do {
-            if offset == 0 { fm.createFile(atPath: part, contents: nil) }
-            out = try FileHandle(forWritingTo: URL(fileURLWithPath: part))
-            try out.truncate(atOffset: UInt64(offset))
-            try out.seek(toOffset: UInt64(offset))
-        } catch { throw SFTPError.local("cannot open \(part): \(error.localizedDescription)") }
+        let out = try openLocalPart(part, resumeAt: offset)
 
         var done = offset
         libssh2_sftp_seek64(h, UInt64(offset))
@@ -55,6 +78,9 @@ extension SFTPSession {
             guard done == total else {
                 throw SFTPError.local("short read for \(remote): got \(done) of \(total) bytes")
             }
+            // The part file is private while in flight; give the finished file the remote mode,
+            // never writable by group or other, and always usable by us.
+            fchmod(out.fileDescriptor, mode_t((info.permissions & 0o755) | 0o600))
             try out.close()
         } catch {
             try? out.close()
@@ -89,18 +115,33 @@ extension SFTPSession {
         let part = remote + partSuffix
 
         var offset: Int64 = 0
-        if resume, let e = try? lstat(part), e.isRegularFile {
+        if resume, let e = try? lstat(part), e.isRegularFile {   // lstat: a symlink is not a regular file
             offset = Int64(e.size)
             if offset > total { offset = 0 }
         }
         var flags = UInt(LIBSSH2_FXF_WRITE | LIBSSH2_FXF_CREAT)
-        if offset == 0 { flags |= UInt(LIBSSH2_FXF_TRUNC) }
+        if offset == 0 {
+            // Fresh start: remove whatever sits at the part path (unlink never follows a symlink) and
+            // create it exclusively, so a planted link cannot redirect the write.
+            if (try? lstat(part)) != nil { try remove(part) }
+            flags |= UInt(LIBSSH2_FXF_EXCL)
+        }
         // The part file is private while in flight; the real mode is applied when it is complete.
         guard let h = libssh2_sftp_open_ex(ch, part, UInt32(part.utf8.count), flags, 0o600, LIBSSH2_SFTP_OPENFILE) else {
             throw failure(part)
         }
         var closed = false
         defer { if !closed { libssh2_sftp_close_handle(h) } }
+        if offset > 0 {
+            // Re-check on the open handle. SFTP v3 cannot refuse symlinks at open time, so this narrows the
+            // window (the file must still be regular and the size we resumed from). DEFER(M1-part-race)
+            var opened = LIBSSH2_SFTP_ATTRIBUTES()
+            guard libssh2_sftp_fstat_ex(h, &opened, 0) == 0 else { throw failure(part) }
+            guard opened.flags & UInt(LIBSSH2_SFTP_ATTR_PERMISSIONS) != 0, opened.permissions & 0o170000 == 0o100000,
+                  Int64(opened.filesize) == offset else {
+                throw SFTPError.local("\(part) changed while resuming; aborting")
+            }
+        }
 
         let input: FileHandle
         do {
@@ -128,26 +169,21 @@ extension SFTPSession {
             }
             done += Int64(chunk.count)
         }
+        // Set the final mode and time on the open handle, not by path.
+        var fin = LIBSSH2_SFTP_ATTRIBUTES()
+        fin.flags = UInt(LIBSSH2_SFTP_ATTR_PERMISSIONS)
+        fin.permissions = UInt(finalMode & 0o7777)
+        if preserveTimestamp, let mtime {
+            fin.flags |= UInt(LIBSSH2_SFTP_ATTR_ACMODTIME)
+            fin.atime = UInt(mtime.timeIntervalSince1970); fin.mtime = UInt(mtime.timeIntervalSince1970)
+        }
+        guard libssh2_sftp_fstat_ex(h, &fin, 1) == 0 else { throw failure(part) }
         closed = true
         guard libssh2_sftp_close_handle(h) == 0 else { throw failure(part) }
         _ = progress?(done, total)
 
-        try setAttributes(part, mode: finalMode, mtime: preserveTimestamp ? mtime : nil)
         if try exists(remote) { try remove(remote) }
         try rename(part, to: remote)
-    }
-
-    func setAttributes(_ path: String, mode: UInt32?, mtime: Date?) throws {
-        let ch = try channel()
-        var a = LIBSSH2_SFTP_ATTRIBUTES()
-        if let mode { a.flags |= UInt(LIBSSH2_SFTP_ATTR_PERMISSIONS); a.permissions = UInt(mode & 0o7777) }
-        if let mtime {
-            a.flags |= UInt(LIBSSH2_SFTP_ATTR_ACMODTIME)
-            a.atime = UInt(mtime.timeIntervalSince1970); a.mtime = UInt(mtime.timeIntervalSince1970)
-        }
-        guard libssh2_sftp_stat_ex(ch, path, UInt32(path.utf8.count), LIBSSH2_SFTP_SETSTAT, &a) == 0 else {
-            throw failure(path)
-        }
     }
 
     /// Raw socket, so tests can cut the connection from inside a progress callback.
