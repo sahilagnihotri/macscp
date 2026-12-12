@@ -1,5 +1,4 @@
 import Foundation
-import CommonCrypto
 import CSSH
 
 enum KnownHostsResult { case match, mismatch, notFound }
@@ -66,50 +65,45 @@ struct KnownHosts {
 }
 
 extension KnownHosts {
-    /// Key algorithms already recorded for this host in an OpenSSH known_hosts file, in file order.
-    /// Used to negotiate a type we can compare, so a changed key is a mismatch and not "unknown".
-    /// Understands plain, "[host]:port" and hashed (|1|salt|hash) entries.
-    static func recordedKeyTypes(path: String, host: String, port: Int) -> [String] {
-        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
-        let name = port == 22 ? host : "[\(host)]:\(port)"
-        var found: [String] = []
-        for rawLine in text.split(whereSeparator: \.isNewline) {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
-            if line.isEmpty || line.hasPrefix("#") { continue }
-            var fields = line.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
-            if fields.first?.hasPrefix("@") == true { fields.removeFirst() }
-            guard fields.count >= 3 else { continue }
-            let matches = fields[0].split(separator: ",").contains { pattern in
-                let p = String(pattern)
-                if p.hasPrefix("|1|") {
-                    let parts = p.split(separator: "|", omittingEmptySubsequences: true)
-                    guard parts.count == 3, let salt = Data(base64Encoded: String(parts[1])) else { return false }
-                    return hmacSHA1(key: salt, message: Data(name.utf8)).base64EncodedString() == String(parts[2])
-                }
-                return p == name
-            }
-            if matches, !found.contains(fields[1]) { found.append(fields[1]) }
+    /// Key algorithms libssh2 itself has on record for this host, in file order. Uses libssh2's own
+    /// matching (plain, "[host]:port", hashed, tabs, wildcards) by replaying each loaded entry's key
+    /// against the host, so there is one source of truth and no second parser to disagree with it.
+    /// This lets us negotiate a key type we can compare, so a changed key is a mismatch, not "unknown".
+    func recordedKeyTypes(host: String, port: Int) -> [String] {
+        let p: Int32 = port == 22 ? -1 : Int32(port)
+        var names: [String] = []
+        var prev: UnsafeMutablePointer<libssh2_knownhost>? = nil
+        while true {
+            var store: UnsafeMutablePointer<libssh2_knownhost>? = nil
+            if libssh2_knownhost_get(handle, &store, prev) != 0 { break }
+            guard let e = store else { break }
+            prev = e
+            guard let key = e.pointee.key else { continue }
+            let bits = e.pointee.typemask & LIBSSH2_KNOWNHOST_KEY_MASK
+            let mask = LIBSSH2_KNOWNHOST_TYPE_PLAIN | LIBSSH2_KNOWNHOST_KEYENC_BASE64 | bits
+            let rc = libssh2_knownhost_checkp(handle, host, p, key, strlen(key), mask, nil)
+            guard rc == LIBSSH2_KNOWNHOST_CHECK_MATCH else { continue }
+            let n = KnownHosts.methodNames(forKeyBits: bits)
+            for m in n where !names.contains(m) { names.append(m) }
         }
-        return found
+        return names
     }
 
-    private static func hmacSHA1(key: Data, message: Data) -> Data {
-        var out = [UInt8](repeating: 0, count: Int(CC_SHA1_DIGEST_LENGTH))
-        key.withUnsafeBytes { k in
-            message.withUnsafeBytes { m in
-                CCHmac(CCHmacAlgorithm(kCCHmacAlgSHA1), k.baseAddress, key.count, m.baseAddress, message.count, &out)
-            }
+    private static func methodNames(forKeyBits bits: Int32) -> [String] {
+        switch bits {
+        case LIBSSH2_KNOWNHOST_KEY_SSHRSA: return ["rsa-sha2-512", "rsa-sha2-256", "ssh-rsa"]
+        case LIBSSH2_KNOWNHOST_KEY_ECDSA_256: return ["ecdsa-sha2-nistp256"]
+        case LIBSSH2_KNOWNHOST_KEY_ECDSA_384: return ["ecdsa-sha2-nistp384"]
+        case LIBSSH2_KNOWNHOST_KEY_ECDSA_521: return ["ecdsa-sha2-nistp521"]
+        case LIBSSH2_KNOWNHOST_KEY_ED25519: return ["ssh-ed25519"]
+        default: return []
         }
-        return Data(out)
     }
 
-    /// libssh2 method names to prefer for the recorded key types, followed by every supported one.
+    /// libssh2 method list: recorded algorithms first, then every supported one. nil when none recorded.
     static func hostKeyPreference(recorded: [String]) -> String? {
         if recorded.isEmpty { return nil }
-        var order: [String] = []
-        for t in recorded {
-            order += (t == "ssh-rsa") ? ["rsa-sha2-512", "rsa-sha2-256", "ssh-rsa"] : [t]
-        }
+        var order = recorded
         let all = ["ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
                    "rsa-sha2-512", "rsa-sha2-256", "ssh-rsa"]
         for t in all where !order.contains(t) { order.append(t) }

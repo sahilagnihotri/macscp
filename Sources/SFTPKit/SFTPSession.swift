@@ -37,14 +37,17 @@ public actor SFTPSession {
         session = s
         libssh2_session_set_blocking(s, 1)
         libssh2_session_set_timeout(s, config.operationTimeoutMs)
-        recordedTypes = KnownHosts.recordedKeyTypes(path: config.knownHostsPath, host: config.host, port: config.port)
+        let known: KnownHosts
+        do { known = try KnownHosts(session: s, path: config.knownHostsPath) } catch { teardown(); throw error }
+        defer { known.free() }
+        recordedTypes = known.recordedKeyTypes(host: config.host, port: config.port)
         if let pref = KnownHosts.hostKeyPreference(recorded: recordedTypes) {
             _ = libssh2_session_method_pref(s, LIBSSH2_METHOD_HOSTKEY, pref)
         }
         do {
             let rc = libssh2_session_handshake(s, sock)
             guard rc == 0 else { throw SFTPError.handshakeFailed(lastMessage()) }
-            try await verifyHostKey()
+            try await verifyHostKey(known)
             try authenticate()
             guard let ch = libssh2_sftp_init(s) else {
                 throw SFTPError.connectionFailed("SFTP subsystem unavailable: \(lastMessage())")
@@ -83,7 +86,7 @@ public actor SFTPSession {
 
     // MARK: host key
 
-    private func verifyHostKey() async throws {
+    private func verifyHostKey(_ known: KnownHosts) async throws {
         guard let s = session else { throw SFTPError.notConnected }
         var len = 0
         var type: Int32 = 0
@@ -99,8 +102,6 @@ public actor SFTPSession {
         let info = HostKeyInfo(host: config.host, port: config.port,
                                keyType: SFTPSession.keyTypeName(type), fingerprint: fp, rawKey: key)
 
-        let known = try KnownHosts(session: s, path: config.knownHostsPath)
-        defer { known.free() }
         switch known.check(host: config.host, port: config.port, key: key, type: type) {
         case .match:
             return

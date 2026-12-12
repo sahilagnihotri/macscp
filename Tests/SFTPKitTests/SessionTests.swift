@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import CommonCrypto
 @testable import SFTPKit
 
 @Suite(.serialized) struct SessionTests {
@@ -94,5 +95,26 @@ import Foundation
         catch SFTPError.hostKeyChanged { }
         let after = try String(contentsOfFile: kh, encoding: .utf8)
         #expect(after.contains(other) && after.split(separator: "\n").count == 1, "known_hosts must not be rewritten")
+    }
+
+    /// Regression for a parser differential: entries libssh2 understands but a naive parser would miss
+    /// (tab separated, hashed host) must still make a different key a CHANGED key, never an unknown host.
+    @Test func changedKeyIsCaughtForTabSeparatedAndHashedEntries() async throws {
+        let other = "AAAAC3NzaC1lZDI1NTE5AAAAIDE3cdvXzvId18/CjBjRTctD2Gm5oM28E4IAyE1U4IfO"
+        let salt = Data((0..<20).map { _ in UInt8.random(in: 0...255) })
+        var mac = [UInt8](repeating: 0, count: Int(CC_SHA1_DIGEST_LENGTH))
+        let name = "[127.0.0.1]:2222"
+        salt.withUnsafeBytes { k in Data(name.utf8).withUnsafeBytes { m in
+            CCHmac(CCHmacAlgorithm(kCCHmacAlgSHA1), k.baseAddress, salt.count, m.baseAddress, name.utf8.count, &mac) } }
+        let hashed = "|1|\(salt.base64EncodedString())|\(Data(mac).base64EncodedString())"
+        for line in ["[127.0.0.1]:2222\tssh-ed25519\t\(other)", "\(hashed) ssh-ed25519 \(other)"] {
+            let kh = TestServer.tempKnownHosts()
+            try FileManager.default.createDirectory(atPath: (kh as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try (line + "\n").write(toFile: kh, atomically: true, encoding: .utf8)
+            let s = SFTPSession(config: TestServer.config(knownHosts: kh, prompter: TestServer.TrustAll()))
+            do { try await s.connect(); Issue.record("changed key accepted for entry: \(line.prefix(30))") }
+            catch SFTPError.hostKeyChanged { }
+            #expect(try String(contentsOfFile: kh, encoding: .utf8).split(separator: "\n").count == 1)
+        }
     }
 }
