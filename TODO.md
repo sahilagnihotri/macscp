@@ -14,6 +14,8 @@ Design approved (docs/superpowers/specs/2026-12-12-macscp-design.md). Plan: docu
 - [ ] S3 CI job that re-downloads both upstream archives and confirms they match the vendored bytes.
 
 ## P0
+- [ ] M1.2b DEFER(M1.2b): ssh-agent auth is implemented but has no test. Spawn a private `ssh-agent -a <tmp sock>`, `ssh-add` the test key, set SSH_AUTH_SOCK, connect with .agent; also test 'agent holds no keys'.
+- [ ] S0 still open: your settings still list scripts/build.sh, scripts/test.sh, scripts/test/sftp-server.sh in sandbox.excludedCommands (agent-writable scripts). Remove them from .claude/settings.json.
 - [ ] M1.1 SFTPSession actor (next). M0.3 and M0.4 done: CSSH target links vendored libssh2, real connection test green in debug and release and seen failing with server down (see Fixed.md).
 - [ ] T1 scripts/test.sh no longer runs in the sandbox (script exclusions removed on purpose). Run `swift test --disable-sandbox` bare, start the server with `docker start macscp-test-sftp` or `scripts/test/sftp-server.sh start` outside the sandbox.
 - [ ] T2 libssh2_sftp_open_ex returned nil once with literal args, then worked with an explicit UInt32 length. Cause not established; revisit when writing SFTPKit listing (M1.4).
