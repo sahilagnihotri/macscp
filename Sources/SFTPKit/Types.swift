@@ -18,6 +18,11 @@ public struct HostKeyInfo: Sendable, Equatable {
     /// "SHA256:<base64 without padding>", the same format OpenSSH prints.
     public let fingerprint: String
     public let rawKey: Data
+
+    public init(host: String, port: Int, keyType: String, fingerprint: String, rawKey: Data) {
+        self.host = host; self.port = port; self.keyType = keyType
+        self.fingerprint = fingerprint; self.rawKey = rawKey
+    }
 }
 
 public enum HostKeyDecision: Sendable {

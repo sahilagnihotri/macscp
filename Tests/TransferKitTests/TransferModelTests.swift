@@ -8,7 +8,7 @@ import Foundation
     /// The whole table, written out, so a change to any one edge is a test failure.
     static let expected: [K: Set<K>] = [
         .queued: [.running, .paused, .cancelled],
-        .running: [.waitingForDecision, .paused, .done, .skipped, .cancelled, .failed],
+        .running: [.queued, .waitingForDecision, .paused, .done, .skipped, .cancelled, .failed],
         .waitingForDecision: [.running, .skipped, .cancelled],
         .paused: [.queued, .cancelled],
         .failed: [.queued, .cancelled],

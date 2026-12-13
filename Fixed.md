@@ -1,5 +1,13 @@
 # Fixed
 
+## 2026-12-13 M2 file sources and transfer queue
+- FileSystemKit: FileSource protocol with LocalSource and RemoteSource, PosixPath rules and a removal guard (never root, the user's home, a parent of home, or shallower than depth 2). Falsified with the guard off: a recorder showed `/`, `/Users` and `/tmp` would have been removed, and nothing real was.
+- TransferKit: job state machine, speed meter, conflict naming ("name (2).ext"), SessionProvider, TransferQueue actor with a worker pool (one session per worker), pause, resume, cancel, retry, conflict policy with apply to all, recursive folders (symlinks and special files are listed as skipped, never followed), automatic retry of network errors only.
+- Bugs found by the queue tests and fixed: the transition table refused running to queued, so an auto retry left the job stuck running; stale progress from an earlier attempt could land on the next one (progress is now tagged with the attempt); a local source stamped 12:00:00.7 never resumed against a remote part file stamped 12:00:00 (resume compares whole seconds now).
+- Remote names with a newline or CR are hidden (found by the security review, red first).
+- Falsified: resume forced true (both changed-source tests red), resume forced false (both resume tests red), one extra worker (both concurrency tests red).
+- Result: 54 TransferKit, 20 FileSystemKit and 50 SFTPKit tests; green in debug, release and x86_64, 0 skipped.
+
 ## 2026-12-13 M1 gaps closed
 - ssh-agent auth (M1.2b): tests start a private `ssh-agent -D -a <tmp sock>`, add the test key and connect with `.agent`. Also covered: agent with no keys, agent holding only a key the server does not know, unreachable agent socket. Falsified: inverting the success check turns the connect and unauthorised-key tests red, dropping the attempt counter turns the unauthorised-key test red.
 - Connect paths: IPv6 loopback (asserts the socket really is AF_INET6), fall back to the next address when `localhost` resolves to `::1` first, DNS failure, connect timeout against TEST-NET-1 (asserts it ends near the configured limit), silent server fails the handshake within the operation timeout. Each falsified: forcing IPv4 only, stopping after the first address, a 10x poll timeout and a fixed 8 s operation timeout each turn exactly the matching test red.

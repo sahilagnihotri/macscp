@@ -95,8 +95,9 @@ public struct LocalScratch: Sendable {
 }
 
 public func randomData(_ count: Int) -> Data {
-    var g = SystemRandomNumberGenerator()
-    return Data((0..<count).map { _ in UInt8.random(in: 0...255, using: &g) })
+    var d = Data(count: count)
+    d.withUnsafeMutableBytes { if let base = $0.baseAddress, count > 0 { arc4random_buf(base, count) } }
+    return d
 }
 
 public final class Counter: @unchecked Sendable {

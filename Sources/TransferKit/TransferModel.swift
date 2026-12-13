@@ -52,7 +52,8 @@ public enum TransferState: Sendable, Equatable {
 
     static let allowed: [Kind: Set<Kind>] = [
         .queued: [.running, .paused, .cancelled],
-        .running: [.waitingForDecision, .paused, .done, .skipped, .cancelled, .failed],
+        // running to queued is the automatic retry after a network error.
+        .running: [.queued, .waitingForDecision, .paused, .done, .skipped, .cancelled, .failed],
         .waitingForDecision: [.running, .skipped, .cancelled],
         .paused: [.queued, .cancelled],
         .failed: [.queued, .cancelled],
