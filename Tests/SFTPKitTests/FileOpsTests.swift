@@ -1,35 +1,7 @@
 import Testing
 import Foundation
 @testable import SFTPKit
-
-/// A connected session plus a unique remote scratch directory that is deleted afterwards.
-struct Scratch {
-    let session: SFTPSession
-    let base: String
-    func path(_ name: String) -> String { base + "/" + name }
-
-    static func make() async throws -> Scratch {
-        let s = try await TestServer.connected()
-        let base = "/home/tester/data/t-\(UUID().uuidString)"
-        try await s.mkdir(base)
-        return Scratch(session: s, base: base)
-    }
-
-    func cleanup() async {
-        try? await session.chmodTree(base)
-        try? await session.removeRecursive(base)
-        await session.disconnect()
-    }
-}
-
-extension SFTPSession {
-    /// Test helper: make every directory under `path` traversable again so cleanup can delete it.
-    func chmodTree(_ path: String) throws {
-        guard let e = try? lstat(path), e.isDirectory else { return }
-        try chmod(path, mode: 0o755)
-        for c in (try? list(path)) ?? [] { try chmodTree(path + "/" + c.name) }
-    }
-}
+import TestSupport
 
 @Suite(.serialized) struct FileOpsTests {
     @Test func realpathOfDotIsHome() async throws {

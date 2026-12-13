@@ -2,6 +2,7 @@ import Testing
 import Foundation
 import CommonCrypto
 @testable import SFTPKit
+import TestSupport
 
 @Suite(.serialized) struct SessionTests {
     @Test func connectsWithPassword() async throws {

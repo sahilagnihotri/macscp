@@ -2,32 +2,7 @@ import Testing
 import Foundation
 import Darwin
 @testable import SFTPKit
-
-/// Local scratch directory, removed by cleanup().
-struct LocalScratch {
-    let dir: URL
-    static func make() throws -> LocalScratch {
-        let d = URL(fileURLWithPath: testTemporaryDirectory()).appendingPathComponent("macscp-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
-        return LocalScratch(dir: d)
-    }
-    func url(_ name: String) -> URL { dir.appendingPathComponent(name) }
-    func write(_ name: String, _ data: Data) throws -> URL { let u = url(name); try data.write(to: u); return u }
-    func cleanup() { try? FileManager.default.removeItem(at: dir) }
-    var contents: [String] { (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] }
-}
-
-func randomData(_ count: Int) -> Data {
-    var g = SystemRandomNumberGenerator()
-    return Data((0..<count).map { _ in UInt8.random(in: 0...255, using: &g) })
-}
-
-final class Counter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var _values: [Int64] = []
-    func add(_ v: Int64) { lock.lock(); _values.append(v); lock.unlock() }
-    var values: [Int64] { lock.lock(); defer { lock.unlock() }; return _values }
-}
+import TestSupport
 
 @Suite(.serialized) struct TransferTests {
     @Test func smallRoundTrip() async throws {

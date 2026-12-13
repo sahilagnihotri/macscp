@@ -2,6 +2,7 @@ import Testing
 import Foundation
 import Darwin
 @testable import SFTPKit
+import TestSupport
 
 /// A private ssh-agent on a temporary socket. Only the process started here is ever stopped.
 final class PrivateAgent {
