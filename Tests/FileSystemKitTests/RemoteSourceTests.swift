@@ -23,6 +23,18 @@ import TestSupport
         await sc.cleanup()
     }
 
+    /// SFTPKit already refuses "/" and NUL. Newlines are legal on a server, but the transfer layer never
+    /// joins such a name onto a path, so both sources hide them the same way.
+    @Test func namesWithControlCharactersAreHiddenLikeOnTheLocalSide() async throws {
+        let sc = try await Scratch.make()
+        let src = RemoteSource(session: sc.session, displayName: "test")
+        try await sc.session.touch(sc.path("fine.txt"))
+        try await sc.session.touch(sc.path("bad\nname"))
+        try await sc.session.touch(sc.path("bad\rname"))
+        #expect(try await src.list(sc.base).map(\.name) == ["fine.txt"])
+        await sc.cleanup()
+    }
+
     @Test func homeExistsRenameRemove() async throws {
         let sc = try await Scratch.make()
         let src = RemoteSource(session: sc.session, displayName: "test")

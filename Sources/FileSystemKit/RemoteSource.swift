@@ -19,7 +19,9 @@ public struct RemoteSource: FileSource {
     public func homeDirectory() async throws -> String { try await session.realpath(".") }
 
     public func list(_ path: String) async throws -> [FileEntry] {
-        try await session.list(path).map(RemoteSource.convert)
+        // Same invariant as LocalSource: a name that is not a safe single path component is never shown,
+        // so it can never be joined onto a destination path. SFTPKit has already refused "/" and NUL.
+        try await session.list(path).filter { PosixPath.isSafeName($0.name) }.map(RemoteSource.convert)
     }
 
     public func lstat(_ path: String) async throws -> FileEntry {

@@ -32,6 +32,13 @@ final class RemoverRecorder: @unchecked Sendable {
         #expect(byName["link"]?.kind == .symlink, "a symlink is reported as a link, never followed")
     }
 
+    @Test func namesWithControlCharactersAreHiddenLikeOnTheRemoteSide() async throws {
+        let l = try LocalScratch.make(); defer { l.cleanup() }
+        _ = try l.write("fine.txt", Data())
+        _ = try l.write("bad\nname", Data())
+        #expect(try await LocalSource().list(l.dir.path).map(\.name) == ["fine.txt"])
+    }
+
     @Test func lstatDoesNotFollowSymlinks() async throws {
         let l = try LocalScratch.make(); defer { l.cleanup() }
         _ = try l.write("target", Data(repeating: 1, count: 10))
