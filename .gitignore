@@ -6,5 +6,6 @@ DerivedData/
 .swiftpm/
 .claude/
 Vendor/prefix/
+Vendor/prefix-*/
 Vendor/build/
 scripts/test/.keys/

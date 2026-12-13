@@ -7,7 +7,7 @@ import Darwin
 struct LocalScratch {
     let dir: URL
     static func make() throws -> LocalScratch {
-        let d = FileManager.default.temporaryDirectory.appendingPathComponent("macscp-\(UUID().uuidString)")
+        let d = URL(fileURLWithPath: testTemporaryDirectory()).appendingPathComponent("macscp-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return LocalScratch(dir: d)
     }
@@ -151,6 +151,17 @@ final class Counter: @unchecked Sendable {
             try await sc.session.upload(local: src, to: sc.path("locked/f"))
         }
         await #expect(throws: SFTPError.self) { try await sc.session.upload(local: l.url("missing"), to: sc.path("z")) }
+        await sc.cleanup(); l.cleanup()
+    }
+
+    @Test func uploadingADirectoryIsRefusedAndCreatesNothingRemote() async throws {
+        let sc = try await Scratch.make(); let l = try LocalScratch.make()
+        let dir = l.url("adir")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        await #expect(throws: SFTPError.local("\(dir.path) is not a regular file")) {
+            try await sc.session.upload(local: dir, to: sc.path("d"))
+        }
+        #expect(try await sc.session.list(sc.base).isEmpty, "a refused upload must leave no part file")
         await sc.cleanup(); l.cleanup()
     }
 

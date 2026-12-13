@@ -218,11 +218,4 @@ public actor SFTPSession {
         }
         throw SFTPError.connectionFailed("cannot connect to \(host):\(port): \(lastErr)")
     }
-
-    // MARK: test hooks
-
-    /// Kills the TCP connection under the session, to simulate a network drop in tests.
-    func dropConnectionForTesting() {
-        if sock >= 0 { shutdown(sock, SHUT_RDWR) }
-    }
 }

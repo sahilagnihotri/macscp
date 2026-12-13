@@ -1,6 +1,14 @@
 import Foundation
 @testable import SFTPKit
 
+/// Where tests put scratch files, with a trailing slash. MACSCP_TEST_TMP overrides the system default,
+/// for runners (xctest under Rosetta) that reset TMPDIR to a place the sandbox does not allow.
+func testTemporaryDirectory() -> String {
+    var d = ProcessInfo.processInfo.environment["MACSCP_TEST_TMP"] ?? NSTemporaryDirectory()
+    if !d.hasSuffix("/") { d += "/" }
+    return d
+}
+
 /// The disposable container from scripts/test/sftp-server.sh. Tests fail, never skip, when it is down.
 enum TestServer {
     static let host = "127.0.0.1"
@@ -17,7 +25,7 @@ enum TestServer {
     static var passphraseKey: String { keyDir + "/id_ed25519_pass" }
 
     static func tempKnownHosts() -> String {
-        let dir = NSTemporaryDirectory() + "macscp-kh-\(UUID().uuidString)"
+        let dir = testTemporaryDirectory() + "macscp-kh-\(UUID().uuidString)"
         return dir + "/known_hosts"
     }
 

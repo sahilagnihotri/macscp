@@ -1,6 +1,6 @@
 # TODO
 
-Last Updated: 2026-12-12. Live version: none (pre-alpha).
+Last Updated: 2026-12-13. Live version: none (pre-alpha).
 
 ## 2026-12-12 Project start
 Design approved (docs/superpowers/specs/2026-12-12-macscp-design.md). Plan: documentation/plans/2026-12-12-macscp-v1.md.
@@ -12,9 +12,9 @@ Design approved (docs/superpowers/specs/2026-12-12-macscp-design.md). Plan: docu
 - [ ] S3 CI job that re-downloads both upstream archives and confirms they match the vendored bytes.
 
 ## P0
-- [ ] M2 FileSource protocol, transfer queue and worker pool (next). M1 SFTPKit is done: 36 tests green in debug and release, 0 skipped (see Fixed.md).
-- [ ] M1.2b DEFER(M1.2b): ssh-agent auth is implemented but has no test. Spawn a private `ssh-agent -a <tmp sock>`, `ssh-add` the test key, set SSH_AUTH_SOCK, connect with .agent; also test 'agent holds no keys'.
-- [ ] M1-cov DEFER(M1-cov): no line coverage run yet for SFTPKit. Run `swift test --enable-code-coverage`, report uncovered lines in Sources/SFTPKit, add tests or TODO IDs. Known untested: ssh-agent auth, IPv6 and DNS failure in openSocket, connect timeout.
+- [ ] M2 FileSource protocol, transfer queue and worker pool (in progress). M1 SFTPKit is done: 50 tests green in debug, release and x86_64, 0 skipped (see Fixed.md).
+- [ ] M1-cov-rest DEFER(M1-cov-rest): SFTPKit line coverage is 96.57% (18 uncovered lines, all defensive error branches): libssh2 session or sftp init failure (SFTPSession.swift 35, 54), server sends no host key or hashing fails (95, 99), agent identity listing fails (163), local part file replaced or changed while resuming (Transfer 33, 34, 40, 155), remote open or read failure mid transfer (73, 92), local write failure such as disk full (101), directory listing failures and a hostile server entry name (Files 93, 121, 138, 148, 172), and the delete race guard (188). Reaching them needs fault injection or a fake SFTP server that misbehaves on purpose. Build that fake server in M5 and cover these.
+- [ ] M0.3-x86-deprec DEFER(M0.3-x86-deprec): the macOS 27 SDK warns that x86_64 is deprecated. Universal builds work and the x86_64 slice passes 50 of 50 tests under Rosetta (scripts/test-x86.sh), but Xcode 27's own toolchain is arm64 only, so x86_64 tests need Rosetta and the universal xctest. Revisit whether to keep shipping an Intel slice before M5.
 - [ ] M1-rmrf-race DEFER(M1-rmrf-race): removeRecursive re-checks the path after listing, but SFTP v3 cannot close the lstat/opendir race. Not safe on directories other users can write to. The UI should warn.
 - [ ] M1-part-race DEFER(M1-part-race): resuming a remote upload re-checks the part file on the open handle (regular, expected size) but SFTP v3 cannot refuse a symlink at open time, so a swap between lstat and open is narrowed, not closed. Fresh uploads are safe (unlink then create exclusively). Local side is fully safe (O_NOFOLLOW, O_EXCL, owner check, single link, device and inode compared on the opened descriptor). REMOTE HARD LINKS cannot be detected at all: SFTP v3 reports no link count or inode, and a hard link to a file the account owns passes a uid check. The only complete fix is to never resume remote uploads. Decision for the user: keep remote resume (default today) or make it opt-in per site.
 - [ ] S0 still open: your settings still list scripts/build.sh, scripts/test.sh, scripts/test/sftp-server.sh in sandbox.excludedCommands (agent-writable scripts). Remove them from .claude/settings.json.

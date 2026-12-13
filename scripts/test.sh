@@ -6,3 +6,4 @@ scripts/deps/build-deps.sh
 scripts/test/sftp-server.sh status | grep -q macscp-test-sftp || scripts/test/sftp-server.sh start
 swift test --disable-sandbox
 swift test --disable-sandbox -c release
+scripts/test-x86.sh
