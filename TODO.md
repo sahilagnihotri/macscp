@@ -21,7 +21,9 @@ Design approved (docs/superpowers/specs/2026-12-12-macscp-design.md). Plan: docu
 - [ ] M1-part-race DEFER(M1-part-race): resuming a remote upload re-checks the part file on the open handle (regular, expected size) but SFTP v3 cannot refuse a symlink at open time, so a swap between lstat and open is narrowed, not closed. Fresh uploads are safe (unlink then create exclusively). Local side is fully safe (O_NOFOLLOW, O_EXCL, owner check, single link, device and inode compared on the opened descriptor). REMOTE HARD LINKS cannot be detected at all: SFTP v3 reports no link count or inode, and a hard link to a file the account owns passes a uid check. The only complete fix is to never resume remote uploads. Decision for the user: keep remote resume (default today) or make it opt-in per site.
 - [ ] S0 still open: your settings still list scripts/build.sh, scripts/test.sh, scripts/test/sftp-server.sh in sandbox.excludedCommands (agent-writable scripts). Remove them from .claude/settings.json.
 - [ ] T1 Tooling: scripts/test.sh runs inside the sandbox. Run `swift test --disable-sandbox` bare (never chained with another command or a pipe, or the sandbox exclusion no longer matches), and `docker start macscp-test-sftp` if the server is down.
-- [ ] M3 Site store, Keychain, ssh_config import
+- [ ] M3-include DEFER(M3-include): the ssh_config importer skips `Include` lines (with a warning) and `Match` blocks. Add Include support (relative to ~/.ssh, globs) if users need it.
+- [ ] M3-keychain-signed DEFER(M3-keychain-signed): KeychainSecretStore uses the login keychain (unsigned test runs work). Before release (M5) check the signed, hardened build: access prompts, and whether the data protection keychain with an entitlement is wanted.
+- [ ] M3-ui: the UI must call SiteStore (login window, import button, "recovered from a damaged sites file" notice via `recoveredFrom`, newerFormat error). Part of M4.4.
 - [ ] M4 UI (panes, login window, queue, shortcuts)
 - [ ] M5 Tests, security review, notarised DMG
 

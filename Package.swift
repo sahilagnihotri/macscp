@@ -23,12 +23,12 @@ let package = Package(
         .target(name: "SFTPKit", dependencies: ["CSSH"]),
         .target(name: "FileSystemKit", dependencies: ["SFTPKit"]),
         .target(name: "TransferKit", dependencies: ["FileSystemKit"]),
-        .target(name: "SiteStore"),
+        .target(name: "SiteStore", dependencies: ["SFTPKit"]),
         .executableTarget(name: "MacSCP", dependencies: ["SFTPKit", "FileSystemKit", "TransferKit", "SiteStore"]),
         .target(name: "TestSupport", dependencies: ["SFTPKit"], path: "Tests/TestSupport"),
         .testTarget(name: "SFTPKitTests", dependencies: ["SFTPKit", "TestSupport"]),
         .testTarget(name: "FileSystemKitTests", dependencies: ["FileSystemKit", "TestSupport"]),
         .testTarget(name: "TransferKitTests", dependencies: ["TransferKit", "TestSupport"]),
-        .testTarget(name: "SiteStoreTests", dependencies: ["SiteStore"]),
+        .testTarget(name: "SiteStoreTests", dependencies: ["SiteStore", "TestSupport"]),
     ]
 )

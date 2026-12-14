@@ -1,5 +1,12 @@
 # Fixed
 
+## 2026-12-14 M3 site store, Keychain, ssh_config import
+- SiteStore (actor): saved sites in one JSON file, owner only (0600), atomic writes, unique names per folder, validation (empty host, host starting with a dash, bad port, missing key path, bad folder), `Site.sftpConfig(secret:)` builds the SFTPKit settings. A damaged file is moved aside (kept, `recoveredFrom` set) instead of overwritten; a file from a newer format version is never overwritten.
+- Secrets: `SecretStore` protocol with `KeychainSecretStore` (generic password, WhenUnlockedThisDeviceOnly) and an in-memory fake. Passwords and passphrases never reach the JSON file; removing a site or switching it to agent auth removes the saved secret.
+- `SSHConfigImporter`: Host blocks, first value wins across matching blocks, `Host *` defaults, wildcard and negated patterns, several aliases per line, `Key=value` form, quotes, comments, `%h`, `IdentityFile none`. Match and Include are skipped with a warning; hostile values (HostName starting with a dash, bad port) are skipped.
+- 24 tests (real Keychain tests use a throwaway service name and clean up). Falsified (each turned exactly its own test red): file mode 0644, secret kept on remove, duplicate names allowed, newer format ignored, host dash allowed, damaged file deleted instead of moved aside, agent switch keeping the secret, duplicate imports allowed, first-value-wins reversed. A first attempt at the last one changed the wrong thing and survived, then a correct mutation went red.
+- Green in debug, release and x86_64 with all suites (58 TransferKit, 20 FileSystemKit, 50 SFTPKit, 24 SiteStore), 0 skipped.
+
 ## 2026-12-13 M2 file sources and transfer queue
 - FileSystemKit: FileSource protocol with LocalSource and RemoteSource, PosixPath rules and a removal guard (never root, the user's home, a parent of home, or shallower than depth 2). Falsified with the guard off: a recorder showed `/`, `/Users` and `/tmp` would have been removed, and nothing real was.
 - TransferKit: job state machine, speed meter, conflict naming ("name (2).ext"), SessionProvider, TransferQueue actor with a worker pool (one session per worker), pause, resume, cancel, retry, conflict policy with apply to all, recursive folders (symlinks and special files are listed as skipped, never followed), automatic retry of network errors only.
