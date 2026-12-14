@@ -250,7 +250,7 @@ public actor TransferQueue {
 
     /// Progress arrives through a detached task, so an update from an earlier attempt can land after the
     /// next attempt has started. The attempt number keeps such stale updates out.
-    private func applyProgress(_ id: UUID, attempt: Int, done: Int64, total: Int64, speed: Double, eta: TimeInterval?) {
+    func applyProgress(_ id: UUID, attempt: Int, done: Int64, total: Int64, speed: Double, eta: TimeInterval?) {
         guard let j = jobs[id], j.state == .running, j.attempts == attempt else { return }
         update(id) { $0.bytesDone = done; $0.totalBytes = total; $0.bytesPerSecond = speed; $0.eta = eta }
     }

@@ -6,7 +6,9 @@
 - Bugs found by the queue tests and fixed: the transition table refused running to queued, so an auto retry left the job stuck running; stale progress from an earlier attempt could land on the next one (progress is now tagged with the attempt); a local source stamped 12:00:00.7 never resumed against a remote part file stamped 12:00:00 (resume compares whole seconds now).
 - Remote names with a newline or CR are hidden (found by the security review, red first).
 - Falsified: resume forced true (both changed-source tests red), resume forced false (both resume tests red), one extra worker (both concurrency tests red).
-- Result: 54 TransferKit, 20 FileSystemKit and 50 SFTPKit tests; green in debug, release and x86_64, 0 skipped.
+- Later the same day: three more mutations falsified (symlink skip in folder expansion, apply to all, the attempt guard on progress). The attempt guard SURVIVED at first, so a direct test was added (applyProgress is now internal for it) and seen red without the guard, green with it. Added tests for a symlink selected as a folder (falsified), setPolicy and waitUntilIdle.
+- TransferKit line coverage measured: 98.76%.
+- Result: 58 TransferKit, 20 FileSystemKit and 50 SFTPKit tests; green in debug, release and x86_64, 0 skipped.
 
 ## 2026-12-13 M1 gaps closed
 - ssh-agent auth (M1.2b): tests start a private `ssh-agent -D -a <tmp sock>`, add the test key and connect with `.agent`. Also covered: agent with no keys, agent holding only a key the server does not know, unreachable agent socket. Falsified: inverting the success check turns the connect and unauthorised-key tests red, dropping the attempt counter turns the unauthorised-key test red.
