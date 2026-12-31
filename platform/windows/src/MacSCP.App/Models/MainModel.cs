@@ -177,7 +177,7 @@ public sealed class MainModel : Observable
         if (rows.Count == 0 || !from.IsInFolder || !to.IsInFolder || Transfers.Queue is not { } queue) return false;
         folder ??= to.Path;
         // A question may follow, and a folder that is still loading can show up behind it. So everything is read now.
-        var (source, target, here) = (from.Source!, to.Source!, from.Path);
+        var (source, target, here, real) = (from.Source!, to.Source!, from.Path, from.RealPath);
         if (move && !_dialogs.Confirm(Ask("Move", rows), $"{(rows.Count == 1 ? "It goes" : "They go")} to {folder}. Each original is deleted once its copy is complete.", "Move")) return false;
         // Two of these would be one file here, and the second would replace the first.
         var twice = from.Side == Side.Remote ? rows.GroupBy(r => r.Name, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).ToList() : [];
@@ -191,7 +191,7 @@ public sealed class MainModel : Observable
             string original = source.Join(here, r.Name), copy = target.Join(folder, r.Name);
             return from.Side == Side.Local ? new TransferRequest(TransferDirection.Upload, original, copy, r.Entry.IsDirectory, move)
                                            : new TransferRequest(TransferDirection.Download, copy, original, r.Entry.IsDirectory, move);
-        }));
+        }), move && from.Side == Side.Remote ? real : null);   // A move deletes, so only from the folder the list shows.
         return true;
     }
 
@@ -239,17 +239,17 @@ public sealed class MainModel : Observable
     public async Task NewFolderAsync(PaneModel pane)
     {
         if (!pane.IsInFolder) return;
-        var (source, path) = (pane.Source!, pane.Path);
+        var (source, path, folder) = (pane.Source!, pane.Path, pane.RealPath);
         if (_dialogs.AskText("New folder", "Name", "", "Create", n => NameProblem(pane, n)) is not { } name) return;
-        if (await RunAsync(pane, $"Cannot create \"{name}\"", () => source.MakeDirectoryAsync(source.Join(path, name)))) await ShowAsync(pane, path, name);
+        if (await RunAsync(pane, $"Cannot create \"{name}\"", async () => { await EnsureSameAsync(source, path, folder); await source.MakeDirectoryAsync(source.Join(folder, name)); })) await ShowAsync(pane, path, name);
     }
 
     public async Task RenameAsync(PaneModel pane, Row row)
     {
         if (row.IsParent || !pane.IsInFolder) return;
-        var (source, path) = (pane.Source!, pane.Path);
+        var (source, path, folder) = (pane.Source!, pane.Path, pane.RealPath);
         if (_dialogs.AskText("Rename", $"New name for \"{row.Name}\"", row.Name, "Rename", n => NameProblem(pane, n)) is not { } name || name == row.Name) return;
-        if (await RunAsync(pane, $"Cannot rename \"{row.Name}\"", () => source.RenameAsync(source.Join(path, row.Name), source.Join(path, name)))) await ShowAsync(pane, path, name);
+        if (await RunAsync(pane, $"Cannot rename \"{row.Name}\"", async () => { await EnsureSameAsync(source, path, folder); await source.RenameAsync(source.Join(folder, row.Name), source.Join(folder, name)); })) await ShowAsync(pane, path, name);
     }
 
     private static Task ShowAsync(PaneModel pane, string path, string name) => pane.Path == path ? pane.RefreshAsync(name) : Task.CompletedTask;

@@ -44,7 +44,7 @@ public sealed record TransferJob(Guid Id, TransferRequest Request)
     public Guid Root { get; init; } = Id;
     /// <summary>What was queued together. "Do the same for all" covers this much and no more.</summary>
     internal Guid Batch { get; init; }
-    /// <summary>Where the folder around the source really was when it was read. Null for what the user picked, and for a plain download.</summary>
+    /// <summary>Where the folder around the source really was when it was read. Null for a plain download, and for picked files until the job starts, unless the caller knew it.</summary>
     internal string? SourceFolder { get; init; }
     /// <summary>Why the job was skipped or failed, or a remark about a finished one.</summary>
     public string? Reason { get; init; }

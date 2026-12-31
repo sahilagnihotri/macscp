@@ -179,6 +179,31 @@ public sealed class MainTests(TestServer server) : IClassFixture<TestServer>
         Assert.Contains("no longer the one the list shows", Assert.Single(_dialogs.Errors));
     });
 
+    [Theory]
+    [InlineData("rename")]
+    [InlineData("new folder")]
+    [InlineData("move a file")]
+    [InlineData("move a folder")]
+    public Task Nothing_is_renamed_created_or_moved_in_a_folder_that_was_swapped_since_it_was_listed(string what) => WithAsync(async (m, _) =>
+    {
+        var root = m.Remote.Path;
+        TestServer.Shell($"cd {root} && mkdir -p open/d private/d && touch open/f private/f open/d/g private/d/g");
+        await m.Remote.GoAsync(root + "/open");
+        void Swap() => TestServer.Shell($"cd {root} && mv open old && ln -s private open");
+        _dialogs.OnConfirm = _ => { Swap(); return true; };
+        _dialogs.OnText = _ => { Swap(); return "new"; };
+        if (what == "rename") await m.RenameAsync(m.Remote, Row(m.Remote, "f"));
+        else if (what == "new folder") await m.NewFolderAsync(m.Remote);
+        else
+        {
+            Assert.True(m.Transfer(m.Remote, [Row(m.Remote, what == "move a file" ? "f" : "d")], move: true));
+            await m.Transfers.Queue!.WaitUntilIdleAsync();
+            Assert.Equal(TransferState.Failed, Assert.Single(m.Transfers.Queue!.Snapshot()).State);
+        }
+        Assert.Equal("d d/g f", TestServer.Shell($"cd {root}/private && find . -mindepth 1 | sed 's,^./,,' | sort | xargs"));
+        if (!what.StartsWith("move")) Assert.Contains("no longer the one the list shows", Assert.Single(_dialogs.Errors));
+    });
+
     [Fact]
     public Task Rights_are_not_changed_through_a_link_that_took_the_place_of_a_file() => WithAsync(async (m, _) =>
     {

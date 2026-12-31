@@ -60,13 +60,16 @@ public sealed class TransferQueue : IAsyncDisposable
 
     // ---- user actions
 
-    public IReadOnlyList<Guid> Enqueue(params IEnumerable<TransferRequest> requests)
+    public IReadOnlyList<Guid> Enqueue(params IEnumerable<TransferRequest> requests) => Enqueue(requests, null);
+
+    /// <param name="sourceFolder">Where the folder around the sources really was when the user picked them. If it is elsewhere by the time a job starts, the job fails.</param>
+    public IReadOnlyList<Guid> Enqueue(IEnumerable<TransferRequest> requests, string? sourceFolder)
     {
         lock (_lock)
         {
             if (_shutdown.IsCancellationRequested) return [];
             var batch = Guid.NewGuid();
-            var added = requests.Select(r => Add(new TransferJob(Guid.NewGuid(), r) { Batch = batch })).ToList();
+            var added = requests.Select(r => Add(new TransferJob(Guid.NewGuid(), r) { Batch = batch, SourceFolder = sourceFolder })).ToList();
             while (_workers.Count < _maxConcurrent) _workers.Add(Task.Run(WorkAsync));
             Wake();
             return added;

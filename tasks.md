@@ -8,7 +8,7 @@
 | W6 | Full falsification, release run, security review | platform/windows/tests/, scripts/falsify.py | in-progress | |
 | W7 | Signed installer (worker "installer") | platform/windows/installer/, scripts/{publish,certificate,installer,test-installer}.ps1 | in-progress | |
 | W8 | Independent review (worker "reviewer") | none, works on a copy | in-progress | |
-| W9 | README, shared test vectors (worker "docs-parity") | platform/windows/README.md, shared/test-vectors/ | in-progress | W-mac-parity |
+| W9 | README, shared test vectors (worker "docs-parity") | platform/windows/README.md, shared/test-vectors/ | awaiting-verification | W-mac-parity |
 
 ## 2026-12-13
 | ID | Goal | Owned paths | Status | TODO |
