@@ -140,6 +140,11 @@ public sealed class CommandTests(TestServer server) : MainTestBase(server), ICla
         await m.PropertiesAsync(m.Remote, [Row(m.Remote, "d")]);
         Assert.Contains("Other users", Assert.Single(_dialogs.Said));
         Assert.Equal("700 600", TestServer.Shell($"cd {m.Remote.Path} && echo $(stat -c %a d d/f)"));
+        // The same when only the chosen folder is open to others.
+        TestServer.Shell($"cd {m.Remote.Path} && chmod 755 . && chmod 777 d");
+        await m.PropertiesAsync(m.Remote, [Row(m.Remote, "d")]);
+        Assert.Equal(2, _dialogs.Said.Count);
+        Assert.Equal("777 600", TestServer.Shell($"cd {m.Remote.Path} && echo $(stat -c %a d d/f)"));
     });
 
     [Fact]

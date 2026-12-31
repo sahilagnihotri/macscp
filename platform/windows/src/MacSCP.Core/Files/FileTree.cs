@@ -37,51 +37,66 @@ public static class FileTree
     /// <summary>What a folder gets when a whole tree does: who may read it may also open it, or nobody could reach what is inside.</summary>
     public static int FolderMode(int mode) => mode | (mode & 0x124) >> 2;   // octal 444 to 111
 
-    /// <summary>Whether a folder that gets these rights can no longer be listed or entered by its owner, so that what is inside has to come first.</summary>
-    public static bool Shuts(int mode) => (FolderMode(mode) & 0x140) != 0x140;   // octal 500
+    /// <summary>
+    /// The rights of a folder while what is inside changes: its owner can open it, nobody else can write to it and so
+    /// put a link in the place of a file, and otherwise nobody can do more than before and afterwards.
+    /// </summary>
+    public static int WhileInside(int before, int after) => (before & 0xE00) | (before & after & 0x1ED) | 0x140;   // octal 7000, 755, 500
 
     /// <summary>
-    /// Changes the rights of everything in a folder on a server, not of the folder itself. Goes on after a failure.
+    /// Changes the rights of a folder on a server and of everything in it. Goes on after a failure.
+    /// What is special about a folder (octal 7000, such as "new files belong to the group of the folder") is only set for
+    /// the folder itself: folders inside keep theirs, and for a file the same bits would mean to run as someone else.
     /// SFTP v3 changes what a link points at, so each entry is looked at again just before. DEFER(M1-rmrf-race)
     /// </summary>
     /// <returns>How many were changed, and what went wrong with the others.</returns>
     public static async Task<(int Changed, IReadOnlyList<string> Problems)> ChangeRightsAsync(RemoteSource source, string folder, int mode, CancellationToken ct = default)
     {
         var (changed, problems) = (0, new List<string>());
-        await InsideAsync(folder).ConfigureAwait(false);
+        int plain = mode & 0x1FF;
+        await FolderAsync(folder, mode & 0xE00).ConfigureAwait(false);
         return (changed, problems);
+
+        async Task FolderAsync(string path, int? special)
+        {
+            int after = 0;
+            if (!await TryAsync(async () =>
+            {
+                int before = (await SameAsync(path, FileKind.Directory).ConfigureAwait(false)).Permissions;
+                after = (special ?? before & 0xE00) | FolderMode(plain);
+                int during = WhileInside(before, after);
+                if (during != before) await source.Session.ChmodAsync(path, during, ct).ConfigureAwait(false);
+            }).ConfigureAwait(false)) return;
+            await TryAsync(() => InsideAsync(path)).ConfigureAwait(false);
+            await ChangeAsync(path, FileKind.Directory, after).ConfigureAwait(false);
+        }
 
         async Task InsideAsync(string at)
         {
-            IReadOnlyList<FileEntry> entries; int unsafeNames;
-            try
-            {
-                (entries, unsafeNames) = await source.ListCountingAsync(at, ct).ConfigureAwait(false);
-                // Listing follows a link that was put in the place of the folder.
-                if (await source.FindAsync(at, ct).ConfigureAwait(false) is not { IsDirectory: true }) throw MacScpException.Local($"{at} changed meanwhile and was left alone.");
-            }
-            catch (MacScpException e) when (!IsLost(e)) { problems.Add(e.Message); return; }
+            var (entries, unsafeNames) = await source.ListCountingAsync(at, ct).ConfigureAwait(false);
+            await SameAsync(at, FileKind.Directory).ConfigureAwait(false);   // Listing follows a link that was put in the place of the folder.
             if (unsafeNames > 0) problems.Add($"{at}: {unsafeNames:N0} left out, because the name contains a line break");
             foreach (var e in entries.Where(e => e.Kind != FileKind.Symlink))
             {
                 var path = source.Join(at, e.Name);
-                // A folder that its owner can no longer open has to come after what is in it, and one that opens only now before.
-                bool first = !Shuts(mode);
-                if (!e.IsDirectory) await ChangeAsync(path, e.Kind, mode).ConfigureAwait(false);
-                else if (!first) { await InsideAsync(path).ConfigureAwait(false); await ChangeAsync(path, e.Kind, FolderMode(mode)).ConfigureAwait(false); }
-                else if (await ChangeAsync(path, e.Kind, FolderMode(mode)).ConfigureAwait(false)) await InsideAsync(path).ConfigureAwait(false);
+                if (e.IsDirectory) await FolderAsync(path, null).ConfigureAwait(false);
+                else await ChangeAsync(path, e.Kind, plain).ConfigureAwait(false);
             }
         }
 
-        async Task<bool> ChangeAsync(string path, FileKind kind, int to)
+        Task ChangeAsync(string path, FileKind kind, int to) => TryAsync(async () =>
         {
-            try
-            {
-                if ((await source.FindAsync(path, ct).ConfigureAwait(false))?.Kind != kind) throw MacScpException.Local($"{path} changed meanwhile and was left alone.");
-                await source.Session.ChmodAsync(path, to, ct).ConfigureAwait(false);
-                changed++;
-                return true;
-            }
+            await SameAsync(path, kind).ConfigureAwait(false);
+            await source.Session.ChmodAsync(path, to, ct).ConfigureAwait(false);
+            changed++;
+        });
+
+        async Task<FileEntry> SameAsync(string path, FileKind kind) =>
+            await source.FindAsync(path, ct).ConfigureAwait(false) is { } e && e.Kind == kind ? e : throw MacScpException.Local($"{path} changed meanwhile and was left alone.");
+
+        async Task<bool> TryAsync(Func<Task> action)
+        {
+            try { await action().ConfigureAwait(false); return true; }
             catch (MacScpException e) when (!IsLost(e)) { problems.Add(e.Message); return false; }
         }
     }

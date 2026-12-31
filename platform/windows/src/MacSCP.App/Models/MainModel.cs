@@ -380,7 +380,9 @@ public sealed partial class MainModel : Observable
             : new($"{rows.Count:N0} items", pane.PathText, "", Format.Size(rows.Sum(x => x.Entry.Size)), "", null, targets.Count > 0 ? targets[0].Entry.Permissions : null))
             with { Measure = Measurer(source, folder, rows), HasInside = targets.Exists(t => t.Entry.IsDirectory) });
         if (answer is not { Mode: var mode, Inside: var inside } || source is not RemoteSource remote) return;
-        if (inside && await IsSharedAsync(remote, folder) && !_dialogs.Confirm("Change the rights of everything inside?", SharedWarning.Trim().Replace("the delete", "the change"), "Change rights", danger: true)) return;
+        bool shared = inside && await IsSharedAsync(remote, folder);
+        if (inside) foreach (var t in targets.Where(t => t.Entry.IsDirectory)) shared = shared || await IsSharedAsync(remote, source.Join(folder, t.Name));
+        if (shared && !_dialogs.Confirm("Change the rights of everything inside?", SharedWarning.Trim().Replace("the delete", "the change"), "Change rights", danger: true)) return;
         var problems = new List<string>();
         foreach (var t in targets)
         {
@@ -391,12 +393,8 @@ public sealed partial class MainModel : Observable
                 await EnsureSameAsync(remote, path, folder);
                 var found = await remote.FindAsync(target);
                 if (found?.Kind != t.Entry.Kind) throw MacScpException.Local("It is no longer what the list shows. Refresh and look again.");
-                // A folder that its owner can no longer open comes after what is inside it.
-                bool shut = inside && t.Entry.IsDirectory && FileTree.Shuts(mode);
-                if (shut) await InsideAsync();
-                await remote.Session.ChmodAsync(target, inside && t.Entry.IsDirectory ? FileTree.FolderMode(mode) : mode);
-                if (inside && t.Entry.IsDirectory && !shut) await InsideAsync();
-                async Task InsideAsync() => problems.AddRange((await FileTree.ChangeRightsAsync(remote, target, mode)).Problems);
+                if (inside && t.Entry.IsDirectory) problems.AddRange((await FileTree.ChangeRightsAsync(remote, target, mode)).Problems);
+                else await remote.Session.ChmodAsync(target, mode);
             })) break;
         }
         ShowProblems("changed", problems);
