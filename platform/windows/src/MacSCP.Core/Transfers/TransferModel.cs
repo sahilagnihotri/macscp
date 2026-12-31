@@ -36,7 +36,8 @@ public static class TransferStates
 /// <param name="Move">Delete the original once it has arrived. An original that was skipped, failed or changed meanwhile is kept.</param>
 /// <param name="Replaces">The file at the destination that may be replaced without a question. When it has another size or time by then, the usual question comes.</param>
 /// <param name="TargetFolder">Where the folder around the destination really was when the user saw it. When the path leads elsewhere by then, nothing is written.</param>
-public sealed record TransferRequest(TransferDirection Direction, string LocalPath, string RemotePath, bool IsDirectory = false, bool Move = false, FileStamp? Replaces = null, string? TargetFolder = null);
+/// <param name="Like">The file that was at the destination when it was opened. When it has gone by then, the new one still gets its rights and owner.</param>
+public sealed record TransferRequest(TransferDirection Direction, string LocalPath, string RemotePath, bool IsDirectory = false, bool Move = false, FileStamp? Replaces = null, string? TargetFolder = null, Files.FileEntry? Like = null);
 
 /// <summary>What tells whether a file is still the one somebody looked at.</summary>
 public sealed record FileStamp(long Size, DateTimeOffset Modified)
@@ -54,6 +55,10 @@ public sealed record TransferJob(Guid Id, TransferRequest Request)
     internal Guid Batch { get; init; }
     /// <summary>Where the folder around the source really was when it was read. Null for a plain download, and for picked files until the job starts, unless the caller knew it.</summary>
     internal string? SourceFolder { get; init; }
+    /// <summary>What was at the destination. An attempt that ended between taking it away and putting the new one there leaves nothing to look at.</summary>
+    internal Files.FileEntry? Replaced { get; init; }
+    /// <summary>What an upload that had a file to replace left on the server. Null when it cannot be told.</summary>
+    public FileStamp? Arrived { get; init; }
     /// <summary>Why the job was skipped or failed, or a remark about a finished one.</summary>
     public string? Reason { get; init; }
     public long TotalBytes { get; init; }

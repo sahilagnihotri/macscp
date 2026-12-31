@@ -1,4 +1,5 @@
 using MacSCP.Core.Files;
+using MacSCP.Core.Sftp;
 using MacSCP.Core.Transfers;
 
 namespace MacSCP.Core.Editing;
@@ -6,11 +7,12 @@ namespace MacSCP.Core.Editing;
 /// <summary>A file of the server that is open in an editor of this PC. Not safe for use by several threads.</summary>
 public sealed class EditedFile
 {
-    private FileStamp? _seen, _sending, _failed;
+    private readonly FileEntry _opened;
+    private FileStamp? _seen, _sending, _failed, _waiting;
     private bool _again;
 
-    internal EditedFile(string folder, string remotePath, FileStamp server) =>
-        (Folder, RemotePath, Server, LocalPath) = (folder, remotePath, server, Path.Combine(folder, PosixPath.LastComponent(remotePath)));
+    internal EditedFile(string folder, string remotePath, FileEntry opened) =>
+        (Folder, RemotePath, _opened, Server, LocalPath) = (folder, remotePath, opened, FileStamp.Of(opened), Path.Combine(folder, PosixPath.LastComponent(remotePath)));
 
     internal string Folder { get; }
     public string LocalPath { get; }
@@ -58,7 +60,18 @@ public sealed class EditedFile
         _seen = now;
         if (!still || _sending is not null || (now == Sent || now == _failed) && !_again) return null;
         (_sending, _failed, _again) = (now, null, false);
-        return new(TransferDirection.Upload, LocalPath, RemotePath, Replaces: Server, TargetFolder: PosixPath.Parent(RemotePath));
+        return new(TransferDirection.Upload, LocalPath, RemotePath, Replaces: Server, TargetFolder: PosixPath.Parent(RemotePath), Like: _opened);
+    }
+
+    /// <summary>The upload waits, because the connection is gone or the user stopped it.</summary>
+    public void Waits() => _waiting = Now();
+
+    /// <summary>True once after a save that came while the upload waits: time to try again.</summary>
+    public bool SavedWhileWaiting()
+    {
+        if (_sending is null || _waiting is null || Now() is not { } now || now != _seen || now == _waiting) return false;
+        _waiting = null;
+        return true;
     }
 
     /// <summary>The upload arrived.</summary>
@@ -96,7 +109,7 @@ public sealed class EditFolder(string root)
         var folder = Path.Combine(root, Guid.NewGuid().ToString("N"));
         try { Directory.CreateDirectory(folder); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw MacScpException.Local($"Cannot create {folder}: {e.Message}", e); }
-        return new(folder, remotePath, FileStamp.Of(entry));
+        return new(folder, remotePath, entry);
     }
 
     /// <summary>Deletes the copy. False when it holds changes the server does not have, or is still in use: then it stays.</summary>
@@ -105,7 +118,12 @@ public sealed class EditFolder(string root)
         if (file.IsSending || file.HasUnsent && File.Exists(file.LocalPath)) return false;
         // Only what this class made: a folder with a name of ours, directly below the root.
         if (Path.GetDirectoryName(file.Folder) != Path.TrimEndingDirectorySeparator(root) || !Guid.TryParseExact(Path.GetFileName(file.Folder), "N", out _)) return false;
-        try { File.Delete(file.LocalPath); }
+        try
+        {
+            File.Delete(file.LocalPath);
+            // Of an opening that did not finish.
+            if (file.Sent is null) foreach (var part in Directory.GetFiles(file.Folder, "*" + SftpSession.PartSuffix)) File.Delete(part);
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
         try { Directory.Delete(file.Folder, recursive: false); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // A backup the editor put there. It may be the only one, so it stays.

@@ -50,8 +50,10 @@ a normal upload in the list of transfers. Above that list is a line for each ope
 arrived:
 
 - **Save again** appears when a save did not arrive, and sends the copy once more. The next save in the editor does so too.
+  This also holds when the connection was gone.
 - **Show editor** opens the copy in the editor again. F4 on the same file does the same.
-- **Stop editing** ends it. Later saves stay on this PC.
+- **Stop editing** ends it. The copy is deleted when the server has it, so save and close the file in the editor first. What
+  you save there later does not reach the server any more.
 
 **When someone else changed the file** since you opened or last saved it, your save does not simply replace it. The app asks:
 replace, keep both (yours arrives under another name), skip or cancel. After skip or cancel your changes are only in the
@@ -69,7 +71,8 @@ Good to know:
 - Above 20 MB the app asks first, because each save sends the whole file.
 - The file is only ever handed to the editor and never run. The copy is marked as coming from the internet, so some programs
   ask before they trust it.
-- A save puts a new file in the place of the old one. It keeps the rights, but belongs to the user you logged in as.
+- A save puts a new file in the place of the old one. It keeps the rights, and the owner and group where the server allows
+  that. Usually only root may give a file to another owner. The list of transfers says when something was not kept.
 
 ## Compare and synchronise folders
 

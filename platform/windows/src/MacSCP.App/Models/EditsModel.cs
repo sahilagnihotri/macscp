@@ -39,15 +39,14 @@ public sealed class EditsModel : Observable
     private readonly Profile _profile;
     private readonly IDialogs _dialogs;
     private readonly TransfersModel _transfers;
-    private readonly Func<IFileSource?> _server;
     private readonly Action<string, string> _start;
     private readonly EditFolder _folder;
     private readonly Dictionary<Guid, EditRow> _jobs = [];
     private bool _watching;
 
-    internal EditsModel(Profile profile, IDialogs dialogs, TransfersModel transfers, Func<IFileSource?> server, Action<string, string>? start)
+    internal EditsModel(Profile profile, IDialogs dialogs, TransfersModel transfers, Action<string, string>? start)
     {
-        (_profile, _dialogs, _transfers, _server, _start, _folder) = (profile, dialogs, transfers, server, start ?? Editors.Start, new(profile.EditRoot));
+        (_profile, _dialogs, _transfers, _start, _folder) = (profile, dialogs, transfers, start ?? Editors.Start, new(profile.EditRoot));
         Rows.CollectionChanged += (_, _) => Raise(nameof(Any));
     }
 
@@ -89,7 +88,9 @@ public sealed class EditsModel : Observable
             {
                 open.Program = program;
                 if (open.IsHere) Start(program, open.LocalPath);
-                return;
+                if (!open.IsProblem || open.IsHere) return;
+                Stop(open);   // It did not open. This is another try.
+                if (Rows.Contains(open)) return;
             }
             if (entry.Size > Large && !_dialogs.Confirm($"\"{row.Name}\" has {Format.Size(entry.Size)}", "All of it is downloaded to edit it, and each save sends all of it back.", "Edit")) return;
             if (_transfers.Queue != queue) return;
@@ -119,7 +120,9 @@ public sealed class EditsModel : Observable
                 if (_transfers.Queue is not { } queue) continue;
                 foreach (var row in Rows.ToList())
                 {
-                    if (row.File.Check() is not { } upload) continue;
+                    var upload = row.File.Check();
+                    if (row.File.SavedWhileWaiting()) SendAgain(row);
+                    if (upload is null) continue;
                     row.Tell("Saving to the server");
                     Queue(queue, row, upload, null);
                 }
@@ -128,10 +131,17 @@ public sealed class EditsModel : Observable
         finally { _watching = false; }
     }
 
-    internal async Task EndedAsync(TransferJob job)
+    internal void Ended(TransferJob job)
     {
         if (!_jobs.TryGetValue(job.Id, out var row) || !Rows.Contains(row)) return;
         bool current = row.Job == job.Id, done = job.State == TransferState.Done;
+        if (job.State == TransferState.Paused)
+        {
+            if (!current) return;
+            row.File.Waits();
+            row.Tell((row.IsHere ? "Not saved to the server: paused" : "Not opened: paused") + (job.Reason is { } reason ? ", " + reason : ""), true);
+            return;
+        }
         if (job.Request.Direction == TransferDirection.Download)
         {
             if (done && !row.IsHere)
@@ -155,33 +165,36 @@ public sealed class EditsModel : Observable
         }
         // "Keep both" sent it under another name. The file that was opened is still someone else's.
         var other = job.DestinationName is { } name && name != row.Name ? name : null;
-        var now = other is null ? await StampAsync(row) : null;
-        if (!Rows.Contains(row)) return;
+        var now = other is null ? job.Arrived : null;
         if (current)
         {
             row.Job = null;
-            row.File.Saved(now is not null && now.Size == job.TotalBytes ? now : null);
+            row.File.Saved(now);
         }
         else if (now is not null) row.File.SavedLater(now);
         if (row.File.HasUnsent && !current) return;
-        row.Tell(other is null ? $"Saved to the server at {DateTime.Now:T}" : $"Saved to the server as \"{other}\"");
-    }
-
-    private async Task<FileStamp?> StampAsync(EditRow row)
-    {
-        try { return _server() is { } s && await s.FindAsync(row.RemotePath) is { Kind: FileKind.File } e ? FileStamp.Of(e) : null; }
-        catch (MacScpException) { return null; }
+        row.Tell((other is null ? $"Saved to the server at {DateTime.Now:T}" : $"Saved to the server as \"{other}\"") + (job.Reason is { } remark ? ", but " + remark : ""));
     }
 
     public void OpenAgain(EditRow row) { if (row.IsHere) Start(row.Program, row.LocalPath); }
-    public void SendAgain(EditRow row) => row.File.SendAgain();
+    public void SendAgain(EditRow row)
+    {
+        // A paused save goes on, and takes what the copy holds by then.
+        if (row.Job is { } job && row.File.IsSending) { row.Tell("Saving to the server"); _transfers.Queue?.Resume(job); }
+        else row.File.SendAgain();
+    }
 
     /// <summary>Later saves stay on this PC.</summary>
     public void Stop(EditRow row)
     {
         if (row.File.IsSending && !_dialogs.Confirm($"\"{row.Name}\" is being saved to the server", $"That stops now. Your copy stays in {row.LocalPath}.", "Stop", danger: true)) return;
         if (!row.File.IsSending && row.File.HasUnsent && !_dialogs.Confirm($"The server does not have your last changes to \"{row.Name}\"", $"Your copy stays in {row.LocalPath}.", "Stop", danger: true)) return;
-        if (row.Job is { } job) _transfers.Queue?.Cancel(job);
+        if (row.Job is { } job && _transfers.Queue is { } queue)
+        {
+            queue.Cancel(job);
+            // The part file is still being written. The row goes when that has ended.
+            if (!row.IsHere && queue.Snapshot().Any(j => j.Id == job && j.State.IsActive())) return;
+        }
         Forget(row);
     }
 
@@ -197,16 +210,16 @@ public sealed class EditsModel : Observable
     {
         if (rows.Count == 0) return null;
         var unsent = rows.Where(r => r.File.IsSending || r.File.HasUnsent).ToList();
-        var text = "What you save in the editor from now on stays on this PC.";
+        var text = "What you save in the editor from now on does not reach the server any more, and the copies that the server has are deleted. So save and close the files in the editor first.";
         if (unsent.Count > 0) text += "\n\nThe server does not have your last changes to these. The copies stay here:\n" + string.Join("\n", unsent.Take(8).Select(r => r.LocalPath)) + (unsent.Count > 8 ? "\n..." : "");
         return text;
     }
 
     internal static bool IsUnsent(EditRow row) => row.File.IsSending || row.File.HasUnsent;
 
-    /// <summary>The session ends. Copies the server has are deleted, the others stay.</summary>
-    internal void End()
+    /// <summary>The session of these ends. Copies the server has are deleted, the others stay.</summary>
+    internal void End(IReadOnlyList<EditRow> rows)
     {
-        foreach (var row in Rows.ToList()) { row.File.NotSaved(); Forget(row); }
+        foreach (var row in rows) { row.File.NotSaved(); Forget(row); }
     }
 }

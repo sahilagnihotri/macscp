@@ -745,4 +745,116 @@ public sealed class QueueTests(TestServer server) : IClassFixture<TestServer>
         Assert.True(answered);
         Assert.Empty(late);
     }
+
+    [Theory]
+    [InlineData(TransferDirection.Upload, ConflictAction.Skip)] [InlineData(TransferDirection.Upload, ConflictAction.KeepBoth)] [InlineData(TransferDirection.Upload, ConflictAction.Overwrite)]
+    [InlineData(TransferDirection.Download, ConflictAction.Skip)] [InlineData(TransferDirection.Download, ConflictAction.KeepBoth)] [InlineData(TransferDirection.Download, ConflictAction.Overwrite)]
+    public async Task A_target_that_changes_during_the_transfer_is_asked_about_again(TransferDirection direction, ConflictAction second)
+    {
+        var name = $"chg-{direction}-{second}";
+        bool up = direction == TransferDirection.Upload;
+        string l = L(name), r = R(name);
+        if (up) { File.WriteAllBytes(l, TestServer.Bytes(20_000_000)); TestServer.Shell($"printf old > {r}"); }
+        else { TestServer.Shell($"head -c 20000000 /dev/urandom > {r}"); File.WriteAllText(l, "old"); }
+        int asked = 0;
+        var resolver = new Resolver((_, _) => Task.FromResult(new ConflictDecision(++asked == 1 ? ConflictAction.Overwrite : second)));
+        await using var q = Queue(resolver, workers: 1);
+        bool changed = false;
+        q.Changed += (_, j) =>
+        {
+            if (changed || j.BytesDone < 1_000_000) return;
+            changed = true;
+            if (up) TestServer.Shell($"printf 'work of someone' > {r}"); else File.WriteAllText(l, "work of someone");
+        };
+        var id = q.Enqueue(up ? Up(l, r) : Down(r, l))[0];
+        await Settle(q);
+        Assert.Equal([3L, 15L], resolver.Asked.Select(a => a.DestinationSize));
+        var job = q.Find(id)!;
+        Assert.Equal((second == ConflictAction.Skip ? TransferState.Skipped : TransferState.Done, second == ConflictAction.KeepBoth ? $"{_id}-{name} (2)" : null), (job.State, job.DestinationName));
+        var there = up ? TestServer.Shell($"cd {server.Remote}; stat -c '%s %n' {_id}-{name}*").Split('\n') : [.. Directory.GetFiles(server.Local, $"{_id}-{name}*").Select(f => $"{new FileInfo(f).Length} {Path.GetFileName(f)}")];
+        Assert.Equal(second switch   // And no part file of what nobody wants any more.
+        {
+            ConflictAction.Skip => [$"15 {_id}-{name}"],
+            ConflictAction.KeepBoth => [$"15 {_id}-{name}", $"20000000 {_id}-{name} (2)"],
+            _ => new[] { $"20000000 {_id}-{name}" },
+        }, there.Order(StringComparer.Ordinal).OrderBy(t => t.Length));
+    }
+
+    [Fact]
+    public async Task A_target_that_never_stops_changing_is_left_alone()
+    {
+        File.WriteAllText(L("busy"), "mine"); Remote("busy", "x");
+        int n = 0;
+        var resolver = new Resolver((_, _) => { TestServer.Shell($"printf {new string('y', ++n + 1)} > {R("busy")}"); return Task.FromResult(new ConflictDecision(ConflictAction.Overwrite)); });
+        await using var q = Queue(resolver);
+        var id = q.Enqueue(Up(L("busy"), R("busy")))[0];
+        await Settle(q);
+        Assert.Equal((TransferState.Failed, 3), (q.Find(id)!.State, n));
+        Assert.Contains("changes all the time", q.Find(id)!.Reason);
+        Assert.Equal("yyyy", TestServer.Shell($"cat {R("busy")}"));
+    }
+
+    [Theory]
+    [InlineData(ConflictAction.Skip)] [InlineData(ConflictAction.KeepBoth)]
+    public async Task An_answer_for_the_rest_leaves_alone_what_was_agreed_to_before(ConflictAction answer)
+    {
+        foreach (var n in "abc") { Remote($"ag{n}", "1"); File.WriteAllText(L($"ag{n}"), "mine"); }
+        var requests = new List<TransferRequest>();
+        foreach (var n in "abc") requests.Add(Up(L($"ag{n}"), R($"ag{n}")) with { Replaces = FileStamp.Of((await server.Session.FindAsync(R($"ag{n}")))!) });
+        Remote("aga", "changed");
+        var resolver = new Resolver(answer, all: true);
+        await using var q = Queue(resolver, workers: 1);
+        q.Enqueue(requests);
+        await Settle(q);
+        Assert.Single(resolver.Asked);
+        Assert.Equal("changed mine mine", TestServer.Shell($"echo $(cat {R("aga")}) $(cat {R("agb")}) $(cat {R("agc")})"));
+    }
+
+    [Fact]
+    public async Task A_folder_that_is_there_in_another_case_is_the_folder()
+    {
+        var top = Directory.CreateDirectory(L("case")).FullName;
+        Directory.CreateDirectory(Path.Combine(top, "Docs", "Sub"));
+        TestServer.Shell($"mkdir -p {R("case")}/docs/sub; printf 1 > {R("case")}/docs/x; printf 2 > {R("case")}/docs/sub/y");
+        await using var q = Queue();
+        q.Enqueue(Down(R("case") + "/docs", Path.Combine(top, "docs"), true) with { TargetFolder = await new LocalSource(new PermanentRemover()).RealFolderAsync(top) });
+        await Settle(q);
+        Assert.All(q.Snapshot(), j => Assert.Equal((TransferState.Done, (string?)null), (j.State, j.Reason)));
+        Assert.Equal("12", File.ReadAllText(Path.Combine(top, "Docs", "x")) + File.ReadAllText(Path.Combine(top, "Docs", "Sub", "y")));
+        Assert.Equal(["Docs"], new DirectoryInfo(top).EnumerateFileSystemInfos().Select(f => f.Name));
+    }
+
+    [Fact]
+    public async Task An_upload_in_place_of_a_file_that_has_gone_gets_its_rights_and_tells_what_is_there_now()
+    {
+        File.WriteAllText(L("gone"), "secret"); Remote("gone", "1");
+        TestServer.Shell($"chgrp team {R("gone")}; chmod 640 {R("gone")}");
+        var was = (await server.Session.FindAsync(R("gone")))!;
+        TestServer.Shell($"rm {R("gone")}");
+        await using var q = Queue();
+        var id = q.Enqueue(Up(L("gone"), R("gone")) with { Replaces = FileStamp.Of(was), Like = was })[0];
+        await Settle(q);
+        Assert.Equal("640 team", TestServer.Shell($"stat -c '%a %G' {R("gone")}"));
+        Assert.Equal(FileStamp.Of((await server.Session.FindAsync(R("gone")))!), q.Find(id)!.Arrived);
+    }
+
+    [Fact]
+    public async Task A_second_try_gives_the_rights_of_the_file_that_the_first_one_saw()
+    {
+        using var proxy = new CuttableProxy();
+        File.WriteAllBytes(L("again"), TestServer.Bytes(30_000_000)); Remote("again", "old"); TestServer.Shell($"chmod 600 {R("again")}");
+        await using var q = Queue(new Resolver(ConflictAction.Overwrite), Through(server, proxy), workers: 1);
+        bool cut = false;
+        q.Changed += (_, j) =>
+        {
+            if (cut || j.BytesDone < 3_000_000) return;
+            cut = true;
+            TestServer.Shell($"rm {R("again")}");
+            ThreadPool.QueueUserWorkItem(_ => proxy.Cut());
+        };
+        var id = q.Enqueue(Up(L("again"), R("again")))[0];
+        await Settle(q);
+        Assert.Equal((TransferState.Done, 2), (q.Find(id)!.State, q.Find(id)!.Attempts));
+        Assert.Equal("600", TestServer.Shell($"stat -c %a {R("again")}"));
+    }
 }

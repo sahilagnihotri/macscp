@@ -19,7 +19,8 @@ public sealed partial class SftpSession
     /// </summary>
     /// <param name="partId">Goes into the name of the part file. Transfers with another id never continue it.</param>
     /// <param name="overwrite">Without it a file that is there, or appears meanwhile, is left alone and the transfer fails.</param>
-    public async Task DownloadAsync(string remote, string local, bool resume = false, bool overwrite = false, string? partId = null, Action<long, long>? progress = null, CancellationToken ct = default)
+    /// <param name="ensureSame">Called when everything has arrived, just before an old file goes. Throws when that is not the one that may go. The part file stays.</param>
+    public async Task DownloadAsync(string remote, string local, bool resume = false, bool overwrite = false, string? partId = null, Action<long, long>? progress = null, Func<Task>? ensureSame = null, CancellationToken ct = default)
     {
         WindowsNames.CheckDownload(remote, local);
         var info = await StatAsync(remote, ct).ConfigureAwait(false);
@@ -52,6 +53,7 @@ public sealed partial class SftpSession
                     ct).ConfigureAwait(false);
                 File.SetLastWriteTimeUtc(file, info.Modified.UtcDateTime);
             }
+            if (overwrite && ensureSame is not null) await ensureSame().ConfigureAwait(false);
             try { File.Move(part, local, overwrite); }
             catch (IOException) when (!overwrite && File.Exists(local)) { throw MacScpException.AlreadyExists(local); }
             if ((replaced & FileAttributes.Hidden) != 0)
@@ -69,8 +71,9 @@ public sealed partial class SftpSession
     /// replaced only after the whole file arrived. SFTP v3 cannot rename over a file, so it is removed first and
     /// there is a short moment without it. Cancelling does not interrupt that moment.
     /// </summary>
+    /// <param name="like">Gives the rights and the owner when the file it replaces has gone meanwhile.</param>
     /// <returns>What the server did not accept although the file arrived, or null.</returns>
-    public async Task<string?> UploadAsync(string local, string remote, bool resume = false, bool overwrite = false, string? partId = null, Action<long, long>? progress = null, string? folder = null, string? targetFolder = null, CancellationToken ct = default)
+    public async Task<string?> UploadAsync(string local, string remote, bool resume = false, bool overwrite = false, string? partId = null, Action<long, long>? progress = null, string? folder = null, string? targetFolder = null, FileEntry? like = null, Func<Task>? ensureSame = null, CancellationToken ct = default)
     {
         SafeFileHandle input;
         try { input = File.OpenHandle(local, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, FileOptions.Asynchronous | FileOptions.SequentialScan); }
@@ -85,13 +88,15 @@ public sealed partial class SftpSession
         var part = PartPath(remote, partId);
 
         // Windows has no mode bits: keep the mode of the file being replaced, otherwise the usual 0644.
-        var mode = DefaultMode;
+        var mode = like is null ? DefaultMode : like.Kind == FileKind.File ? (UnixFilePermissions)(like.Permissions & 0x1FF) : PrivateMode;
+        var owner = like is { Kind: FileKind.File } ? like.Owner : null;
         if (await FindAsync(remote, ct).ConfigureAwait(false) is { } existing)
         {
             if (existing.IsDirectory || !overwrite) throw MacScpException.AlreadyExists(remote);
             // For a link, the file it points at has the mode that counts. When that cannot be told, stay private.
             var replaced = existing.Kind == FileKind.Symlink ? await AttributesAsync(remote, true, ct).ConfigureAwait(false) : existing;
             mode = replaced is { Kind: FileKind.File } ? (UnixFilePermissions)(replaced.Permissions & 0x1FF) : PrivateMode;
+            owner = replaced?.Owner;
         }
 
         long offset = 0, partSize = 0;
@@ -143,8 +148,20 @@ public sealed partial class SftpSession
 
         // On the open handle, not by path. The file is private until this point, and stays so in a folder that is not the one that was meant.
         await EnsureFolderAsync().ConfigureAwait(false);
+        if (overwrite && ensureSame is not null) await ensureSame().ConfigureAwait(false);   // Now too, because a part file that others may read is not continued.
         // Some servers refuse this, and SFTP v3 has no dates before 1970 or after 2106. Neither is worth losing the upload.
         var refused = new List<string>();
+        // The new file is ours, and the old one may not have been. Before the rights, because a new owner takes some of them away.
+        if (owner is { } was)
+        {
+            var ours = await RunAsync(part, (_, t) => output.GetAttributesAsync(t.Token).AsTask(), ct).ConfigureAwait(false);
+            if ((ours.Uid, ours.Gid) != was && !await TrySetAsync((_, t) => output.SetAttributesAsync(ids: was, cancellationToken: t)).ConfigureAwait(false))
+            {
+                if (ours.Uid != was.Uid) refused.Add("owner");
+                // Only root gives files away, but everyone may choose among their own groups.
+                if (ours.Gid != was.Gid && (ours.Uid == was.Uid || !await TrySetAsync((_, t) => output.SetAttributesAsync(ids: (ours.Uid, was.Gid), cancellationToken: t)).ConfigureAwait(false))) refused.Add("group");
+            }
+        }
         if (!await TrySetAsync((_, t) => output.SetAttributesAsync(permissions: mode, cancellationToken: t)).ConfigureAwait(false)) refused.Add("rights");
         if (modified.ToUnixTimeSeconds() is < 0 or > uint.MaxValue || !await TrySetAsync((_, t) => output.SetAttributesAsync(times: (modified, modified), cancellationToken: t)).ConfigureAwait(false)) refused.Add("date");
         async Task<bool> TrySetAsync(Func<SftpClient, CancellationToken, ValueTask> set)
@@ -157,13 +174,14 @@ public sealed partial class SftpSession
         if (await FindAsync(remote, ct).ConfigureAwait(false) is not null)
         {
             if (!overwrite) throw MacScpException.AlreadyExists(remote);
+            if (ensureSame is not null) await ensureSame().ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             // From here on it goes to the end, or a cancel would leave neither the old file nor the new one under this name.
             ct = CancellationToken.None;
             await RemoveFileAsync(remote, ct).ConfigureAwait(false);
         }
         await RenameAsync(part, remote, ct).ConfigureAwait(false);
-        return refused.Count == 0 ? null : $"the server did not take over its {string.Join(" and ", refused)}";
+        return refused.Count == 0 ? null : $"the server did not take over its {string.Join(refused.Count > 2 ? ", " : " and ", refused)}";
     }
 
     private static void CheckReplaceable(string local, FileAttributes attributes)

@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
@@ -8,6 +10,7 @@ using MacSCP.App.Models;
 using MacSCP.App.Views;
 using MacSCP.Core.Sites;
 using MacSCP.Core.Tests;
+using MacSCP.Core.Transfers;
 
 namespace MacSCP.App.Tests;
 
@@ -213,6 +216,70 @@ public sealed class ServerWindowTests(TestServer server) : IClassFixture<TestSer
         await Ui.UntilAsync(() => !m.IsConnected, "the closed session to end");
         Assert.Single(w.Sessions);
         Assert.True(w.Current.Model.IsConnected);
+    });
+
+    private static List<Window> Dialogs() => [.. Application.Current.Windows.OfType<Window>().Where(x => x is not MainWindow && x.IsLoaded)];
+
+    [Fact]
+    public Task The_last_tab_stays_when_the_other_one_went_during_the_question() => WindowTests.WithAsync(New("last"), async (w, _, _) =>
+    {
+        var files = New("last-files");
+        using (var big = File.Create(Path.Combine(files, "big.bin"))) big.SetLength(300 << 20);
+        await ConnectAsync(w, files);
+        var first = w.Current; var m = first.Model;
+        await Ui.UntilAsync(() => m.Local.Rows.Any(r => r.Name == "big.bin"), "the big file");
+        m.Transfer(m.Local, [m.Local.Rows.Single(r => r.Name == "big.bin")]);
+        await Ui.UntilAsync(() => m.Transfers.Rows.Count == 1, "the transfer");
+        m.Transfers.Pause(m.Transfers.Rows);
+        await Ui.UntilAsync(() => m.Transfers.Rows[0].Job.State == Core.Transfers.TransferState.Paused, "the pause");
+        // A server that takes the call and says nothing, until it hangs up.
+        var silent = new TcpListener(IPAddress.Loopback, 0); silent.Start();
+        var taken = silent.AcceptTcpClientAsync();
+        var login = await LoginAsync(w, ((IPEndPoint)silent.LocalEndpoint).Port);
+        var other = await taken;
+        await Ui.UntilAsync(() => w.Sessions.Count == 2, "the second tab");
+        w.Current.Press(Key.Tab, ModifierKeys.Control);
+        Assert.Equal(first, w.Current);
+        var closing = w.Dispatcher.InvokeAsync(() => w.Current.Press(Key.W, ModifierKeys.Control));
+        var ask = await DialogAsync("Transfers are not finished");
+        other.Close(); silent.Stop();
+        await Ui.UntilAsync(() => Dialogs().Count == 2, "the message of the failed login");
+        Dialogs().Single(x => x != ask).Close();
+        await Ui.UntilAsync(() => w.Sessions.Count == 1, "the second tab to go");
+        Click(ask, "AnswerClosetab");
+        await EndAsync(closing.Task); await EndAsync(login);
+        await Ui.UntilAsync(() => !m.IsConnected, "the end of the session");
+        Assert.Equal((first, 1, 1), (w.Current, w.Tabs.Items.Count, w.Host.Children.Count));
+    });
+
+    [Fact]
+    public Task Two_tabs_ask_one_after_the_other() => WindowTests.WithAsync(New("two"), async (w, _, _) =>
+    {
+        var files = New("two-files");
+        File.WriteAllText(Path.Combine(files, "one"), "1"); File.WriteAllText(Path.Combine(files, "two"), "1");
+        TestServer.Shell($"cd {server.Remote}; printf x > one; printf x > two");
+        await ConnectAsync(w, files);
+        var a = w.Current;
+        Assert.True(await EndAsync(await LoginAsync(w, TestServer.Port)));
+        var b = w.Sessions[1];
+        await Ui.UntilAsync(() => a.Model.Local.Rows.Any(r => r.Name == "one") && b.Model.Remote.IsInFolder && b.Model.Local.Rows.Any(r => r.Name == "two"), "both tabs");
+        a.Model.Transfer(a.Model.Local, [a.Model.Local.Rows.Single(r => r.Name == "one")]);
+        var first = await DialogAsync("\"one\" is already there");
+        b.Model.Transfer(b.Model.Local, [b.Model.Local.Rows.Single(r => r.Name == "two")]);
+        await Ui.UntilAsync(() => b.Model.Transfers.Rows.Count == 1 && b.Model.Transfers.Rows[0].Job.State == Core.Transfers.TransferState.WaitingForDecision, "the second question");
+        await Task.Delay(300);
+        Assert.Equal([first], Dialogs());
+        Assert.Equal(a, w.Current);
+        // One that is taken back while it waits is never asked.
+        b.Model.Transfers.Cancel(b.Model.Transfers.Rows);
+        await Ui.UntilAsync(() => b.Model.Transfers.Rows[0].Job.State == Core.Transfers.TransferState.Cancelled, "the cancel");
+        b.Model.Transfer(b.Model.Local, [b.Model.Local.Rows.Single(r => r.Name == "two")]);
+        await Ui.UntilAsync(() => b.Model.Transfers.Rows.Count == 2 && b.Model.Transfers.Rows[1].Job.State == Core.Transfers.TransferState.WaitingForDecision, "the third question");
+        first.Close();
+        var second = await DialogAsync("\"two\" is already there");
+        Assert.Equal(b, w.Current);
+        second.Close();
+        await Ui.UntilAsync(() => Dialogs().Count == 0 && b.Model.Transfers.Rows.All(r => !r.Job.State.IsActive()), "the end");
     });
 
     [Fact]

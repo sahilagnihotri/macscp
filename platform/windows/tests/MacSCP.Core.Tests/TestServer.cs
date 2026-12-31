@@ -28,11 +28,19 @@ public sealed class TestServer : IAsyncLifetime
 
     public string KnownHosts => Path.Combine(Local, "ssh", "known_hosts");
 
-    public ConnectionSettings Settings(Authentication? authentication = null, IHostKeyPrompter? prompter = null) =>
-        new(Host, Port, User, authentication ?? new Authentication.Password(Password))
+    public ConnectionSettings Settings(Authentication? authentication = null, IHostKeyPrompter? prompter = null, string user = User) =>
+        new(Host, Port, user, authentication ?? new Authentication.Password(Password))
         {
             KnownHostsPath = KnownHosts, SystemKnownHostsPath = null, Prompter = prompter ?? new Prompter(HostKeyDecision.TrustOnce),
         };
+
+    /// <summary>Root of the container. Only root can give a file to someone else.</summary>
+    public async Task<SftpSession> ConnectAsRootAsync()
+    {
+        var s = new SftpSession(Settings(new Authentication.KeyFile(Key("id_ed25519")), user: "root"));
+        await s.ConnectAsync();
+        return s;
+    }
 
     public async Task<SftpSession> ConnectAsync()
     {

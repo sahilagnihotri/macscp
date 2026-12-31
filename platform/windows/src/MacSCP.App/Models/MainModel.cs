@@ -21,7 +21,7 @@ public sealed class MainModel : Observable
     {
         (Profile, _dialogs, _remover, _prompter) = (profile, dialogs, remover, new(dialogs, profile.Trusted));
         Transfers = new(ui);
-        Edits = new(profile, dialogs, Transfers, () => Remote.Source, startEditor);
+        Edits = new(profile, dialogs, Transfers, startEditor);
         Transfers.Ended += OnEnded;
         Local.Attach(new LocalSource(remover, home));
         Local.IsActive = true;
@@ -178,13 +178,13 @@ public sealed class MainModel : Observable
 
     private async Task CloseAsync()
     {
-        var (queue, session) = (Transfers.Queue, _session);
+        var (queue, session, edits) = (Transfers.Queue, _session, Edits.Rows.ToList());   // A new login may open files before the old queue has ended.
         (_session, _settings, Site) = (null, null, null);
         (IsConnected, IsLost) = (false, false);
         Transfers.Attach(null);
         Remote.Attach(null);
         if (queue is not null) await queue.DisposeAsync();
-        Edits.End();   // After the queue, which may still read a copy.
+        Edits.End(edits);   // After the queue, which may still read a copy.
         if (session is not null) await session.DisposeAsync();
     }
 
@@ -247,7 +247,7 @@ public sealed class MainModel : Observable
     // Shows what arrived, or what a move took away, in the folder on screen. Many ends in a row cause one refresh.
     private void OnEnded(TransferJob job)
     {
-        _ = Edits.EndedAsync(job);
+        Edits.Ended(job);
         if (job.State is not (TransferState.Done or TransferState.Failed)) return;
         bool up = job.Request.Direction == TransferDirection.Upload;
         Note(Remote, job.Request.RemotePath, up || job.Request.Move);

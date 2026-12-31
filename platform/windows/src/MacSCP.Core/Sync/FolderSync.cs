@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using MacSCP.Core.Files;
 using MacSCP.Core.Sftp;
 using MacSCP.Core.Transfers;
@@ -20,6 +22,8 @@ public sealed record SyncOptions(SyncDirection Direction, bool Delete = false, b
 /// <param name="LocalFolder">Where the folder around it really was, or would be, when it was read. The same for the server.</param>
 public sealed record SyncItem(string Path, SyncAction Action, string Reason, bool Suggested, FileEntry? Here, FileEntry? There, string LocalFolder, string RemoteFolder)
 {
+    /// <summary>For a folder that would be deleted: what was in it, down to the last file.</summary>
+    internal string? Contents { get; init; }
     public bool IsDirectory => (Here ?? There)?.IsDirectory == true;
     // The name each side has. They can differ in upper and lower case.
     internal string LocalPath => System.IO.Path.Join(LocalFolder, (Here ?? There)!.Name);
@@ -104,15 +108,22 @@ public static class FolderSync
                 if (b is null)
                 {
                     if (options.Direction != SyncDirection.ToThisPc) Add(SyncAction.Upload, "only on this PC", true);
-                    else if (options.Delete) Add(SyncAction.DeleteHere, "not on the server", true);
+                    else if (options.Delete) await AddDeleteAsync(SyncAction.DeleteHere, "not on the server", true, local, Plain(System.IO.Path.Join(here, a!.Name))).ConfigureAwait(false);
                 }
                 else if (options.Direction != SyncDirection.ToServer)
                 {
                     if (WindowsNames.Problem(b.Name) is { } problem) Tell(problem); else Add(SyncAction.Download, "only on the server", true);
                 }
                 // A name this PC cannot hold is missing here for that reason alone, which says nothing about whether it is still wanted.
-                else if (options.Delete) Add(SyncAction.DeleteOnServer, WindowsNames.Problem(b.Name) is { } why ? "not on this PC: " + why : "not on this PC", WindowsNames.Problem(b.Name) is null);
+                else if (options.Delete) await AddDeleteAsync(SyncAction.DeleteOnServer, WindowsNames.Problem(b.Name) is { } why ? "not on this PC: " + why : "not on this PC", WindowsNames.Problem(b.Name) is null, remote, PosixPath.Join(there, b.Name)).ConfigureAwait(false);
 
+                async Task AddDeleteAsync(SyncAction action, string reason, bool suggested, IFileSource source, string full)
+                {
+                    if (!(a ?? b)!.IsDirectory) { Add(action, reason, suggested); return; }
+                    progress?.Invoke(path);
+                    try { result.Add(new(path, action, reason, suggested, a, b, here, there) { Contents = await ContentsAsync(source, full, ct).ConfigureAwait(false) }); }
+                    catch (MacScpException e) when (e.Kind is ErrorKind.PermissionDenied or ErrorKind.NoSuchFile or ErrorKind.Local) { Tell("cannot be read, so it is not offered for deletion: " + e.Message); }
+                }
                 void Tell(string reason) => Add(SyncAction.Nothing, reason, false);
                 void Add(SyncAction action, string reason, bool suggested) => result.Add(new(path, action, reason, suggested, a, b, here, there));
                 void Differs(FileEntry x, FileEntry y)
@@ -137,6 +148,26 @@ public static class FolderSync
         return (new TransferRequest(up ? TransferDirection.Upload : TransferDirection.Download, Plain(i.LocalPath), i.RemotePath, i.IsDirectory, Replaces: old is { Kind: FileKind.File } ? FileStamp.Of(old) : null, TargetFolder: up ? i.RemoteFolder : i.LocalFolder), (string?)(up ? i.LocalFolder : i.RemoteFolder));
     });
 
+    // Names, sizes and times of everything below a folder in one number. Links are not followed, so it always ends.
+    private static async Task<string> ContentsAsync(IFileSource source, string folder, CancellationToken ct)
+    {
+        using var sum = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var open = new Stack<(string Full, string Below)>([(folder, "")]);
+        while (open.TryPop(out var at))
+        {
+            ct.ThrowIfCancellationRequested();
+            var (entries, hidden) = await source.ListCountingAsync(at.Full, ct).ConfigureAwait(false);
+            sum.AppendData(Encoding.UTF8.GetBytes($"{at.Below}\0{hidden}\0"));
+            foreach (var e in entries.OrderBy(e => e.Name, StringComparer.Ordinal))
+            {
+                // The time of a folder also changes when a program only looks at it with a lock file. What is in it is compared anyway.
+                sum.AppendData(Encoding.UTF8.GetBytes($"{e.Name}\0{e.Kind}\0{(e.IsDirectory ? 0 : e.Size)}\0{(e.IsDirectory ? 0 : e.Modified.UtcTicks)}\0"));
+                if (e.IsDirectory) open.Push((source.Join(at.Full, e.Name), $"{at.Below}/{e.Name}"));
+            }
+        }
+        return Convert.ToHexString(sum.GetHashAndReset());
+    }
+
     private static string Plain(string path) => path.StartsWith(@"\\?\UNC\", StringComparison.Ordinal) ? @"\\" + path[8..] : path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path[4..] : path;
 
     /// <summary>Deletes one chosen item, if it is still what was compared.</summary>
@@ -150,6 +181,7 @@ public static class FolderSync
         if (await source.RealFolderAsync(folder, ct).ConfigureAwait(false) != (here ? item.LocalFolder : item.RemoteFolder)) throw MacScpException.Local($"{path}: the folder was replaced since the comparison, so nothing was deleted");
         var now = await source.FindAsync(path, ct).ConfigureAwait(false) ?? throw MacScpException.NoSuchFile(path);
         if (now.Kind != seen.Kind || now.Kind == FileKind.File && FileStamp.Of(now) != FileStamp.Of(seen)) throw MacScpException.Local($"{path} changed since the comparison, so it was not deleted");
+        if (now.IsDirectory && await ContentsAsync(source, path, ct).ConfigureAwait(false) != item.Contents) throw MacScpException.Local($"{path}: something in it changed since the comparison, so it was not deleted");
         // It goes because the other side does not have it. By now it may.
         if (await (here ? remote : local).FindAsync(other, ct).ConfigureAwait(false) is not null) throw MacScpException.Local($"{path} exists on both sides now, so it was not deleted");
         await (now.IsDirectory ? source.RemoveRecursiveAsync(path, ct) : source.RemoveFileAsync(path, ct)).ConfigureAwait(false);

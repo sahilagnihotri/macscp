@@ -190,6 +190,49 @@ public sealed class SyncTests(TestServer server) : IClassFixture<TestServer>
         await Assert.ThrowsAsync<ArgumentException>(() => FolderSync.DeleteAsync(last with { Action = SyncAction.Upload }, new(_recorder), Remote));
     }
 
+    [Theory]
+    [InlineData(true, "changed")] [InlineData(true, "new")] [InlineData(true, "gone")] [InlineData(true, "hidden")] [InlineData(true, "none")] [InlineData(true, "closed")]
+    [InlineData(false, "changed")] [InlineData(false, "new")] [InlineData(false, "gone")] [InlineData(false, "none")]
+    public async Task A_folder_is_not_deleted_when_something_in_it_changed(bool there, string what)
+    {
+        string path = "old/deep/x", other = "old/deep/new";
+        Here("keep", "k"); Server(There("keep", "k"));
+        if (there) Server(There(path, "1")); else Here(path, "1");
+        var item = Assert.Single(await Compare(there ? SyncDirection.ToServer : SyncDirection.ToThisPc, delete: true));
+        Assert.Equal("old", item.Path);
+        switch (what)
+        {
+            case "changed": if (there) Server(There(path, "2", 2)); else Here(path, "2", 2); break;
+            case "new": if (there) Server(There(other, "2")); else Here(other, "2"); break;
+            case "gone": if (there) Server("rm " + path); else File.Delete(Path.Combine(L, path)); break;
+            case "hidden": Server("touch \"$(printf 'old/deep/a\\nb')\""); break;   // Not in the list, but it would go too.
+            case "closed": Server("chmod 0 old/deep"); break;
+        }
+        Task Delete() => FolderSync.DeleteAsync(item, there ? Local : new(_recorder), Remote);
+        try
+        {
+            if (what == "none") await Delete();
+            else if (what == "closed") await Expect.Error(ErrorKind.PermissionDenied, Delete);
+            else Assert.Contains("something in it changed", (await Expect.Error(ErrorKind.Local, Delete)).Message);
+        }
+        finally { if (what == "closed") Server("chmod 700 old/deep"); }
+        if (there) Assert.Equal(what == "none" ? "keep" : "keep old", TestServer.Shell($"echo $(ls {R})"));
+        else Assert.Equal(what == "none" ? [Path.Combine(L, "old")] : [], _recorder.Asked);
+    }
+
+    [Fact]
+    public async Task A_folder_with_something_unreadable_in_it_is_not_offered_for_deletion()
+    {
+        Here("keep", "k"); Server(There("keep", "k"), There("old/deep/x", "1"), "chmod 0 old/deep");
+        try
+        {
+            var item = Assert.Single(await Compare(SyncDirection.ToServer, delete: true));
+            Assert.Equal(("old", SyncAction.Nothing), (item.Path, item.Action));
+            Assert.Contains("not offered for deletion", item.Reason);
+        }
+        finally { Server("chmod 700 old/deep"); }
+    }
+
     [Fact]
     public void Marks_differences_of_two_lists()
     {

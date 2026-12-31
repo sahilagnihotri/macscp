@@ -129,7 +129,125 @@ public sealed partial class MainTests
         Assert.False(e.IsProblem);
         Assert.Equal("two", Cat(e.RemotePath));
         Assert.False(m.ConfirmLeaving("Quit"));
-        Assert.EndsWith("What you save in the editor from now on stays on this PC.|Quit|False", _dialogs.Said.Last());
+        Assert.EndsWith("So save and close the files in the editor first.|Quit|False", _dialogs.Said.Last());
+    });
+
+    [Fact]
+    public async Task A_save_without_a_connection_says_so_and_goes_on_later()
+    {
+        var proxy = new CuttableProxy();
+        await WithAsync(async (m, _) =>
+        {
+            TestServer.Shell($"cd {m.Remote.Path}; printf 1 > a; printf 1 > b");
+            var a = await OpenAsync(m, "a"); var b = await OpenAsync(m, "b");
+            await ShowsAsync(b, "Open.");
+            int port = proxy.Port;
+            proxy.Dispose();
+            Save(a, "two"); Save(b, "two");
+            // The one that was tried fails, and the other one waits.
+            await Ui.UntilAsync(() => a.State.StartsWith("Not saved to the server: ") && b.State.StartsWith("Not saved to the server: "), "both to end", 40);
+            Assert.True(a.CanSend && b.CanSend);
+            var waits = Assert.Single(m.Edits.Rows, r => r.State.StartsWith("Not saved to the server: paused, "));
+            // The next save is a new try, and one save is one try.
+            var job = m.Transfers.Rows.Single(r => r.Job.State == TransferState.Paused);
+            Save(waits, "three!");
+            await Ui.UntilAsync(() => job.Job.State.IsActive(), "another try");
+            Assert.Equal("Saving to the server", waits.State);
+            await Ui.UntilAsync(() => waits.IsProblem, "the end of that try", 40);
+            // The question about leaving counts them as not saved.
+            _dialogs.OnConfirm = _ => false;
+            Assert.False(m.ConfirmLeaving("Quit"));
+            Assert.Contains(a.LocalPath, _dialogs.Said.Last()); Assert.Contains(b.LocalPath, _dialogs.Said.Last());
+            using var back = new CuttableProxy(port: port);
+            m.Edits.SendAgain(a); m.Edits.SendAgain(b);
+            await ShowsAsync(a, "Saved to the server at"); await ShowsAsync(b, "Saved to the server at");
+            Assert.Equal(waits == a ? "three!|two" : "two|three!", Cat(a.RemotePath) + "|" + Cat(b.RemotePath));
+            await Task.Delay(400);
+            Assert.False(a.IsProblem || b.IsProblem || EditsModel.IsUnsent(a) || EditsModel.IsUnsent(b));
+        }, s => s with { Port = proxy.Port });
+    }
+
+    [Theory]
+    [InlineData(true)] [InlineData(false)]
+    public Task Stopping_an_opening_leaves_nothing_behind(bool inTheList) => WithAsync(async (m, _) =>
+    {
+        TestServer.Shell($"cd {m.Remote.Path}; dd if=/dev/zero of=big bs=1M count=300 2>/dev/null");
+        await m.Remote.RefreshAsync(); m.Profile.SaveState(new() { Editor = Notepad }); _dialogs.OnConfirm = _ => true;
+        await m.EditAsync(m.Remote, Row(m.Remote, "big"));
+        await Ui.UntilAsync(() => m.Transfers.Rows.Count == 1 && m.Transfers.Rows[0].Job.BytesDone > 0, "the start");
+        if (inTheList) m.Transfers.Cancel(m.Transfers.Rows); else m.Edits.Stop(m.Edits.Rows[0]);
+        await Ui.UntilAsync(() => m.Edits.Rows.Count == 0, "the row to go");
+        Assert.Empty(Directory.GetFileSystemEntries(m.Profile.EditRoot));
+        Assert.Empty(_started);
+    });
+
+    [Fact]
+    public Task An_opening_that_waits_or_failed_can_be_tried_again() => WithAsync(async (m, _) =>
+    {
+        TestServer.Shell($"cd {m.Remote.Path}; printf 1 > s; chmod 0 s; dd if=/dev/zero of=big bs=1M count=300 2>/dev/null"); await m.Remote.RefreshAsync();
+        m.Profile.SaveState(new() { Editor = Notepad }); _dialogs.OnConfirm = _ => true;
+        await m.EditAsync(m.Remote, Row(m.Remote, "s")); await ShowsAsync(m.Edits.Rows[0], "Not opened");
+        TestServer.Shell($"chmod 644 {m.Remote.Path}/s");
+        await m.EditAsync(m.Remote, Row(m.Remote, "s"));
+        await Ui.UntilAsync(() => _started.Count == 1, "the editor");
+        Assert.Equal("1", File.ReadAllText(m.Edits.Rows.Single().LocalPath));
+
+        await m.EditAsync(m.Remote, Row(m.Remote, "big"));
+        var e = m.Edits.Rows[1];
+        await Ui.UntilAsync(() => m.Transfers.Rows[^1].Job.BytesDone > 0, "the start");
+        m.Transfers.Pause([m.Transfers.Rows[^1]]);
+        await ShowsAsync(e, "Not opened: paused");
+        m.Transfers.Continue([m.Transfers.Rows[^1]]);
+        await Ui.UntilAsync(() => _started.Count == 2, "the editor", 30);
+        await ShowsAsync(e, "Open.");
+        Assert.Equal(300 << 20, new FileInfo(e.LocalPath).Length);
+    });
+
+    [Fact]
+    public async Task Saves_ask_nothing_when_only_the_transfers_have_a_connection()
+    {
+        using var proxy = new CuttableProxy();
+        await WithAsync(async (m, _) =>
+        {
+            TestServer.Shell($"printf 1 > {m.Remote.Path}/a"); var e = await OpenAsync(m, "a");
+            await ShowsAsync(e, "Open.");
+            proxy.Cut();
+            foreach (var text in new[] { "one", "two and", "and three" })   // A question would fail the test.
+            {
+                Save(e, text);
+                await Ui.UntilAsync(() => Cat(e.RemotePath) == text, text);
+                await Ui.UntilAsync(() => !EditsModel.IsUnsent(e), "the end of the save");
+            }
+        }, s => s with { Port = proxy.Port });
+    }
+
+    [Fact]
+    public Task A_new_login_while_the_old_session_still_ends_keeps_its_own_edits() => WithAsync(async (m, _) =>
+    {
+        TestServer.Shell($"cd {m.Remote.Path}; printf 1 > a; printf 1 > old; printf 1 > held");
+        File.WriteAllText(Path.Combine(m.Local.Path, "held"), "x"); await m.Local.RefreshAsync();
+        var old = await OpenAsync(m, "old");
+        // Holds up the end of the queue, as a server that does not answer does.
+        using var go = new ManualResetEventSlim();
+        _dialogs.OnConflict = _ => { go.Wait(TimeSpan.FromSeconds(60)); return new(ConflictAction.Skip); };
+        m.Transfer(m.Local, [Row(m.Local, "held")]);
+        await Ui.UntilAsync(() => m.Transfers.Rows[^1].Job.State == TransferState.WaitingForDecision, "the question");
+        var site = m.Site!;
+        var leaving = m.DisconnectAsync();
+        try
+        {
+            Assert.True(await m.ConnectAsync(site, TestServer.Password, false));
+            var e = await OpenAsync(m, "a");
+            Assert.False(leaving.IsCompleted);   // Or this test shows nothing.
+            go.Set();
+            await leaving;
+            Assert.Equal([e], m.Edits.Rows);
+            Assert.False(File.Exists(old.LocalPath));
+            Save(e, "my work");
+            await ShowsAsync(e, "Saved to the server at");
+            Assert.Equal("my work", Cat(e.RemotePath));
+        }
+        finally { go.Set(); }
     });
 
     [Fact]
@@ -367,6 +485,27 @@ public sealed partial class MainTests
         Assert.False(s.Delete);
         await s.CompareAsync();
         Assert.Equal(["kept: Upload"], Told(s));
+    });
+
+    [Fact]
+    public Task Synchronising_runs_once_and_can_be_stopped() => WithAsync(async (m, _) =>
+    {
+        File.WriteAllText(Path.Combine(m.Local.Path, "new"), "n"); TestServer.Shell($"mkdir {m.Remote.Path}/old"); await m.Local.RefreshAsync(); await m.Remote.RefreshAsync();
+        var s = Sync(m); s.Delete = true; await s.CompareAsync();
+        // Stopped before the question: nothing happens at all.
+        var one = s.RunAsync();
+        Assert.True(s.IsBusy); Assert.False(s.CanRun);
+        Assert.False(await s.RunAsync());
+        s.Stop();
+        Assert.False(await one);
+        Assert.Empty(m.Transfers.Rows); Assert.Empty(_dialogs.Said);
+        Assert.False(s.IsBusy); Assert.True(s.CanRun);
+        _dialogs.OnConfirm = _ => { s.Stop(); return true; };
+        Assert.True(await s.RunAsync());
+        await IdleAsync(m);
+        Assert.Contains("Copies that were started go on in the list of transfers", Assert.Single(_dialogs.Errors));
+        Assert.Equal("new old", TestServer.Shell($"echo $(ls {m.Remote.Path})"));
+        Assert.Single(m.Transfers.Rows);
     });
 
     [Fact]

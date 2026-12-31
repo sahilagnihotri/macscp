@@ -73,9 +73,8 @@ public partial class MainWindow : Window
     internal async Task CloseTabAsync(SessionView view)
     {
         if (!Host.Children.Contains(view)) return;
-        bool last = Tabs.Items.Count == 1;
-        if (!view.Model.ConfirmLeaving(last ? "Disconnect" : "Close tab") || !Host.Children.Contains(view)) return;
-        if (last) { await view.Model.DisconnectAsync(); return; }
+        if (!view.Model.ConfirmLeaving(Tabs.Items.Count == 1 ? "Disconnect" : "Close tab") || !Host.Children.Contains(view)) return;
+        if (Tabs.Items.Count == 1) { await view.Model.DisconnectAsync(); return; }   // Counted again: the others can have gone while the question was open.
         Remove(view);
         var ending = view.EndAsync();
         _ending.Add(ending);

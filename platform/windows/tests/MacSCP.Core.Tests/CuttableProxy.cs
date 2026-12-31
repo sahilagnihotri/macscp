@@ -6,7 +6,7 @@ namespace MacSCP.Core.Tests;
 /// <summary>Forwards to the test server until told to cut or to freeze every connection through it.</summary>
 public sealed class CuttableProxy : IDisposable
 {
-    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly TcpListener _listener;
     private readonly List<TcpClient> _clients = [];
     private volatile bool _frozen;
     private readonly int _delay;
@@ -14,8 +14,9 @@ public sealed class CuttableProxy : IDisposable
     public int Connections { get; private set; }
 
     /// <param name="delay">Milliseconds everything the client sends is held back.</param>
-    public CuttableProxy(int delay = 0)
+    public CuttableProxy(int delay = 0, int port = 0)
     {
+        _listener = new(IPAddress.Loopback, port);
         _delay = delay;
         _listener.Start();
         Port = ((IPEndPoint)_listener.LocalEndpoint).Port;

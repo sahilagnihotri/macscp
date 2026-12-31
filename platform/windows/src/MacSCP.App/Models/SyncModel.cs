@@ -98,23 +98,24 @@ public sealed class SyncModel(MainModel main, IDialogs dialogs, LocalSource loca
         if (!CanRun || main.Transfers.Queue is not { } queue) return false;
         var ticked = Rows.Where(r => r.IsTicked).Select(r => r.Item).ToList();
         var deletes = ticked.Where(i => i.Action is SyncAction.DeleteHere or SyncAction.DeleteOnServer).ToList();
-        if (deletes.Count > 0)
-        {
-            // The same warning as for a plain delete. DEFER(M1-rmrf-race)
-            bool shared = false;
-            foreach (var folder in deletes.Where(i => i.Action == SyncAction.DeleteOnServer && i.IsDirectory).Select(i => i.RemoteFolder).Distinct()) shared = shared || await MainModel.IsSharedAsync(remote, folder);
-            bool there = deletes.Exists(i => i.Action == SyncAction.DeleteOnServer), folders = deletes.Exists(i => i.IsDirectory);
-            if (!dialogs.Confirm(deletes.Count == 1 ? $"Delete \"{deletes[0].Path}\"?" : $"Delete {deletes.Count:N0} items?",
-                (folders ? "Folders are deleted with everything in them. " : "") + (there ? $"They are deleted from {RemoteFolder} on the server, which has no recycle bin. This cannot be undone." : $"They go from {LocalFolder} to the Recycle Bin.") + (shared ? MainModel.SharedWarning : ""), "Delete and synchronise", danger: true)) return false;
-        }
-        if (main.Transfers.Queue != queue) return false;
-        queue.Enqueue(FolderSync.Transfers(ticked));
-        if (deletes.Count == 0) return true;
         using var mine = _stop = new();
-        IsBusy = true;
+        IsBusy = true;   // From here on, because the questions take time and the list must not change behind them.
         var failed = new List<string>();
         try
         {
+            if (deletes.Count > 0)
+            {
+                // The same warning as for a plain delete. DEFER(M1-rmrf-race)
+                bool shared = false;
+                foreach (var folder in deletes.Where(i => i.Action == SyncAction.DeleteOnServer && i.IsDirectory).Select(i => i.RemoteFolder).Distinct()) shared = shared || await MainModel.IsSharedAsync(remote, folder);
+                if (mine.IsCancellationRequested) return false;
+                bool there = deletes.Exists(i => i.Action == SyncAction.DeleteOnServer), folders = deletes.Exists(i => i.IsDirectory);
+                if (!dialogs.Confirm(deletes.Count == 1 ? $"Delete \"{deletes[0].Path}\"?" : $"Delete {deletes.Count:N0} items?",
+                    (folders ? "Folders are deleted with everything in them. " : "") + (there ? $"They are deleted from {RemoteFolder} on the server, which has no recycle bin. This cannot be undone." : $"They go from {LocalFolder} to the Recycle Bin.") + (shared ? MainModel.SharedWarning : ""), "Delete and synchronise", danger: true)) return false;
+            }
+            if (main.Transfers.Queue != queue) return false;
+            queue.Enqueue(FolderSync.Transfers(ticked));
+            if (deletes.Count == 0) return true;
             for (int i = 0; i < deletes.Count; i++)
             {
                 Status = $"Deleting {i + 1:N0} of {deletes.Count:N0}: {deletes[i].Path}";
@@ -122,7 +123,7 @@ public sealed class SyncModel(MainModel main, IDialogs dialogs, LocalSource loca
                 catch (MacScpException e) { failed.Add(e.Message); if (e.Kind is ErrorKind.Ssh or ErrorKind.NotConnected) break; }
             }
         }
-        catch (OperationCanceledException) { failed.Add("The rest was not deleted, because you stopped it."); }
+        catch (OperationCanceledException) { failed.Add("The rest was not deleted, because you stopped it. Copies that were started go on in the list of transfers."); }
         finally { (_stop, IsBusy) = (null, false); }
         if (failed.Count > 0) dialogs.Error("Not everything was deleted", string.Join("\n", failed.Take(8)) + (failed.Count > 8 ? $"\nand {failed.Count - 8:N0} more" : ""));
         if (!main.IsLost) await Task.WhenAll(main.Local.RefreshAsync(), main.Remote.RefreshAsync());

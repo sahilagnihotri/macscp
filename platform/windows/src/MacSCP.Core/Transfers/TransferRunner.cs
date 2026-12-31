@@ -10,7 +10,7 @@ internal sealed record ChildPlan(TransferRequest Request, string? SkipReason, st
 
 internal abstract record Outcome
 {
-    public sealed record Done(string? Remark = null) : Outcome;
+    public sealed record Done(string? Remark = null, FileStamp? Arrived = null) : Outcome;
     public sealed record Skipped(string Reason) : Outcome;
     public sealed record CancelledByUser : Outcome;
     public sealed record Expanded(IReadOnlyList<ChildPlan> Children, string? Remark = null) : Outcome;
@@ -25,6 +25,8 @@ internal interface IJobHooks
     bool TryClaim(string destination);
     /// <summary>Keeps the real folder of the source, so that a later attempt is compared with what the first one saw.</summary>
     void SetSourceFolder(string folder);
+    /// <summary>Keeps what is at the destination, for an attempt that finds nothing there any more.</summary>
+    void SetReplaced(FileEntry file);
     void SetTotal(long bytes);
     void Progress(long done, long total, double speed, TimeSpan? remaining);
 }
@@ -51,7 +53,12 @@ internal static class TransferRunner
         return r.Direction == TransferDirection.Upload ? (local, r.LocalPath, remote, r.RemotePath) : (remote, r.RemotePath, local, r.LocalPath);
     }
 
-    private static async Task<Outcome> TransferFileAsync(TransferJob job, SftpSession session, LocalSource local, IJobHooks hooks, CancellationToken ct)
+    /// <summary>The file that may be replaced became another one while the new one was on its way.</summary>
+    private sealed class TargetChangedException : Exception;
+
+    private const int Rounds = 3;
+
+    private static async Task<Outcome> TransferFileAsync(TransferJob job, SftpSession session, LocalSource local, IJobHooks hooks, CancellationToken ct, int round = 1, string? arrived = null)
     {
         var (source, from, target, to) = Sides(job, session, local);
         if (job.DestinationName is { } renamed) to = target.Join(target.Parent(to), renamed);
@@ -64,10 +71,23 @@ internal static class TransferRunner
         var into = job.Request.TargetFolder;
         if (!await IsStillInAsync(target, to, into).ConfigureAwait(false)) throw Replaced(to);
         bool overwrite = false;
+        var like = job.Replaced ?? job.Request.Like;
+        FileStamp? agreed = null;
         if (await target.FindAsync(to, ct).ConfigureAwait(false) is { } existing)
         {
             if (existing.IsDirectory) throw MacScpException.AlreadyExists(to);
+            hooks.SetReplaced(like = existing);
+            agreed = FileStamp.Of(existing);
             var decision = await hooks.DecideAsync(new(target.LastComponent(to), job.Request.Direction, src.Size, src.Modified, existing.Size, existing.Modified), ct).ConfigureAwait(false);
+            // It arrived completely before the question, and nobody will continue it now.
+            if (arrived is not null && decision.Action != ConflictAction.Overwrite)
+                try
+                {
+                    // Our own file, so not into the Recycle Bin.
+                    if (job.Request.Direction == TransferDirection.Download) File.Delete(arrived);
+                    else await target.RemoveFileAsync(arrived, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception e) when (e is MacScpException or IOException or UnauthorizedAccessException) { }
             ct.ThrowIfCancellationRequested();
             switch (decision.Action)
             {
@@ -89,12 +109,13 @@ internal static class TransferRunner
         }
 
         // The name of the part file says which source it came from: server, path, size and time. So another file, or a
-        // changed one, never continues it. And where it goes, because long names are cut and two copies of one file would share it. SFTP times are whole seconds: a change on the server within the same
-        // second that keeps the size goes unnoticed. DEFER(M2-resume-integrity)
+        // changed one, never continues it. And where it goes, because long names are cut and two copies of one file would share it.
+        // SFTP times are whole seconds: a change on the server within the same second that keeps the size goes unnoticed. DEFER(M2-resume-integrity)
         var server = session.Settings;
         var id = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
             string.Join('\0', server.Username, server.Host, server.Port, job.Request.Direction, from, to, src.Size, src.Modified.UtcTicks))))[..PartIdLength];
-        bool resume = await target.FindAsync(SftpSession.PartPath(to, id), ct).ConfigureAwait(false) is { Kind: FileKind.File };
+        var part = SftpSession.PartPath(to, id);
+        bool resume = await target.FindAsync(part, ct).ConfigureAwait(false) is { Kind: FileKind.File };
 
         hooks.SetTotal(src.Size);
         var meter = new SpeedMeter();
@@ -108,10 +129,27 @@ internal static class TransferRunner
             hooks.Progress(done, total, meter.BytesPerSecond(now), meter.Remaining(Math.Max(0, total - done), now));
         }
         string? remark = null;
-        if (job.Request.Direction == TransferDirection.Upload) remark = await session.UploadAsync(from, to, resume, overwrite, id, Report, around, into, ct).ConfigureAwait(false);
-        else await session.DownloadAsync(from, to, resume, overwrite, id, Report, ct).ConfigureAwait(false);
+        async Task EnsureSameAsync()
+        {
+            if (await target.FindAsync(to, ct).ConfigureAwait(false) is { } now && FileStamp.Of(now) != agreed) throw new TargetChangedException();
+        }
+        try
+        {
+            if (job.Request.Direction == TransferDirection.Upload) remark = await session.UploadAsync(from, to, resume, overwrite, id, Report, around, into, like, EnsureSameAsync, ct).ConfigureAwait(false);
+            else await session.DownloadAsync(from, to, resume, overwrite, id, Report, EnsureSameAsync, ct).ConfigureAwait(false);
+        }
+        catch (TargetChangedException)
+        {
+            // Asked again, about the file that is there now. What arrived is kept for the answer.
+            if (round == Rounds) throw MacScpException.Local($"{to} changes all the time, so it was not replaced");
+            return await TransferFileAsync(job with { SourceFolder = around }, session, local, hooks, ct, round + 1, part).ConfigureAwait(false);
+        }
+        FileStamp? stamp = null;
+        if (job.Request is { Direction: TransferDirection.Upload, Replaces: not null })
+            try { stamp = await target.FindAsync(to, ct).ConfigureAwait(false) is { Kind: FileKind.File } now && now.Size == src.Size ? FileStamp.Of(now) : null; }
+            catch (Exception e) when (e is MacScpException or OperationCanceledException) { }   // The file has arrived. That counts.
         var kept = job.Request.Move ? await RemoveOriginalAsync(source, from, src, around).ConfigureAwait(false) : null;
-        return new Outcome.Done(remark is null || kept is null ? remark ?? kept : $"{remark}; {kept}");
+        return new Outcome.Done(remark is null || kept is null ? remark ?? kept : $"{remark}; {kept}", stamp);
     }
 
     // A plain download has no need to know: a server can send what it likes under any name.
@@ -183,6 +221,13 @@ internal static class TransferRunner
             if (!existing.IsDirectory) throw MacScpException.AlreadyExists(to);
         }
         else await target.MakeDirectoryAsync(to, ct).ConfigureAwait(false);
+        string? inside = null;
+        if (into is not null)
+        {
+            // The folder may be there under a name in another case, so its real name is asked for. It is one below "into", and no link leads there.
+            inside = await target.RealFolderAsync(to, ct).ConfigureAwait(false);
+            if (Trim(target.Parent(inside)) != Trim(into) || await target.FindAsync(to, ct).ConfigureAwait(false) is not { IsDirectory: true }) throw Replaced(to);
+        }
 
         var children = new List<ChildPlan>();
         bool upload = job.Request.Direction == TransferDirection.Upload;
@@ -192,7 +237,7 @@ internal static class TransferRunner
         foreach (var child in found.OrderBy(c => c.Name, StringComparer.Ordinal))
         {
             string s = source.Join(from, child.Name), d = target.Join(to, child.Name);
-            var request = new TransferRequest(job.Request.Direction, upload ? s : d, upload ? d : s, child.IsDirectory, job.Request.Move, TargetFolder: into is null ? null : target.Join(into, target.LastComponent(to)));
+            var request = new TransferRequest(job.Request.Direction, upload ? s : d, upload ? d : s, child.IsDirectory, job.Request.Move, TargetFolder: inside);
             children.Add(new(request, child.Kind switch
             {
                 FileKind.Symlink => "link, not followed",
@@ -203,6 +248,9 @@ internal static class TransferRunner
         }
         return new Outcome.Expanded(children, hidden == 0 ? null : $"{hidden:N0} left out, because the {(hidden == 1 ? "name contains" : "names contain")} a line break or another character that cannot be used");
     }
+
+    // Windows ends the root of a drive or share with a backslash in one place and without in another. On a server it is a letter like any other.
+    private static string Trim(string folder) => folder.StartsWith('/') ? folder : folder.TrimEnd('\\');
 
     private static void RefuseBadLocalName(TransferJob job, string to)
     {

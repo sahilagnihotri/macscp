@@ -288,7 +288,7 @@ public sealed class TransferQueue : IAsyncDisposable
             entry.Finishing = false;
             switch (outcome)
             {
-                case Outcome.Done d: Move(entry, TransferState.Done, j => j with { Reason = d.Remark, BytesDone = j.TotalBytes, BytesPerSecond = 0, Remaining = null }); break;
+                case Outcome.Done d: Move(entry, TransferState.Done, j => j with { Reason = d.Remark, Arrived = d.Arrived, BytesDone = j.TotalBytes, BytesPerSecond = 0, Remaining = null }); break;
                 case Outcome.Skipped s: Move(entry, TransferState.Skipped, j => j with { Reason = s.Reason }); break;
                 case Outcome.CancelledByUser: Move(entry, TransferState.Cancelled); break;
                 case Outcome.Expanded x:
@@ -380,6 +380,7 @@ public sealed class TransferQueue : IAsyncDisposable
             }
         }
         public void SetSourceFolder(string folder) { lock (queue._lock) queue.Update(entry, j => j with { SourceFolder = folder }); }
+        public void SetReplaced(FileEntry file) { lock (queue._lock) queue.Update(entry, j => j with { Replaced = file }); }
         public void SetTotal(long bytes) { lock (queue._lock) queue.Update(entry, j => j with { TotalBytes = bytes }); }
         public void Progress(long done, long total, double speed, TimeSpan? remaining)
         {
@@ -392,14 +393,13 @@ public sealed class TransferQueue : IAsyncDisposable
 
         public async Task<ConflictDecision> DecideAsync(ConflictInfo info, CancellationToken ct)
         {
-            if (FromPolicy() is { } known) return known;
-            if (entry.Replace == new FileStamp(info.DestinationSize, info.DestinationModified)) return new(ConflictAction.Overwrite);
+            if (Known() is { } known) return known;
             if (queue._resolver is null) return new(ConflictAction.Skip);   // Nobody to ask: never overwrite on our own.
             await queue._prompt.WaitAsync(ct).ConfigureAwait(false);
             try
             {
                 // Another job may have been answered "apply to all" while this one waited its turn.
-                if (FromPolicy() is { } since) return since;
+                if (Known() is { } since) return since;
                 lock (queue._lock) queue.Move(entry, TransferState.WaitingForDecision);
                 ConflictDecision decision;
                 try { decision = await queue._resolver.ResolveAsync(info, ct).ConfigureAwait(false); }
@@ -419,6 +419,10 @@ public sealed class TransferQueue : IAsyncDisposable
                 return decision;
             }
             finally { queue._prompt.Release(); }
+
+            // A file that was agreed to before is no question, so an answer for "the rest" does not mean it. Only a cancel means everything.
+            ConflictDecision? Known() => FromPolicy() is var policy && policy?.Action != ConflictAction.Cancel && entry.Replace == new FileStamp(info.DestinationSize, info.DestinationModified)
+                ? new(ConflictAction.Overwrite) : policy;
         }
 
         private ConflictDecision? FromPolicy()

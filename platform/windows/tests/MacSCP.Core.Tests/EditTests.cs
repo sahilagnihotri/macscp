@@ -56,7 +56,7 @@ public sealed class EditFolderTests : IDisposable
         Assert.Null(f.Check());
         Save(f, "two and more");   // The editor was still writing.
         Assert.Null(f.Check());
-        Assert.Equal(new TransferRequest(TransferDirection.Upload, f.LocalPath, "/srv/a.txt", Replaces: FileStamp.Of(_entry), TargetFolder: "/srv"), f.Check());
+        Assert.Equal(new TransferRequest(TransferDirection.Upload, f.LocalPath, "/srv/a.txt", Replaces: FileStamp.Of(_entry), TargetFolder: "/srv", Like: _entry), f.Check());
         Assert.True(f.IsSending);
         Assert.Null(f.Check());
         var there = new FileStamp(12, DateTimeOffset.UnixEpoch);
@@ -92,6 +92,34 @@ public sealed class EditFolderTests : IDisposable
         f.NotSaved();
         Save(f, "three"); f.Check();
         Assert.NotNull(f.Check());
+    }
+
+    [Fact]
+    public void A_save_while_the_upload_waits_is_a_reason_to_try_again_once()
+    {
+        var f = Opened();
+        Save(f, "two"); f.Check(); Assert.NotNull(f.Check());
+        Assert.False(f.SavedWhileWaiting());   // It is on its way.
+        f.Waits();
+        f.Check(); Assert.False(f.SavedWhileWaiting());
+        Save(f, "three");
+        Assert.False(f.SavedWhileWaiting());   // The editor may still be writing.
+        Assert.Null(f.Check()); Assert.True(f.SavedWhileWaiting());
+        Assert.Null(f.Check()); Assert.False(f.SavedWhileWaiting());
+        Assert.True(f.IsSending);
+    }
+
+    [Fact]
+    public void Closing_an_opening_that_did_not_finish_leaves_nothing()
+    {
+        var f = _folder.Open("/srv/a.txt", _entry);
+        File.WriteAllText(f.LocalPath + ".x.macscp-part", "half");
+        Assert.True(_folder.Close(f));
+        Assert.Empty(Directory.GetFileSystemEntries(_root));
+        f = Opened();
+        File.WriteAllText(f.LocalPath + ".x.macscp-part", "of the editor");   // Not ours: the copy had arrived.
+        Assert.True(_folder.Close(f));
+        Assert.Single(Directory.GetFiles(_root, "*", SearchOption.AllDirectories));
     }
 
     [Fact]

@@ -25,7 +25,7 @@ public sealed partial class SftpSession
     private Task<FileEntry?> AttributesAsync(string path, bool follow, CancellationToken ct) => RunAsync(path, async (c, t) =>
     {
         var a = await c.GetAttributesAsync(path, follow, [], t.Token).ConfigureAwait(false);
-        return a is null ? null : Entry(PosixPath.LastComponent(path), a.FileType, a.Length, a.LastWriteTime, a.Permissions);
+        return a is null ? null : Entry(PosixPath.LastComponent(path), a.FileType, a.Length, a.LastWriteTime, a.Permissions) with { Owner = (a.Uid, a.Gid) };
     }, ct);
 
     private static FileEntry Entry(string name, UnixFileType type, long length, DateTimeOffset modified, UnixFilePermissions permissions) =>

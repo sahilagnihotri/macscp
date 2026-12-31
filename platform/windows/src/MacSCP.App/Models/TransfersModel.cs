@@ -62,7 +62,7 @@ public sealed class TransfersModel(SynchronizationContext ui) : Observable
     public bool IsUnfinished => Queue?.Snapshot().Any(j => j.State.IsActive() || j.State == TransferState.Paused) == true;
     /// <summary>What a tab in the background shows: "2 running", or nothing.</summary>
     public string Short { get; private set => Set(ref field, value); } = "";
-    /// <summary>A job reached its end. Raised on the UI thread.</summary>
+    /// <summary>A job reached its end, or was paused and goes no further by itself. Raised on the UI thread.</summary>
     public event Action<TransferJob>? Ended;
 
     public void Attach(TransferQueue? queue)
@@ -94,7 +94,7 @@ public sealed class TransfersModel(SynchronizationContext ui) : Observable
                 case TransferChange.Removed: latest.Remove(n.Job.Id); if (_rows.Remove(n.Job.Id, out var row)) Rows.Remove(row); break;
                 default:
                     latest[n.Job.Id] = n.Job;
-                    if (!n.Job.State.IsActive() && n.Job.State != TransferState.Paused) ended.Add(n.Job);
+                    if (!n.Job.State.IsActive()) ended.Add(n.Job);
                     break;
             }
         }

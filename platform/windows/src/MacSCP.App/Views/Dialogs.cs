@@ -274,8 +274,14 @@ public sealed class Dialogs(Window owner, Action? come = null) : IDialogs
         return new(action, all.IsChecked == true);
     }, "File exists", $"\"{info.Name}\" is already there", null);
 
-    private Task<T> OnUiAsync<T>(CancellationToken ct, T fallback, Func<Box, T> show, string title, string question, string? text) =>
-        owner.Dispatcher.InvokeAsync(() =>
+    // Two tabs can ask at the same time. One over the other would hide which server the visible question is about.
+    private static readonly SemaphoreSlim OneQuestion = new(1);
+
+    private async Task<T> OnUiAsync<T>(CancellationToken ct, T fallback, Func<Box, T> show, string title, string question, string? text)
+    {
+        try { await OneQuestion.WaitAsync(ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) { return fallback; }
+        try { return await owner.Dispatcher.InvokeAsync(() =>
         {
             if (ct.IsCancellationRequested || !owner.IsVisible) return fallback;
             come?.Invoke();
@@ -283,5 +289,7 @@ public sealed class Dialogs(Window owner, Action? come = null) : IDialogs
             // Stopping the transfer also takes its question away.
             using var _ = ct.Register(() => owner.Dispatcher.BeginInvoke(() => { if (box.IsVisible) box.Close(); }));
             return show(box);
-        }).Task;
+        }).Task.ConfigureAwait(false); }
+        finally { OneQuestion.Release(); }
+    }
 }
