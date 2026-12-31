@@ -23,8 +23,6 @@
 
 * W-otp-info: a server can send a round with text and no question, for example a web address to log in with. The library wants an
   answer at once, so the text is only shown together with the next question. Such a login by web address cannot be used.
-* W-otp-dragout: `MainModel.DragOut.cs` (not committed when this was written) makes its own `SftpSession` from `_settings`. It must use
-  `_opener.OpenAsync`, or dragging out asks for a code again. With that, `_settings` is not needed any more.
 * W-otp-saved: when a server says only after the code that the password was wrong, and the user types the right password in the question of
   the server, a password with "save" ticked is saved as it was typed first. The next login asks again. Not tested.
 * W-otp-sessions: a server with `MaxSessions 1` allows no second session on the shared connection. Transfers then fail with "opens no further
