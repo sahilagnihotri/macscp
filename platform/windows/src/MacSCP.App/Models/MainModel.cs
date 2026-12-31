@@ -369,7 +369,7 @@ public sealed partial class MainModel : Observable
             return await source.FindAsync(path) is { } e && ((e.Permissions & 0x12) != 0   // octal 022
                 || source is RemoteSource { Session.Settings.Username: "root" } && e.Owner is { Uid: not 0 });
         }
-        catch (MacScpException) { return false; }
+        catch (MacScpException) { return true; }   // Not known, so better ask.
     }
 
     public async Task PropertiesAsync(PaneModel pane, IReadOnlyList<Row> rows)
@@ -402,7 +402,7 @@ public sealed partial class MainModel : Observable
                 await EnsureSameAsync(remote, path, folder);
                 var found = await remote.FindAsync(target);
                 if (found?.Kind != t.Entry.Kind) throw MacScpException.Local("It is no longer what the list shows. Refresh and look again.");
-                if (inside && t.Entry.IsDirectory) problems.AddRange((await FileTree.ChangeRightsAsync(remote, target, mode, others: shared)).Problems);
+                if (inside && t.Entry.IsDirectory) problems.AddRange((await FileTree.ChangeRightsAsync(remote, target, mode)).Problems);
                 else await remote.Session.ChmodAsync(target, mode);
             })) break;
         }

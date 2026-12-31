@@ -157,6 +157,9 @@ public sealed class CommandTests(TestServer server) : MainTestBase(server), ICla
         Assert.True(await MainModel.IsSharedAsync(source, m.Remote.Path + "/theirs"));
         Assert.False(await MainModel.IsSharedAsync(source, m.Remote.Path + "/roots"));
         Assert.False(await MainModel.IsSharedAsync(m.Remote.Source!, m.Remote.Path + "/theirs"));   // Our own.
+        TestServer.Shell($"mkdir {m.Remote.Path}/shut && chmod 000 {m.Remote.Path}/shut");
+        Assert.True(await MainModel.IsSharedAsync(m.Remote.Source!, m.Remote.Path + "/shut/in"));   // Nobody can say.
+        TestServer.Shell($"chmod 700 {m.Remote.Path}/shut");
     });
 
     [Fact]
