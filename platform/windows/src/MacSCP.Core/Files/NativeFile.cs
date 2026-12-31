@@ -42,13 +42,22 @@ internal static partial class NativeFile
     private static unsafe partial uint GetFinalPathName(SafeFileHandle file, char* buffer, uint length, uint flags);
 
     /// <summary>The path of a folder with junctions and links resolved, in the "\\\\?\\" form.</summary>
-    public static unsafe string RealFolder(string path)
+    public static string RealFolder(string path)
     {
         const uint shareAll = 7, backupSemantics = 0x02000000;
         using var handle = CreateFile(Extended(path), FileReadAttributes, shareAll, 0, OpenExisting, backupSemantics, 0);
+        return handle.IsInvalid ? throw new IOException(new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError()).Message) : RealPath(handle, path);
+    }
+
+    /// <summary>True when the open file is the one of that name in that real folder, so no link was followed to reach it.</summary>
+    public static bool IsIn(SafeFileHandle file, string path, string realFolder) =>
+        string.Equals(RealPath(file, path), realFolder.TrimEnd('\\') + "\\" + Path.GetFileName(Path.GetFullPath(path)), StringComparison.OrdinalIgnoreCase);
+
+    private static unsafe string RealPath(SafeFileHandle handle, string path)
+    {
         var buffer = new char[32768];   // The longest path Windows has.
-        uint n = 0;
-        if (!handle.IsInvalid) fixed (char* b = buffer) n = GetFinalPathName(handle, b, (uint)buffer.Length, 0);
+        uint n;
+        fixed (char* b = buffer) n = GetFinalPathName(handle, b, (uint)buffer.Length, 0);
         if (n == 0) throw new IOException(new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError()).Message);
         return n < buffer.Length ? new(buffer, 0, (int)n) : throw new IOException($"The real path of {path} is too long");
     }

@@ -64,13 +64,16 @@ public sealed partial class SftpSession
     /// replaced only after the whole file arrived. SFTP v3 cannot rename over a file, so it is removed first and
     /// there is a short moment without it.
     /// </summary>
-    public async Task UploadAsync(string local, string remote, bool resume = false, bool overwrite = false, string? partId = null, Action<long, long>? progress = null, CancellationToken ct = default)
+    public async Task UploadAsync(string local, string remote, bool resume = false, bool overwrite = false, string? partId = null, Action<long, long>? progress = null, string? folder = null, CancellationToken ct = default)
     {
         SafeFileHandle input;
         try { input = File.OpenHandle(local, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, FileOptions.Asynchronous | FileOptions.SequentialScan); }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { throw MacScpException.NoSuchFile(local); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw MacScpException.Local($"Cannot read {local}: {e.Message}", e); }
         using var _ = input;
+        // Checked on the open file, so nothing can be swapped between this check and the reading.
+        try { if (folder is not null && !NativeFile.IsIn(input, local, folder)) throw MacScpException.Local($"{local} is no longer where it was, because a folder on the way was replaced"); }
+        catch (IOException e) { throw MacScpException.Local($"Cannot read {local}: {e.Message}", e); }
         long total = RandomAccess.GetLength(input);
         var modified = new DateTimeOffset(File.GetLastWriteTimeUtc(input));
         var part = PartPath(remote, partId);

@@ -104,7 +104,7 @@ internal static class TransferRunner
             last = now;
             hooks.Progress(done, total, meter.BytesPerSecond(now), meter.Remaining(Math.Max(0, total - done), now));
         }
-        await (job.Request.Direction == TransferDirection.Upload ? session.UploadAsync(from, to, resume, overwrite, id, Report, ct)
+        await (job.Request.Direction == TransferDirection.Upload ? session.UploadAsync(from, to, resume, overwrite, id, Report, around, ct)
                                                                  : session.DownloadAsync(from, to, resume, overwrite, id, Report, ct)).ConfigureAwait(false);
         return new Outcome.Done(job.Request.Move ? await RemoveOriginalAsync(source, from, src, around).ConfigureAwait(false) : null);
     }

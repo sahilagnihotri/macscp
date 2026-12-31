@@ -20,6 +20,23 @@ public sealed partial class TransferTests(TestServer server) : IClassFixture<Tes
         await server.Session.UploadAsync(f, remote, overwrite: true);
     }
 
+    [Fact]
+    public async Task Upload_reads_only_the_file_that_is_really_in_the_given_folder()
+    {
+        string real = L("real"), other = L("other"), link = L("link"), remote = R();
+        foreach (var d in new[] { real, other }) { Directory.CreateDirectory(d); File.WriteAllText(Path.Combine(d, "f"), d); }
+        Junction.Create(link, other);
+        var folder = NativeFile.RealFolder(real);
+        foreach (var wrong in new[] { link, other })
+        {
+            var e = await Assert.ThrowsAsync<MacScpException>(() => server.Session.UploadAsync(Path.Combine(wrong, "f"), remote, folder: folder));
+            Assert.Contains("was replaced", e.Message);
+        }
+        Assert.Equal("", TestServer.Shell($"ls {remote}* 2>/dev/null || true"));
+        await server.Session.UploadAsync(Path.Combine(real, "F"), remote, folder: folder);   // Windows does not mind the case.
+        Assert.Equal(real, TestServer.Shell($"cat {remote}"));
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(1)]

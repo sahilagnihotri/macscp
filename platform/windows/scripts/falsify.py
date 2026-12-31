@@ -50,6 +50,7 @@ M=[
 ('move deletes through a swapped folder',R,'            if (!await IsStillInAsync(source, path, folder).ConfigureAwait(false)) return','            if (false) return','*QueueTests'),
 ('reads through a swapped folder',R,'        if (!await IsStillInAsync(source, path, folder).ConfigureAwait(false)) throw Replaced(path);','','*QueueTests'),
 ('picked file not guarded',R,'if (around is null && NeedsRealFolder(job)) hooks','if (false) hooks','*QueueTests'),
+('opened file not checked','Sftp/SftpSession.Transfer.cs','if (folder is not null && !NativeFile.IsIn(input, local, folder)) throw','if (false) throw','*TransferTests'),
 ('plain upload of a picked file not guarded',R,'(around is null && NeedsRealFolder(job))','(around is null && job.Request.Move)','*QueueTests'),
 ('source not checked again after the question',R,'            src = await FindSourceFileAsync(source, from, around, ct).ConfigureAwait(false);','','*QueueTests'),
 ('folder of the first attempt forgotten',Q,'j => j with { SourceFolder = folder }','j => j','*QueueTests'),
