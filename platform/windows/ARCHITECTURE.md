@@ -481,6 +481,7 @@ Explorer names no folder when something is dropped on it, so the queue cannot do
 * While the mouse moves, only the names on screen are given and the server is asked nothing. After the button is released `OfferedFiles.ListAsync` reads the whole tree. Links and names Windows cannot hold are left out, and the pane says so.
 * An error goes to Explorer as a code, so it shows the error and keeps no half file. When the tree itself cannot be read, Explorer stays silent and only the pane says why.
 * When Explorer ends or the user presses its Cancel, `OfferedFiles.Rest` stops the reading and closes the session. A session nobody uses for two minutes closes too.
+* Leaving during such a copy asks first (`MainModel.IsCopyingOut`). It counts from the first request of the other program until the program says it has ended, or until two minutes without a request, because a program that crashed says nothing. After "yes", and on every disconnect, `OfferedFiles.EndAsync` closes the session for good: a later read gets an error and does not log in again.
 * The other pane of the same window recognises the drag by `VirtualFiles.From` and uses the queue, as for every drag between the panes.
 * The format `ZoneIdentifier` has Windows mark the copies as files from the internet.
 
@@ -533,9 +534,9 @@ flowchart TD
     order --> done["Close"]
 ```
 
-Windows can end the app too: when the user signs out, or when a setup wants to replace the program. `App.OnSessionEnding` then asks `MainModel.MustAsk`. If a transfer is unfinished or a file is open in an editor, it refuses and shows the question of the flow above, so the setup waits and nothing is cut off. It must refuse there and not in `Closing`: once one window has agreed, WPF closes them all and ignores a `Closing` that was cancelled.
+Windows can end the app too: when the user signs out, or when a setup wants to replace the program. `App.OnSessionEnding` then asks `MainModel.MustAsk`. If a transfer is unfinished, dragged files are still being copied or a file is open in an editor, it refuses and shows the question of the flow above, so the setup waits and nothing is cut off. It must refuse there and not in `Closing`: once one window has agreed, WPF closes them all and ignores a `Closing` that was cancelled.
 
-* `MainModel.CloseAsync` fixes the order: detach the queue and the list from the window, wait for `TransferQueue.DisposeAsync`, then `EditsModel.End`, then close the session. The edits come after the queue because an upload may still read a copy.
+* `MainModel.CloseAsync` fixes the order: detach the queue and the list from the window, end what was dragged to other programs, wait for `TransferQueue.DisposeAsync`, then `EditsModel.End`, then close the session. The edits come after the queue because an upload may still read a copy.
 * `MainWindow.CloseTabAsync` asks the same question for one tab. The last tab is not removed, it only disconnects.
 
 ## 4. Threads and locking

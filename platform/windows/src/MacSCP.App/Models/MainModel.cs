@@ -166,13 +166,18 @@ public sealed partial class MainModel : Observable
     public static bool ConfirmLeaving(IEnumerable<MainModel> sessions, IDialogs dialogs, string action)
     {
         var all = sessions.ToList();
-        bool unfinished = all.Exists(s => s.Transfers.IsUnfinished);
+        bool unfinished = all.Exists(s => s.Transfers.IsUnfinished), dragged = all.Exists(s => s.IsCopyingOut);
         var edits = all.SelectMany(s => s.Edits.Rows).ToList();
         var warning = EditsModel.Warning(edits);
-        if (!unfinished && warning is null) return true;
+        if (!unfinished && !dragged && warning is null) return true;
         var stops = "They stop now. What has arrived so far is kept, and starting the same transfer again continues from there.";
         var open = edits.Count == 1 ? $"\"{edits[0].Name}\" is open in an editor" : $"{edits.Count:N0} files are open in an editor";
-        return dialogs.Confirm(unfinished ? "Transfers are not finished" : open, !unfinished ? warning! : warning is null ? stops : $"{stops}\n\n{open}. {warning}", action, danger: unfinished || edits.Exists(EditsModel.IsUnsent));
+        // The first one is the title.
+        List<(string Title, string Text)> reasons = [];
+        if (unfinished) reasons.Add(("Transfers are not finished", stops));
+        if (dragged) reasons.Add(("Dragged files are still being copied", "The copy stops now, and what has not arrived must be dragged again."));
+        if (warning is not null) reasons.Add((open, warning));
+        return dialogs.Confirm(reasons[0].Title, string.Join("\n\n", [reasons[0].Text, .. reasons.Skip(1).Select(r => $"{r.Title}. {r.Text}")]), action, danger: unfinished || dragged || edits.Exists(EditsModel.IsUnsent));
     }
 
     public async Task DisconnectAsync()
@@ -189,8 +194,10 @@ public sealed partial class MainModel : Observable
         (IsConnected, IsLost) = (false, false);
         Transfers.Attach(null);
         Remote.Attach(null);
+        var dragged = EndOffersAsync();
         if (queue is not null) await queue.DisposeAsync();
         Edits.End(edits);   // After the queue, which may still read a copy.
+        await dragged;
         if (session is not null) await session.DisposeAsync();
         if (opener is not null) await opener.DisposeAsync();
     }

@@ -27,6 +27,8 @@ public sealed class OfferedFiles
     private SftpSession? _session;
     private MacScpException? _refused;
     private Timer? _watch;
+    private CancellationTokenSource _connects = new();   // Ends an attempt to connect.
+    private bool _inUse, _ended;
     private int _busy;
     private long _lastUse;
     private volatile IReadOnlyList<OfferedItem>? _all;
@@ -99,7 +101,7 @@ public sealed class OfferedFiles
             Tell();
             return _all;
         }
-        catch (MacScpException e) { Failed(_folder, e); throw; }
+        catch (MacScpException e) { Failed(_folder, e); Rest(); throw; }   // Without a list nobody copies.
         finally { _listing.Release(); }
     }
 
@@ -114,17 +116,22 @@ public sealed class OfferedFiles
         await _connecting.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            lock (_lock) { if (_session is not null) return _session; if (_refused is not null) throw _refused; }
-            SftpSession made;
-            // A login that was refused is not tried again for each file: that could lock the account, or ask the user each time.
-            try { made = await _connect(ct).ConfigureAwait(false); }
-            catch (MacScpException e) when (e.Kind is ErrorKind.AuthenticationFailed or ErrorKind.LoginCancelled or ErrorKind.HostKeyChanged or ErrorKind.HostKeyRejected) { lock (_lock) _refused = e; throw; }
+            CancellationTokenSource stop;
             lock (_lock)
             {
-                var pause = IdleLimit / 4;
-                _watch ??= new(_ => RestWhenIdle(), null, pause, pause);
-                return _session = made;
+                if (_ended) throw new MacScpException(ErrorKind.NotConnected, "The connection was closed in MacSCP");
+                if (_session is not null) return _session;
+                if (_refused is not null) throw _refused;
+                stop = _connects;
             }
+            using var both = CancellationTokenSource.CreateLinkedTokenSource(ct, stop.Token);
+            SftpSession made;
+            // A login that was refused is not tried again for each file: that could lock the account, or ask the user each time.
+            try { made = await _connect(both.Token).ConfigureAwait(false); }
+            catch (MacScpException e) when (e.Kind is ErrorKind.AuthenticationFailed or ErrorKind.LoginCancelled or ErrorKind.HostKeyChanged or ErrorKind.HostKeyRejected) { lock (_lock) _refused = e; throw; }
+            lock (_lock) if (!stop.IsCancellationRequested) return _session = made;
+            await made.DisposeAsync().ConfigureAwait(false);   // It came too late.
+            throw new OperationCanceledException(stop.Token);
         }
         finally { _connecting.Release(); }
     }
@@ -141,7 +148,18 @@ public sealed class OfferedFiles
         public void Dispose() { lock (files._lock) { files._busy--; files._lastUse = Environment.TickCount64; } }
     }
 
-    internal Using Use() { lock (_lock) _busy++; return new(this); }
+    internal Using Use()
+    {
+        lock (_lock)
+        {
+            _busy++;
+            if (_ended) return new(this);
+            _inUse = true;
+            _watch ??= new(_ => RestWhenIdle(), null, IdleLimit / 4, IdleLimit / 4);
+        }
+        return new(this);
+    }
+
     internal void Reads(OfferedStream stream, bool yes) { lock (_lock) if (yes) _reading.Add(stream); else _reading.Remove(stream); }
 
     private void RestWhenIdle()
@@ -151,19 +169,32 @@ public sealed class OfferedFiles
     }
 
     /// <summary>Stops all reading and closes the connection. Whoever reads again gets a new one, from where the reading stopped.</summary>
-    public void Rest()
+    public void Rest() => _ = CloseAsync(false);
+
+    /// <summary>As <see cref="Rest"/>, but for good: whoever reads again gets an error, and no connection is made any more.</summary>
+    public Task EndAsync() => CloseAsync(true);
+
+    private async Task CloseAsync(bool forGood)
     {
-        OfferedStream[] reading; SftpSession? session; Timer? watch;
+        OfferedStream[] reading; SftpSession? session; Timer? watch; CancellationTokenSource connects;
         lock (_lock)
         {
-            (reading, session, watch) = ([.. _reading], _session, _watch);
+            (reading, session, watch, connects) = ([.. _reading], _session, _watch, _connects);
             _reading.Clear();
-            (_session, _watch) = (null, null);
+            (_session, _watch, _connects, _inUse) = (null, null, new(), false);
+            _ended |= forGood;
         }
         watch?.Dispose();
+        connects.Cancel();
         foreach (var r in reading) r.Stop();
-        _ = session?.DisposeAsync();
+        if (session is not null) await session.DisposeAsync().ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Somebody is copying: from the first request until <see cref="Rest"/>. A reader that says nothing at its end counts until the idle limit,
+    /// and so does one that waits for its user after an error.
+    /// </summary>
+    public bool IsInUse { get { lock (_lock) return _inUse; } }
 
     public bool IsConnected { get { lock (_lock) return _session is not null; } }
 

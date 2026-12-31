@@ -209,7 +209,7 @@ public sealed class DragOutTests(TestServer server) : IClassFixture<TestServer>
     private static readonly SemaphoreSlim OneShell = new(1, 1);
 
     /// <summary>One at a time, because <see cref="Cancel"/> presses the button in every window the shell has open.</summary>
-    private static Task WithShellAsync(Func<Task> test) => Ui.RunAsync(async () =>
+    internal static Task WithShellAsync(Func<Task> test) => Ui.RunAsync(async () =>
     {
         await OneShell.WaitAsync();
         try { await test(); }
@@ -229,7 +229,7 @@ public sealed class DragOutTests(TestServer server) : IClassFixture<TestServer>
         return (IDropTarget)target;
     }
 
-    private static int DropOn(string folder, VirtualFiles files)
+    internal static int DropOn(string folder, VirtualFiles files)
     {
         nint data = files.OnWorkers();
         try
@@ -246,7 +246,7 @@ public sealed class DragOutTests(TestServer server) : IClassFixture<TestServer>
         finally { Marshal.Release(data); }
     }
 
-    private static bool IsRunning(VirtualFiles files) { ((IDataObjectAsyncCapability)files).InOperation(out int yes); return yes != 0; }
+    internal static bool IsRunning(VirtualFiles files) { ((IDataObjectAsyncCapability)files).InOperation(out int yes); return yes != 0; }
 
     [Fact]
     public Task The_shell_copies_a_tree_into_a_folder() => WithShellAsync(async () =>
@@ -419,7 +419,7 @@ public sealed class DragOutTests(TestServer server) : IClassFixture<TestServer>
     // ---- windows of the shell
 
     /// <summary>The dialogs that the shell has open for this process: its progress and its errors.</summary>
-    private static List<string> Windows(Action<nint>? with = null)
+    internal static List<string> Windows(Action<nint>? with = null)
     {
         var found = new List<string>();
         EnumDesktopWindows(0, (w, _) =>
@@ -434,7 +434,7 @@ public sealed class DragOutTests(TestServer server) : IClassFixture<TestServer>
         return found;
     }
 
-    private static void Cancel() => Windows(w => PostMessageW(w, 0x111, 2, 0));   // WM_COMMAND, IDCANCEL
+    internal static void Cancel() => Windows(w => PostMessageW(w, 0x111, 2, 0));   // WM_COMMAND, IDCANCEL
 
     private delegate bool Each(nint window, nint x);
     [DllImport("user32.dll")] private static extern bool EnumDesktopWindows(nint desktop, Each each, nint x);
@@ -496,4 +496,94 @@ public sealed class DragOutLoginTests(TestServer server) : MainTestBase(server),
         }
         finally { OtpServer.Remove(name); }
     }
+}
+
+/// <summary>Leaving while the shell still copies what was dragged to it.</summary>
+public sealed class DragOutEndingTests(TestServer server) : MainTestBase(server), IClassFixture<TestServer>
+{
+    private const string Title = "Dragged files are still being copied";
+
+    /// <summary>A copy by the shell that lasts until the line gets faster.</summary>
+    private Task WithCopyAsync(string name, Func<MainModel, VirtualFiles, OfferedFiles, SlowLink, string, Task> test) => DragOutTests.WithShellAsync(async () =>
+    {
+        using var line = new SlowLink(TestServer.Port, 100_000_000);
+        await WithAsync(async (m, _) =>
+        {
+            var to = Directory.CreateDirectory(L(name)).FullName;
+            TestServer.Shell($"truncate -s 50000000 {m.Remote.Path}/a.bin");
+            await m.Remote.RefreshAsync();
+            var offer = m.Offer([Row(m.Remote, "a.bin")])!;
+            var files = new VirtualFiles(offer);
+            Assert.False(MainModel.MustAsk([m]));   // Only offered.
+            line.BytesPerSecond = 200_000;
+            DragOutTests.DropOn(to, files);
+            await Ui.UntilAsync(() => File.Exists(Path.Combine(to, "a.bin")), "the shell to begin");
+            await test(m, files, offer, line, to);
+        }, s => s with { Port = line.Port });
+    });
+
+    [Fact]
+    public Task Leaving_during_the_copy_asks_and_no_lets_it_finish() => WithCopyAsync("ending-no", async (m, files, _, line, to) =>
+    {
+        var asked = new List<string>();
+        _dialogs.OnConfirm = t => { asked.Add(t); return false; };
+        Assert.False(m.ConfirmLeaving("Quit"));
+        Assert.False(MainModel.ConfirmLeaving([m], _dialogs, "Close tab"));
+        Assert.Equal([Title, Title], asked);
+        Assert.Equal($"{Title}|The copy stops now, and what has not arrived must be dragged again.|Quit|True", _dialogs.Said.First());
+        Assert.True(MainModel.MustAsk([m]));   // An upgrade waits too.
+
+        line.BytesPerSecond = 100_000_000;
+        await Ui.UntilAsync(() => !DragOutTests.IsRunning(files), "the shell to finish");
+        Assert.Equal(50_000_000, new FileInfo(Path.Combine(to, "a.bin")).Length);
+        Assert.True(m.ConfirmLeaving("Quit"));   // Not asked again.
+        Assert.False(MainModel.MustAsk([m]));
+        Assert.Equal(2, asked.Count);
+    });
+
+    [Fact]
+    public Task Disconnecting_ends_the_copy() => WithCopyAsync("ending-yes", async (m, files, offer, _, to) =>
+    {
+        _dialogs.OnConfirm = _ => true;
+        Assert.True(m.ConfirmLeaving("Disconnect"));
+        Assert.True(offer.IsConnected);
+        await m.DisconnectAsync();
+        Assert.False(offer.IsConnected);   // Before the shell was told anything.
+        Assert.False(MainModel.MustAsk([m]));
+        await Ui.UntilAsync(() => { DragOutTests.Cancel(); return !DragOutTests.IsRunning(files); }, "the shell to end");
+        Assert.Empty(Directory.EnumerateFileSystemEntries(to));
+    });
+
+    [Fact]
+    public Task Cancel_in_the_window_of_the_shell_leaves_no_question() => WithCopyAsync("ending-cancel", async (m, files, _, _, _) =>
+    {
+        await Ui.UntilAsync(() => { DragOutTests.Cancel(); return !DragOutTests.IsRunning(files); }, "the shell to end");
+        Assert.True(m.ConfirmLeaving("Quit"));   // FakeDialogs fails on a question.
+        Assert.False(MainModel.MustAsk([m]));
+    });
+
+    [Fact]
+    public Task Together_with_transfers_and_edits_it_is_one_question() => WithAsync(async (m, _) =>
+    {
+        TestServer.Shell($"printf 1 > {m.Remote.Path}/a");
+        await m.Remote.RefreshAsync();
+        using (var big = File.Create(Path.Combine(m.Local.Path, "up"))) big.SetLength(200_000_000);
+        await m.Local.RefreshAsync();
+        var offer = m.Offer([Row(m.Remote, "a")])!;
+        await offer.ListAsync();
+        Assert.True(m.Transfer(m.Local, [Row(m.Local, "up")]));
+        await Ui.UntilAsync(() => m.Transfers.IsUnfinished, "the transfer in the list");
+        await Ui.UntilAsync(() => m.Transfers.Rows.Count == 1, "its row");
+        m.Transfers.Pause([m.Transfers.Rows[0]]);
+        await Ui.UntilAsync(() => m.Transfers.Rows[0].Job.State == TransferState.Paused, "the pause");
+        _dialogs.OnConfirm = _ => false;
+        Assert.False(m.ConfirmLeaving("Quit"));
+        Assert.Equal("Transfers are not finished|They stop now. What has arrived so far is kept, and starting the same transfer again continues from there.\n\nDragged files are still being copied. The copy stops now, and what has not arrived must be dragged again.|Quit|True", Assert.Single(_dialogs.Said));
+
+        // Whoever still holds the files after the end gets an error and no connection.
+        await m.DisconnectAsync();
+        var item = (await offer.ListAsync())[0];
+        Assert.Equal(Core.ErrorKind.NotConnected, Assert.Throws<Core.MacScpException>(() => offer.Open(item).Read(new byte[1])).Kind);
+        Assert.False(offer.IsConnected || MainModel.MustAsk([m]));
+    });
 }

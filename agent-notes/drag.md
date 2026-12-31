@@ -17,3 +17,10 @@
 * After a login with a one time code the copy uses the connection of the tab. If that breaks during a copy, the user is asked for a new code. Not tested.
 * Paths over 259 characters are left out with a message, because a file descriptor holds no more.
 * Not tested: a real mouse, and Explorer as a process of its own. The tests use the drop target of the shell inside the test process, and COM calls between threads. Files over 4 GB were read at their end and their size was checked, but none was copied whole.
+
+# W-drag-close: leaving during such a copy
+
+* Closing the app, closing the tab and "Disconnect" now ask while a dragged copy runs, and so does an upgrade (`MainModel.MustAsk`). This replaces the first open point above.
+* A copy counts from the first request until Explorer says it has ended, or two minutes after the last request. So after a crash of Explorer the question can still appear for two minutes, and a copy that has waited longer than that for an answer in Explorer's own window is ended without a question.
+* After leaving, `OfferedFiles.EndAsync` holds for good: a later read gets an error and never logs in again. A login under way for the copy is stopped too, with its question for a code.
+* The question when quitting was tested on the model, not by closing the real window during a copy.

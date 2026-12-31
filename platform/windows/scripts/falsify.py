@@ -356,7 +356,7 @@ M=[
 ('drag without mark of the web','App/Shell/VirtualFiles.cs','Copy = 1, Internet = 3','Copy = 1, Internet = 0','*DragOutTests'),
 ('drag error looks like the end','App/Shell/VirtualFiles.cs','catch (Exception e) { return Code(e); }','catch { return 1; }','*DragOutTests'),
 ('drag served by the UI thread','App/Shell/VirtualFiles.cs','VirtualFiles(OfferedFiles files) : StandardOleMarshalObject, ','VirtualFiles(OfferedFiles files) : ','*DragOutTests'),
-('drag logs in on its own','App/Models/MainModel.DragOut.cs','new(opener.OpenAsync,','new(async ct => { var s = new MacSCP.Core.Sftp.SftpSession(_settings!); await s.ConnectAsync(ct); return s; },','*DragOutLoginTests'),
+('drag logs in on its own','App/Models/MainModel.DragOut.cs','new OfferedFiles(opener.OpenAsync,','new OfferedFiles(async ct => { var s = new MacSCP.Core.Sftp.SftpSession(_settings!); await s.ConnectAsync(ct); return s; },','*DragOutLoginTests'),
 ('drag keeps its connection','App/Shell/VirtualFiles.cs','{ _running = false; files.Rest(); }','{ _running = false; }','*DragOutTests'),
 ('drag size over 4 GB cut','App/Shell/VirtualFiles.cs','(uint)(e.Size >> 32)','0u','*DragOutTests'),
 ('drag from the server not known to the other pane','App/Views/PaneView.xaml.cs',' ?? Shell.VirtualFiles.From','','*DragOutTests'),
@@ -371,6 +371,16 @@ M=[
 ('orphans: part of somebody else removed',T,'owner.Uid != written.Owner?.Uid','owner.Uid < 0','*PartFileTests'),
 ('part of another file resumed',R,'job.Request.Direction, from, to);','job.Request.Direction, to);','*QueueTests'),
 ('queue: part file shared by two copies',R,'job.Request.Direction, from, to);','job.Request.Direction, from);','*QueueTests'),
+('dragclose: use not counted','Transfers/OfferedFiles.cs','_inUse = true;','','*OfferedFilesTests'),
+('dragclose: silent reader counts for ever','Transfers/OfferedFiles.cs','_watch ??= new(_ => RestWhenIdle(), null, IdleLimit / 4, IdleLimit / 4);','','*OfferedFilesTests'),
+('dragclose: end of Explorer not noticed','Transfers/OfferedFiles.cs','_connects, _inUse) = (null, null, new(), false);','_connects) = (null, null, new());','*OfferedFilesTests'),
+('dragclose: failed list counts as a copy','Transfers/OfferedFiles.cs','Failed(_folder, e); Rest(); throw;','Failed(_folder, e); throw;','*OfferedFilesTests'),
+('dragclose: logs in again after the end','Transfers/OfferedFiles.cs','_ended |= forGood;','','*OfferedFilesTests'),
+('dragclose: late connection stays open','Transfers/OfferedFiles.cs','if (!stop.IsCancellationRequested) return _session = made;','return _session = made;','*OfferedFilesTests'),
+('dragclose: attempt to connect not stopped','Transfers/OfferedFiles.cs','_connect(both.Token)','_connect(ct)','*OfferedFilesTests'),
+('dragclose: no question','App/Models/MainModel.cs','dragged = all.Exists(s => s.IsCopyingOut)','dragged = false','*DragOutEndingTests'),
+('dragclose: copy goes on after disconnecting','App/Models/MainModel.cs','var dragged = EndOffersAsync();','var dragged = Task.CompletedTask;','*DragOutEndingTests'),
+('dragclose: upgrade does not wait','App/Models/MainModel.Ending.cs',' || s.IsCopyingOut','','*DragOutEndingTests'),
 ]
 os.environ['MACSCP_PATIENCE'] = '40'   # Below the time limit of the test program, so that a wait in vain names its test.
 slots = queue.Queue(); writing = threading.Lock()

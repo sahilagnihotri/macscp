@@ -231,6 +231,79 @@ public sealed class OfferedFilesTests(TestServer server) : IClassFixture<TestSer
         Assert.Equal(1, asked);
     }
 
+    [Fact]
+    public async Task Is_in_use_from_the_first_request_until_the_reader_ends_or_is_heard_of_no_more()
+    {
+        var folder = New("use");
+        await server.Session.UploadAsync(server.LocalFile("use.bin", TestServer.Bytes(12_000_000)), folder + "/a.bin");
+        using var proxy = new CuttableProxy();
+        var offer = await OfferAsync(folder, proxy.Port, idle: TimeSpan.FromSeconds(3));
+        Assert.False(offer.IsInUse);   // Only dragged so far.
+        var s = offer.Open((await offer.ListAsync())[0]);
+        Assert.True(offer.IsInUse);
+        Assert.Equal(10, s.Read(new byte[10]));
+        offer.Rest();                  // Explorer says that it has ended.
+        Assert.False(offer.IsInUse);
+
+        Assert.Equal(10, s.Read(new byte[10]));
+        Assert.True(offer.IsInUse);
+        proxy.Cut();
+        Assert.Throws<MacScpException>(() => All(s));
+        Assert.True(offer.IsInUse);    // Explorer now asks whether to try again.
+        await UntilAsync(() => !offer.IsInUse, "the end of a reader that says nothing");
+
+        var none = await OfferAsync(folder, with: x => x with { Authentication = new Authentication.Password("wrong") });
+        await Expect.Error(ErrorKind.AuthenticationFailed, () => none.ListAsync());
+        Assert.False(none.IsInUse);    // Nobody got a list, so nobody copies.
+    }
+
+    [Fact]
+    public async Task After_the_end_a_reader_gets_an_error_and_nobody_logs_in_again()
+    {
+        var folder = New("end");
+        await server.Session.UploadAsync(server.LocalFile("end.bin", TestServer.Bytes(20_000_000)), folder + "/a.bin");
+        using var proxy = new CuttableProxy();
+        var offer = await OfferAsync(folder, proxy.Port, with: s => s with { OperationTimeout = TimeSpan.FromMinutes(10) });
+        var item = (await offer.ListAsync())[0];
+        var s = offer.Open(item);
+        Assert.Equal(10, s.Read(new byte[10]));
+        proxy.Freeze();
+        var reading = Task.Run(() => All(s));
+        await Task.Delay(300);
+        Assert.False(reading.IsCompleted);
+        var ending = offer.EndAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reading.WaitAsync(TimeSpan.FromSeconds(60)));
+        proxy.Dispose();
+        await ending;
+        Assert.False(offer.IsInUse || offer.IsConnected);
+        foreach (var later in new[] { s, offer.Open(item) }) Assert.Equal(ErrorKind.NotConnected, Assert.Throws<MacScpException>(() => later.Read(new byte[10])).Kind);
+        Assert.Equal(1, _connections);
+        Assert.False(offer.IsInUse);
+
+        // Ended before the first request.
+        var early = await OfferAsync(folder);
+        await early.EndAsync();
+        await Expect.Error(ErrorKind.NotConnected, () => early.ListAsync());
+        Assert.Equal(1, _connections);
+    }
+
+    [Theory, InlineData(true), InlineData(false)]
+    public async Task A_connection_that_is_ready_after_the_end_is_closed(bool forGood)
+    {
+        var made = new TaskCompletionSource<SftpSession>(); var asked = new TaskCompletionSource<CancellationToken>();
+        var offer = new OfferedFiles(ct => { asked.SetResult(ct); return made.Task; }, server.Remote, [], _told.Enqueue);
+        var listing = offer.ListAsync();
+        var ct = await asked.Task;
+        if (forGood) await offer.EndAsync(); else offer.Rest();
+        Assert.True(ct.IsCancellationRequested);   // A question for a code goes away too.
+        var late = await server.ConnectAsync();
+        made.SetResult(late);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => listing);
+        Assert.False(offer.IsInUse || offer.IsConnected);
+        await UntilAsync(() => !late.IsConnected, "the late connection to close");
+        Assert.Empty(_told);
+    }
+
     /// <summary>Passes everything on and counts what the server sends.</summary>
     private sealed class Counter : IDisposable
     {
