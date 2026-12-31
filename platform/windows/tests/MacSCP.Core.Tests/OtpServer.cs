@@ -6,7 +6,8 @@ namespace MacSCP.Core.Tests;
 /// <summary>The disposable server that asks for more than a password (shared/test-server/otp-server.sh). Each of its users is asked something else.</summary>
 public static class OtpServer
 {
-    public const string Code = "424242", Container = "macscp-test-otp";
+    public const string Code = "424242";
+    public static readonly string Container = Environment.GetEnvironmentVariable("MACSCP_TEST_OTP_CONTAINER") ?? "macscp-test-otp";
     public static readonly int Port = int.Parse(Environment.GetEnvironmentVariable("MACSCP_TEST_OTP_PORT") ?? "2223");
     public static Authentication Key => new Authentication.KeyFile(TestServer.Key("id_ed25519"));
 
@@ -18,9 +19,10 @@ public static class OtpServer
         };
 
     /// <summary>A user of this test alone, whose code is accepted one time. Another test run may use the same server at the same time.</summary>
-    public static string NewUser()
+    /// <param name="single">The server allows them one session for each connection.</param>
+    public static string NewUser(bool single = false)
     {
-        var user = "once" + Guid.NewGuid().ToString("N")[..12];
+        var user = (single ? "oncesingle" : "once") + Guid.NewGuid().ToString("N")[..12];
         Run(["exec", Container, "sh", "-c", $"exec 9>/run/users.lock; flock 9; adduser -D -s /bin/sh {user} && echo {user}:{TestServer.Password} | chpasswd"]);
         return user;
     }

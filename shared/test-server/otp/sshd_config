@@ -5,8 +5,11 @@ AuthorizedKeysFile /etc/ssh/test_keys
 StrictModes no
 MaxStartups 200
 Subsystem sftp internal-sftp
+# Only one session for each connection, so nothing can share it. The first match wins, and the rest comes from the next line.
+Match User oncesingle*
+  MaxSessions 1
 # The password and then a code, both in one conversation.
-Match User code,once*,phone,rude
+Match User code,late,once*,phone,rude
   AuthenticationMethods keyboard-interactive
 # The password of the older kind, and then a code.
 Match User pin

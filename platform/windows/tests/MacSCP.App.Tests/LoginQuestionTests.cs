@@ -72,6 +72,22 @@ public sealed class LoginQuestionTests(TestServer server) : MainTestBase(server)
         Assert.Single(reasons);
     }, connect: false);
 
+    // "late" says only after the code that the password was wrong, and then asks for both again.
+    [Theory]
+    [InlineData("late", "wrong", null)]
+    [InlineData("late", "wrong", "earlier")]
+    [InlineData("code", TestServer.Password, null)]
+    public Task A_password_that_was_corrected_in_a_question_is_not_saved(string user, string typed, string? earlier) => WithAsync(async (m, _) =>
+    {
+        var site = Site(user);
+        m.Profile.Sites.Add(site, earlier);
+        _dialogs.OnSecret = _ => (typed, true);
+        _dialogs.OnLogin = q => [q.Prompts[0].Text.StartsWith("Password") ? TestServer.Password : OtpServer.Code];
+        Assert.True(await m.ConnectAsync(site, "", true));   // Empty, so that it asks although one is saved.
+        Assert.Equal(typed == "wrong" ? earlier : typed, m.Profile.Sites.Secret(site));
+        Assert.Empty(_dialogs.Errors);
+    }, connect: false);
+
     // ---- the real window
 
     private static async Task<Window> DialogAsync(string part)

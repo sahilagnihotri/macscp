@@ -44,13 +44,14 @@ public sealed class OneTimeCodeTests : IDisposable
         Assert.Equal("Open the app on your phone.", q.Instruction);
         Assert.Equal((false, false, $"127.0.0.1:{OtpServer.Port}"), (q.IsRefused, q.IsRepeated, q.Server));
         Assert.True(s.AskedUser);
+        Assert.False(s.AskedPassword);
     }
 
     [Fact]
     public async Task A_refused_code_is_asked_again_with_the_password_but_not_for_ever()
     {
         var user = new Answers("000000", TestServer.Password, OtpServer.Code);
-        await using (await LogInAsync(OtpServer.Settings("code", user))) { }
+        await using (var s = await LogInAsync(OtpServer.Settings("code", user))) Assert.True(s.AskedPassword);
         Assert.Equal([false, true, true], user.Asked.Select(q => q.IsRefused));
         Assert.Equal(["Verification code:", "Password:", "Verification code:"], user.Asked.Select(q => q.Prompts[0].Text));
         Assert.True(user.Asked[1].Prompts[0].IsSecret);

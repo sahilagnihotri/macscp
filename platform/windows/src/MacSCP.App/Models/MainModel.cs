@@ -90,6 +90,7 @@ public sealed partial class MainModel : Observable
                     session = await opener.OpenAsync(mine.Token);
                     await CloseAsync();
                     mine.Token.ThrowIfCancellationRequested();
+                    if (site.Auth == SiteAuth.Password && session.AskedPassword) save = false;   // The server may have refused the one typed here.
                     (_session, _opener, _settings, Site, _folder) = (session, opener, settings, site, "");
                     (session, opener) = (null, null);
                     if (save) Try(() => { Profile.Sites.Update(site, secret); return ""; });

@@ -130,6 +130,8 @@ M=[
 ('login: connection outlives the tab','App/Models/MainModel.cs','        if (opener is not null) await opener.DisposeAsync();\n    }\n','    }\n','*LoginQuestionTests'),
 ('login: what is typed can be read','App/Views/Dialogs.Login.cs','prompt.IsSecret ? new PasswordBox()','prompt.IsSecret && prompt.Text.Length == 0 ? new PasswordBox()','*LoginQuestionTests'),
 ('login: refusal not told','App/Views/Dialogs.Login.cs','question.IsRefused ? "It','question.IsRefused && question.Title == "?" ? "It','*LoginQuestionTests'),
+('login: corrected password saved as it was typed first','App/Models/MainModel.cs','site.Auth == SiteAuth.Password && session.AskedPassword','site.Auth == SiteAuth.Agent','*LoginQuestionTests'),
+('login: question for the password not noted','Sftp/LoginConversation.cs','AskedPassword |= prompts.Any(IsPassword);','','*OneTimeCodeTests'),
 ('hidden names not counted','Files/RemoteSource.cs','all.Count - safe.Count','0','*QueueTests'),
 ('links in folders transferred',R,'FileKind.Symlink => "link, not followed",','','*QueueTests'),
 ('damaged site file overwritten',I,'File.Move(path, aside, overwrite: false);','','*SiteTests'),

@@ -5,6 +5,6 @@ RUN gcc -shared -fPIC -o /lib/security/pam_ask.so /tmp/pam_ask.c -lpam && apk de
 COPY sshd_config /etc/ssh/sshd_config
 COPY authorized_keys /etc/ssh/test_keys
 COPY sshd.pam /etc/pam.d/sshd
-RUN for u in code pin key keypass phone rude; do adduser -D -s /bin/sh $u && echo "$u:testpass" | chpasswd; done && chmod 644 /etc/ssh/test_keys
+RUN for u in code late pin key keypass phone rude; do adduser -D -s /bin/sh $u && echo "$u:testpass" | chpasswd; done && chmod 644 /etc/ssh/test_keys
 EXPOSE 22
 CMD ["/usr/sbin/sshd.pam", "-D", "-e"]

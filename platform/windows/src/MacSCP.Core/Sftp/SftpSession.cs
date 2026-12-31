@@ -34,6 +34,8 @@ public sealed partial class SftpSession(ConnectionSettings settings) : IAsyncDis
     public bool IsConnected => _client is not null;
     /// <summary>The server wanted something from the user, so the same login cannot be repeated without them.</summary>
     public bool AskedUser { get; private set; }
+    /// <summary>One of those questions was for a password. Which one the server accepted in the end is not known.</summary>
+    public bool AskedPassword { get; private set; }
     internal bool IsRepeated { get; init; }
     internal Link? Shared => _link;
 
@@ -79,7 +81,7 @@ public sealed partial class SftpSession(ConnectionSettings settings) : IAsyncDis
             if (limit.IsCancellationRequested) throw new MacScpException(ErrorKind.ConnectionFailed, $"{Where} did not answer in time.", e);
             throw MapConnect(e, talk);
         }
-        finally { AskedUser = talk.Asked; }
+        finally { (AskedUser, AskedPassword) = (talk.Asked, talk.AskedPassword); }
     }
 
     /// <summary>A session of its own over a connection that is logged in. Takes over the share of the caller, also when it fails.</summary>

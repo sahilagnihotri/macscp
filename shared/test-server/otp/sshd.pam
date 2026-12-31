@@ -1,5 +1,8 @@
 # What each user is asked, in this order. Tests add users of their own whose names begin with "once", because a code counts one time.
 auth requisite pam_ask.so for=code,once*,phone,rude,keypass ask=Password:_ want=testpass
+# This one says only after the code that the password was wrong.
+auth required pam_ask.so for=late ask=Password:_ want=testpass
+auth required pam_ask.so for=late ask=Verification_code:_ want=424242
 auth requisite pam_ask.so for=key ask=Verification_code:_ want=424242
 auth requisite pam_ask.so for=pin ask=PIN_sent_by_mail:_ want=1234 or=testpass
 auth requisite pam_ask.so for=code echo ask=Verification_code:_ want=424242 say=Open_the_app_on_your_phone.

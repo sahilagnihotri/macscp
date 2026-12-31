@@ -1,13 +1,15 @@
 #!/bin/bash
 # Disposable OpenSSH server with PAM that asks for more than a password. Only ever a container, never the host.
 # Usage: otp-server.sh ensure|start|stop|status   (ensure starts it only when it is not up)
+# NAME=other PORT=2224 otp-server.sh start gives a second one, for example to try a change here while others test. The tests find it through
+# MACSCP_TEST_OTP_CONTAINER and MACSCP_TEST_OTP_PORT.
 # Listens on 127.0.0.1:$PORT (default 2223). Each user is asked something else, see otp/sshd.pam. The password of all is testpass, the key is the
 # one of sftp-server.sh, which must have been started once.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-NAME="macscp-test-otp"
+NAME="${NAME:-macscp-test-otp}"
 # Raise the tag when something in otp/ changes, so that old images are rebuilt.
-IMAGE="macscp-test-otp:2"
+IMAGE="macscp-test-otp:3"
 PORT="${PORT:-2223}"
 KEYDIR="${KEYDIR:-$HERE/.keys}"
 

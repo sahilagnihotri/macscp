@@ -22,6 +22,8 @@ internal sealed class LoginConversation(ConnectionSettings settings, string? pas
 
     /// <summary>Asked the user, so nobody else can log in with the same answers.</summary>
     public bool Asked { get; private set; }
+    /// <summary>The user was asked for a password too, so the known one may be wrong.</summary>
+    public bool AskedPassword { get; private set; }
     public bool Cancelled { get; private set; }
     /// <summary>The server wanted an answer, and there is nobody to ask.</summary>
     public bool Unanswered { get; private set; }
@@ -68,6 +70,7 @@ internal sealed class LoginConversation(ConnectionSettings settings, string? pas
         if (settings.LoginPrompter is not { } prompter) { Unanswered = true; return null; }
         if (++_questions > MaxQuestions) return null;
         Asked = true;
+        AskedPassword |= prompts.Any(IsPassword);
         // OpenSSH puts what the server has to say in front of the question, in the same text. The question is the last line.
         var parts = prompts.Select(p => p.Text.Trim()).Select(t => t.LastIndexOf('\n') is >= 0 and var end ? (t[..end], t[(end + 1)..]) : ("", t)).ToList();
         var question = new LoginQuestion(settings.Port == 22 ? settings.Host : $"{settings.Host}:{settings.Port}", LoginQuestion.Clean(title, 100), LoginQuestion.Clean(string.Join('\n', [_heard, instruction, .. parts.Select(p => p.Item1)]), 1000, 12),
