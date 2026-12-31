@@ -10,6 +10,9 @@
 | W8 | Independent review (worker "reviewer") | none, works on a copy | in-progress | |
 | W9 | README, shared test vectors (worker "docs-parity") | platform/windows/README.md, shared/test-vectors/ | awaiting-verification | W-mac-parity |
 | W10 | Fixes from the review: core (lead), window (worker "reviewer") | src/MacSCP.Core, tests/MacSCP.Core.Tests (lead); src/MacSCP.App without Views/Dialogs.cs, tests/MacSCP.App.Tests without EndToEndTests.cs and OwnDesktop.cs (reviewer) | in-progress | |
+| W11 | Edit, core and model (lead) | src/MacSCP.Core/Editing, src/MacSCP.App/Models/EditModel.cs | in-progress | W-edit |
+| W12 | Compare and synchronise, core (lead) | src/MacSCP.Core/Sync | in-progress | W-sync |
+| W13 | Tabs, after W10 | src/MacSCP.App/Views/MainWindow*, SessionView* | queued | W-tabs |
 
 ## 2026-12-13
 | ID | Goal | Owned paths | Status | TODO |
