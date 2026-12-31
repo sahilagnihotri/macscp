@@ -15,7 +15,7 @@ Paths below platform/windows. Shared files (MainModel.cs, SessionView.xaml*, Dia
 | N3.queue | Queue speed, orphans, mark of the web, kept queue | Core/Transfers, Core/Sftp/SftpSession.Transfer.cs, App/Models/TransfersModel.cs, QueueTests, TransferTests | in-progress | W-queue-speed, W-part-orphans, W-motw, W-queue-kept |
 | N3.login | One time codes, cancel while connecting | Core/Sftp/SftpSession.cs, ConnectionSettings.cs, ConnectionTests, shared/test-server | W-otp verified (34c5fc7, bc495d7: code read, 44 Core and 4 App tests run again on HEAD). In progress: W-otp-saved, W-otp-sessions | W-otp, W-missing |
 | N3.edits | Copies after a crash, saving from real editors | Core/Editing, App/Models/EditsModel.cs, EditTests, EditSyncTests | in-progress | W-edit-leftovers, W-editor-save |
-| N3.drag | Drag files of the server to Explorer | new App/Shell/VirtualFiles.cs, its tests | in-progress | W-drag-out |
+| N3.drag | Drag files of the server to Explorer | new App/Shell/VirtualFiles.cs, its tests | W-drag-out: code read (65c9ccd). In progress: W-drag-close | W-drag-out |
 | N4 | Installer seen, upgrade while busy, origin of the archives | platform/windows/installer, scripts/test-installer.ps1, platform/osx/scripts/deps | in-progress | W-installer-seen, W-upgrade-busy, S1, S2 |
 
 ## 2026-12-13
