@@ -951,6 +951,7 @@ What each test class covers is in [section 2](#testsmacscpcoretests). How the te
 
 ```powershell
 python scripts/falsify.py               # all defects, takes long
+python scripts/falsify.py --check       # only whether each defect still matches the code, one second
 python scripts/falsify.py "queue:"      # only those with this text in the name
 ```
 

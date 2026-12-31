@@ -129,7 +129,7 @@ public sealed class OfferedFiles
             // A login that was refused is not tried again for each file: that could lock the account, or ask the user each time.
             try { made = await _connect(both.Token).ConfigureAwait(false); }
             catch (MacScpException e) when (e.Kind is ErrorKind.AuthenticationFailed or ErrorKind.LoginCancelled or ErrorKind.HostKeyChanged or ErrorKind.HostKeyRejected) { lock (_lock) _refused = e; throw; }
-            lock (_lock) if (!stop.IsCancellationRequested) return _session = made;
+            lock (_lock) if (_connects == stop) return _session = made;   // Else it was closed meanwhile, even if the stop is still on its way.
             await made.DisposeAsync().ConfigureAwait(false);   // It came too late.
             throw new OperationCanceledException(stop.Token);
         }

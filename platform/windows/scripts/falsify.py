@@ -1,6 +1,7 @@
 """Puts one deliberate defect at a time into a copy of the sources and reports whether the tests notice it.
 
 Usage: python scripts/falsify.py [part of a defect name ...]
+       python scripts/falsify.py --check   only looks whether each defect still matches exactly one place, in a second
 Needs the test container (scripts/test.ps1 starts it). Works in five copies under artifacts/falsify, which are kept
 so the next run builds faster. At the end the tests that noticed something run once more without a defect: when one fails then too,
 the PC or the test server is at fault and the run proves nothing. Which test noticed a defect is remembered there too, and that test is asked first the next time.
@@ -31,8 +32,8 @@ M=[
 ('no prompter means trust',S,'Settings.Prompter is null ? HostKeyDecision.Reject','Settings.Prompter is null ? HostKeyDecision.TrustOnce','*ConnectionTests'),
 ('trust once saves',S,'if (decision == HostKeyDecision.TrustAndSave)','','*ConnectionTests'),
 ('operation timeout off',T,'task.WaitAsync(Settings.OperationTimeout, ct)','task.WaitAsync(ct)','*TransferTests'),
-('hard link check off',"Files/NativeFile.cs",'&& info.Links == 1','','*TransferTests'),
-('reparse check off',"Files/NativeFile.cs",'(uint)(FileAttributes.ReparsePoint | FileAttributes.Directory)','0','*TransferTests'),
+('hard link check off',"Files/NativeFile.cs",' && info.Links == 1) return handle;',') return handle;','*TransferTests'),
+('reparse check off',"Files/NativeFile.cs",'const uint unwanted = (uint)(FileAttributes.ReparsePoint | FileAttributes.Directory)','const uint unwanted = 0','*TransferTests'),
 ('resume without window step back',T,'Math.Max(0, old.Size - (long)Window * ChunkSize)','old.Size','*TransferTests'),
 ('foreign part continued',T,'(old.Permissions & OthersMask) == 0 && ','','*TransferTests'),
 # Either check alone refuses a link, because servers report links as open to everyone. So take both away.
@@ -376,7 +377,7 @@ M=[
 ('dragclose: end of Explorer not noticed','Transfers/OfferedFiles.cs','_connects, _inUse) = (null, null, new(), false);','_connects) = (null, null, new());','*OfferedFilesTests'),
 ('dragclose: failed list counts as a copy','Transfers/OfferedFiles.cs','Failed(_folder, e); Rest(); throw;','Failed(_folder, e); throw;','*OfferedFilesTests'),
 ('dragclose: logs in again after the end','Transfers/OfferedFiles.cs','_ended |= forGood;','','*OfferedFilesTests'),
-('dragclose: late connection stays open','Transfers/OfferedFiles.cs','if (!stop.IsCancellationRequested) return _session = made;','return _session = made;','*OfferedFilesTests'),
+('dragclose: late connection stays open','Transfers/OfferedFiles.cs','if (_connects == stop) return _session = made;','return _session = made;','*OfferedFilesTests'),
 ('dragclose: attempt to connect not stopped','Transfers/OfferedFiles.cs','_connect(both.Token)','_connect(ct)','*OfferedFilesTests'),
 ('dragclose: no question','App/Models/MainModel.cs','dragged = all.Exists(s => s.IsCopyingOut)','dragged = false','*DragOutEndingTests'),
 ('dragclose: copy goes on after disconnecting','App/Models/MainModel.cs','var dragged = EndOffersAsync();','var dragged = Task.CompletedTask;','*DragOutEndingTests'),
@@ -450,6 +451,13 @@ def run(m):
         with writing: noticed[suite] |= failed - {'the tests hang', 'the tests crash'}
         return f'noticed   {name}: {len(failed)} ({", ".join(sorted(failed)[:3])})' if failed else f'NOT NOTICED {name} (exit {code})'
     finally: slots.put(slot)
+if sys.argv[1:] == ['--check']:
+    def places(m):
+        path = os.path.join(here, 'src/MacSCP.App/' + m[1][4:] if m[1].startswith('App/') else C + m[1])
+        return open(path, encoding='utf-8').read().count(m[2])
+    stale = [f'{m[0]}: {places(m)} matches' for m in M if places(m) != 1]
+    print('\n'.join(stale) or f'All {len(M)} defects match one place.')
+    sys.exit(1 if stale else 0)
 os.makedirs(work, exist_ok=True)
 lock = open(os.path.join(work, 'lock'), 'w')
 try: msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
