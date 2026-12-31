@@ -6,6 +6,8 @@ server gets a tab of its own. The layout and the keys follow WinSCP Commander. W
 ## What it can do
 
 - Log in with a password, a private key file (OpenSSH format) or the keys in the Windows SSH agent.
+- Log in on servers that ask for more, such as a one time code. The app shows the question of the server, and saves no answer.
+  One answer is enough for the list and the transfers, until the connection breaks.
 - Save sites in folders, and import them from an OpenSSH config file.
 - Open several servers at once, one in each tab.
 - Edit files of the server in an editor of your choice, such as Visual Studio Code or Notepad.
@@ -200,7 +202,7 @@ What it does in detail, and what the signature is worth: [installer/README.md](i
 - Recognise files that were deleted on one side when synchronising both ways. They are copied back.
 - Synchronise by itself when something changes.
 - Drag files from the server to Explorer.
-- Servers that ask for a one time code.
+- Show what a server says without a question, before its next question. Some servers send a web address to log in that way.
 - `Include` and `Match` in an OpenSSH config. They are skipped with a warning.
 - PuTTY keys (`.ppk`). Convert them with PuTTYgen first.
 - Notice a change on the server that happens within the same second and keeps the size, when a transfer is continued.

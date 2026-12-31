@@ -13,6 +13,7 @@
     <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" Version="18.12.0" />
     <ProjectReference Include="../../src/MacSCP.App/MacSCP.App.csproj" />
     <Compile Include="../MacSCP.Core.Tests/TestServer.cs;../MacSCP.Core.Tests/CuttableProxy.cs" />
+    <Compile Include="../MacSCP.Core.Tests/OtpServer.cs" />
     <Using Include="Xunit" />
     <Using Include="System.IO" />
   </ItemGroup>

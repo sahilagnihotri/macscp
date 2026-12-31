@@ -16,6 +16,7 @@ public sealed partial class MainModel : Observable
     private SftpSession? _session;
     private CancellationTokenSource? _connecting;
     private ConnectionSettings? _settings;
+    private SessionOpener? _opener;   // Everything that needs a connection gets it here, so that a one time code is asked for only once.
 
     public MainModel(Profile profile, IDialogs dialogs, ILocalRemover remover, SynchronizationContext ui, string? home = null, Action<string, string>? startEditor = null)
     {
@@ -78,30 +79,31 @@ public sealed partial class MainModel : Observable
                     (secret, save) = answer;
                 }
                 SftpSession? session = null;
+                SessionOpener? opener = null;
                 try
                 {
-                    var settings = site.ToConnection(secret, _prompter) with { KnownHostsPath = Profile.KnownHosts, SystemKnownHostsPath = Profile.SystemKnownHosts };
-                    session = new(settings);
-                    await session.ConnectAsync(mine.Token);
+                    var settings = site.ToConnection(secret, _prompter) with { LoginPrompter = _dialogs, KnownHostsPath = Profile.KnownHosts, SystemKnownHostsPath = Profile.SystemKnownHosts };
+                    opener = new(settings);
+                    session = await opener.OpenAsync(mine.Token);
                     await CloseAsync();
                     mine.Token.ThrowIfCancellationRequested();
-                    (_session, _settings, Site, _folder) = (session, settings, site, "");
-                    session = null;
+                    (_session, _opener, _settings, Site, _folder) = (session, opener, settings, site, "");
+                    (session, opener) = (null, null);
                     if (save) Try(() => { Profile.Sites.Update(site, secret); return ""; });
                     break;
                 }
                 catch (Exception e) when (mine.IsCancellationRequested && e is OperationCanceledException or MacScpException) { return false; }
-                catch (MacScpException e) when (e.Kind == ErrorKind.AuthenticationFailed && site.Auth != SiteAuth.Agent) { (reason, secret) = (e.Message, null); }
+                catch (MacScpException e) when (e.Kind == ErrorKind.LoginCancelled) { return false; }
+                // After questions of the server it may have been one of those answers, and the user had several tries.
+                catch (MacScpException e) when (e.Kind == ErrorKind.AuthenticationFailed && site.Auth != SiteAuth.Agent && opener?.AsksUser != true) { (reason, secret) = (e.Message, null); }
                 catch (MacScpException e) { _dialogs.Error($"Cannot connect to {site.Host}", e.Message); return false; }
-                finally { if (session is not null) await session.DisposeAsync(); }
+                finally
+                {
+                    if (session is not null) await session.DisposeAsync();
+                    if (opener is not null) await opener.DisposeAsync();
+                }
             }
-            var connection = _settings;
-            Transfers.Attach(new TransferQueue(async ct =>
-            {
-                var s = new SftpSession(connection);
-                try { await s.ConnectAsync(ct).ConfigureAwait(false); return s; }
-                catch { await s.DisposeAsync().ConfigureAwait(false); throw; }
-            }, _dialogs, remover: _remover));
+            Transfers.Attach(new TransferQueue(_opener.OpenAsync, _dialogs, remover: _remover));
             AttachRemote(site);
             if (site.LocalDirectory.Length > 0) await Local.GoToTypedAsync(site.LocalDirectory).WaitAsync(mine.Token);   // A drive can be as silent as a server.
             if (site.RemoteDirectory.Length == 0 || !await Remote.GoToTypedAsync(site.RemoteDirectory).WaitAsync(mine.Token))
@@ -132,12 +134,12 @@ public sealed partial class MainModel : Observable
     /// <summary>After the connection was lost. The queue goes on with its own connections.</summary>
     public async Task<bool> ReconnectAsync()
     {
-        if (_settings is null || Site is not { } site || IsConnecting) return false;
+        if (_opener is not { } opener || Site is not { } site || IsConnecting) return false;
         using var mine = Begin(site.Name);
-        SftpSession? session = new(_settings);
+        SftpSession? session = null;
         try
         {
-            await session.ConnectAsync(mine.Token);
+            session = await opener.OpenAsync(mine.Token);
             mine.Token.ThrowIfCancellationRequested();
             (_session, session) = (session, _session);   // The old one is closed at the end.
             var path = _folder = Remote.Path.Length > 0 ? Remote.Path : _folder;
@@ -145,6 +147,7 @@ public sealed partial class MainModel : Observable
             return await Remote.GoAsync(path).WaitAsync(mine.Token) || await Remote.HomeAsync().WaitAsync(mine.Token);
         }
         catch (Exception e) when (mine.IsCancellationRequested && e is OperationCanceledException or MacScpException) { return false; }
+        catch (MacScpException e) when (e.Kind == ErrorKind.LoginCancelled) { return false; }
         catch (MacScpException e) { _dialogs.Error($"Cannot connect to {site.Host}", e.Message); return false; }
         finally
         {
@@ -177,14 +180,15 @@ public sealed partial class MainModel : Observable
 
     private async Task CloseAsync()
     {
-        var (queue, session, edits) = (Transfers.Queue, _session, Edits.Rows.ToList());   // A new login may open files before the old queue has ended.
-        (_session, _settings, Site) = (null, null, null);
+        var (queue, session, opener, edits) = (Transfers.Queue, _session, _opener, Edits.Rows.ToList());   // A new login may open files before the old queue has ended.
+        (_session, _opener, _settings, Site) = (null, null, null, null);
         (IsConnected, IsLost) = (false, false);
         Transfers.Attach(null);
         Remote.Attach(null);
         if (queue is not null) await queue.DisposeAsync();
         Edits.End(edits);   // After the queue, which may still read a copy.
         if (session is not null) await session.DisposeAsync();
+        if (opener is not null) await opener.DisposeAsync();
     }
 
     // ---- transfers

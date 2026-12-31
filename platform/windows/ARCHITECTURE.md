@@ -70,9 +70,9 @@ flowchart TD
 What may depend on what:
 
 * The app uses Core. Core never uses the app and knows nothing about WPF.
-* Only `SftpSession` uses the SSH library. Nothing else may show a type of that library, so the library can be updated or replaced in one place.
+* Only `SftpSession` and `LoginConversation` use the SSH library. Nothing else may show a type of that library, so the library can be updated or replaced in one place.
 * Models do not open windows. They ask through the interface `IDialogs`, which tests replace with a fake.
-* Core asks its two questions through interfaces too: `IHostKeyPrompter` (a new host key) and `IConflictResolver` (a file name that is taken).
+* Core asks its three questions through interfaces too: `IHostKeyPrompter` (a new host key), `ILoginPrompter` (what a server wants to know besides the password) and `IConflictResolver` (a file name that is taken).
 * `Files` and `Sftp` use each other: `RemoteSource` wraps a session, and the session uses the path rules in `Files`.
 * Every expected error is a `MacScpException` with an `ErrorKind`. Code above the session and the file sources handles only this type.
 
@@ -106,6 +106,9 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 |---|---|---|
 | `ConnectionSettings.cs` | `ConnectionSettings`, `Authentication`, `IHostKeyPrompter`, `HostKeyInfo`, `HostKeyDecision` | What is needed to connect, and the question about a new host key |
 | `KnownHosts.cs` | `KnownHosts`, `Glob` | Reads the `known_hosts` format of OpenSSH, says whether a key is trusted, unknown, changed or revoked, and adds keys |
+| `LoginConversation.cs` | `LoginConversation` | Answers a server during one login: the known password once, everything else by asking the user |
+| `LoginQuestion.cs` | `LoginQuestion`, `LoginPrompt`, `ILoginPrompter` | One question of a server, with its texts made harmless |
+| `SessionOpener.cs` | `SessionOpener` | Opens all sessions of one tab. After a login with questions they share one connection |
 | `SftpSession.cs` | `SftpSession` | Connects, checks the host key, logs in, sets time limits, and turns library errors into `MacScpException` |
 | `SftpSession.Files.cs` | `SftpSession` | Lists, finds, renames, deletes, makes folders and changes rights |
 | `SftpSession.Transfer.cs` | `SftpSession` | Downloads and uploads one file, with part files, resume and the replacing of the old file |
@@ -174,6 +177,7 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 | `LoginModel.cs` | `LoginModel`, `SiteNode` | The login window: the tree of sites and the fields of one |
 | `Profile.cs` | `Profile`, `AppState` | Where this copy of the app keeps its data, and the remembered settings |
 | `IDialogs.cs` | `IDialogs`, `FileProperties` | Every question the models can ask |
+| `IDialogs.Login.cs` | `IDialogs` | The question of a server during a login |
 | `Format.cs` | `Format` | Sizes, times, rights and counts as text |
 | `Observable.cs` | `Observable` | Base class that tells WPF about changed properties |
 
@@ -209,6 +213,7 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 | `SyncWindow.xaml` | | The window "Synchronise folders" |
 | `SyncWindow.xaml.cs` | `SyncWindow` | Joins it to `SyncModel` |
 | `Dialogs.cs` | `Dialogs` | All small dialogs, built in code. Brings questions of Core to the UI thread |
+| `Dialogs.Login.cs` | `Dialogs` | What a server asks during a login, in a frame of its own |
 | `Dialogs.Size.cs` | `Dialogs` | The line of the properties that counts the size of folders |
 | `FileList.cs` | `FileList` | A list that can select many rows at once |
 | `Announcer.cs` | `Announcer` | Has a screen reader say a text that changed |
@@ -220,6 +225,8 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 | `TestServer.cs` | `TestServer`, `Prompter`, `Expect`, `Junction` | The test server and small helpers |
 | `CuttableProxy.cs` | `CuttableProxy` | Stands between app and server, and can cut or freeze the connection |
 | `ConnectionTests.cs` | `ConnectionTests` | Login, host keys, errors and time limits |
+| `OneTimeCodeTests.cs` | `OneTimeCodeTests`, `Answers` | Logins with more than a password, and sessions that share a connection |
+| `OtpServer.cs` | `OtpServer` | The test server that asks for codes |
 | `AgentTests.cs` | `AgentTests` | Login through an ssh agent made by the test |
 | `KnownHostsTests.cs` | `KnownHostsTests` | Reading and extending `known_hosts` |
 | `FileOperationTests.cs` | `FileOperationTests` | File operations on the server |
@@ -240,6 +247,9 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 | `Ui.cs` | `Ui`, `FakeDialogs`, `OnlyInside` | A UI thread for tests, dialogs that answer by themselves, and a remover that works only in the test folder |
 | `OwnDesktop.cs` | `OwnDesktop` | Runs these tests on a desktop nobody sees |
 | `MainTests.cs` | `MainTestBase`, `MainTests` | `MainModel` with the test server |
+| `CancelConnectingTests.cs` | `CancelConnectingTests`, `SilentServer` | Stopping a connection, on the model and in the window |
+| `LoginQuestionTests.cs` | `LoginQuestionTests` | One time codes, on the model and in the window |
+| `FakeDialogs.Login.cs` | `FakeDialogs` | The answer to a server that asks for more |
 | `EditSyncTests.cs` | `EditTestBase`, `EditSyncTests`, `OfflineEditTests` | Editing, comparing and synchronising on the models. The slow test without a connection has its own class, so that it runs beside the others |
 | `PaneTests.cs` | `PaneTests` | One file list without a window |
 | `LoginTests.cs` | `LoginTests` | `LoginModel` |
@@ -274,7 +284,7 @@ The user fills in the login window (`LoginWindow`, `LoginModel`). `MainWindow.Lo
 sequenceDiagram
     actor U as User
     participant M as MainModel
-    participant S as SftpSession
+    participant S as SessionOpener, SftpSession
     participant K as KnownHosts
     participant D as Dialogs
     participant H as Server
@@ -285,7 +295,7 @@ sequenceDiagram
     opt password login and still no secret
         M->>D: AskSecret
     end
-    M->>S: ConnectAsync
+    M->>S: OpenAsync
     S->>H: connect
     H-->>S: host key
     S->>K: Check
@@ -301,6 +311,10 @@ sequenceDiagram
         S-->>M: error, without a question
     end
     S->>H: log in
+    opt the server asks for more than the password
+        S->>D: AnswerAsync with its question
+        D-->>S: answers, or null to stop
+    end
     H-->>S: SFTP is ready
     M->>M: CloseAsync ends the old session
     M->>M: attach a new TransferQueue and the server list
@@ -308,8 +322,11 @@ sequenceDiagram
 
 * A login that is refused leads back to `AskSecret` with the reason. With the ssh agent there is nothing to ask, so the error is shown.
 * The question goes through `RememberingPrompter`, which remembers "trust once" until the app closes. Without it each transfer worker would ask again, because each has its own connection.
-* The time limit for connecting stands still while the question is open.
-* The file list uses one session. Each transfer worker opens another one through the `SessionFactory` that `ConnectAsync` gives to the queue. So a large transfer does not block the list.
+* The time limit for connecting stands still while the question is open. After an answer to the server it is two minutes, because the server may wait for a phone.
+* Esc or the Cancel button calls `CancelConnectingAsync`. It stops at once, also when the server never answers. After a lost connection the queue and the offer to reconnect stay.
+* `LoginConversation` gives the known password to one hidden question that asks for a password, once. Everything else goes to the user through `ILoginPrompter`, ten questions and three attempts at most. After a login with a key it asks only when the server accepted the key and wants another step. The library tells that only in its log, as the event `PartialSuccessAuth`.
+* Null from `ILoginPrompter` ends the login with `ErrorKind.LoginCancelled`, and nothing is shown. When the user answered and was refused, the error is shown and the password is not asked for again.
+* The file list uses one session. Each transfer worker opens another one through the `SessionOpener` of the tab, each with its own connection. So a large transfer does not block the list. Only when the server asked the user something do the sessions share one connection, because a code works once. It closes with its last session.
 * When the connection of the list breaks, `PaneModel` raises `ConnectionLost` and `MainModel.IsLost` becomes true. The app offers `ReconnectAsync`, which replaces only the session of the list. The queue goes on with its own connections. The session never reconnects by itself.
 
 ### A transfer, from key press to finished file
@@ -714,7 +731,7 @@ To update a package:
 4. Run the tests, debug and release.
 5. Commit the project files and the lock files together.
 
-**The SSH library.** Read first what changed in it. Only `SftpSession.cs`, `SftpSession.Files.cs` and `SftpSession.Transfer.cs` should need changes. `ConnectionTests`, `AgentTests`, `FileOperationTests` and `TransferTests` check the behaviour the app relies on.
+**The SSH library.** Read first what changed in it. Only `LoginConversation.cs`, `SftpSession.cs`, `SftpSession.Files.cs` and `SftpSession.Transfer.cs` should need changes. `ConnectionTests`, `OneTimeCodeTests`, `AgentTests`, `FileOperationTests` and `TransferTests` check the behaviour the app relies on.
 
 **.NET.**
 
@@ -759,7 +776,7 @@ They find their files by their own place, so you can start them from any folder.
 
 | Script | Needs | Does and leaves |
 |---|---|---|
-| `test.ps1` | Docker, Git | Starts the test server if it is not up, builds the solution, runs both test programs. `-Release`, `-Coverage`, `-Filter`. The exit code is not 0 when a test failed or was skipped |
+| `test.ps1` | Docker, Git | Starts the two test servers if they are not up, builds the solution, runs both test programs. `-Release`, `-Coverage`, `-Filter`. The exit code is not 0 when a test failed or was skipped |
 | `falsify.py` | The test server, Python | Result on the screen. Exit code 1 when a defect was not noticed |
 | `test-own.py` | The test server, Python, git | Copies in `artifacts/own`. Result on the screen. Exit code 1 or more when a test failed |
 | `publish.ps1` | The lock files | Deletes the last published folder, publishes, and returns the new folder. `-NoReadyToRun` to compare |
@@ -844,6 +861,8 @@ What to install is in [section 8](#a-fresh-pc).
 Open `MacSCP.slnx` in Visual Studio, make `MacSCP.App` the start project, and set the command line to `--profile C:\some\empty\folder`. Then your own sites, passwords and known servers are not touched.
 
 The test server is a good server to try things on. `scripts/test.ps1` starts it if needed. It listens on `127.0.0.1` port 2222, user `tester`, password `testpass`. The user `limited` with the same password is not allowed to change rights and times. More about it is in [docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md).
+
+A second one asks for codes. `scripts/test.ps1` starts it too, with `../../shared/test-server/otp-server.sh ensure`. It listens on port 2223. The user `code` with the password `testpass` is asked for the code `424242`. What the other users are asked is in `../../shared/test-server/otp/sshd.pam`.
 
 Good places for a breakpoint: `SessionView.Press` for a key, `MainModel.ConnectAsync` for a login, `TransferQueue.Finish` for the end of any transfer, `SftpSession.Map` for any error of the SSH library.
 
@@ -934,7 +953,7 @@ There is no build server and no script that publishes. A release is made by hand
 | A test says a question was not expected | `FakeDialogs` got a question the test has no answer for. Often this is the real finding |
 | "Something went wrong" in the app | An error no code expected. `App.xaml.cs` shows it and goes on. The whole error goes to the error output. Run in the debugger to see it |
 | "The key of ... is not the one recorded in ..." | `SftpSession.CheckHostKeyAsync`. Only if the server was really set up again, remove its line from `known_hosts` |
-| Login works in `ssh` but not here | `SftpSession.Credentials`. PuTTY keys and one time codes are not supported. For the agent, the Windows service must run |
+| Login works in `ssh` but not here | `SftpSession.Credentials`. PuTTY keys are not supported. For servers that ask questions, `LoginConversation`. For the agent, the Windows service must run |
 | A transfer stays in "queued" | Another job writes to the same file (`IsClaimed`), or the queue waits two seconds after a network error (`NotBefore`, `_offlineUntil`) |
 | All transfers are paused with the same reason | No connection could be made. See `TransferQueue.Finish`. After the cause is gone, choose Continue |
 | A transfer starts from 0 and does not resume | The source changed, or the part file on the server is open to others, or the target has another name. Then the id or the checks do not match |
