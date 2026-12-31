@@ -1,5 +1,11 @@
 # Fixed
 
+## 2026-12-31 Windows version, second round
+- Files from Explorer can be dropped on the pane of this PC, and Windows copies them with its own window (20075b0).
+- Connecting can be stopped with Esc or a button (20075b0).
+- Files that Windows marks as hidden count as hidden, `[::1]:2222` works as an address, an import of an ssh config says that ProxyJump and ProxyCommand are not used, and a refused delete near the root says why (20075b0).
+- S1 and S2, origin of the vendored archives (02d4c57): `libssh2-1.11.1.tar.gz` is byte for byte the published file with a good signature of its maintainer. All 2526 files of the trimmed OpenSSL 3.5.10 archive are identical to the signed release. `platform/osx/scripts/deps/check-origin.py --falsify` repeats the check, and it refused 11 changed copies.
+
 ## 2026-12-31 Windows version
 - Folders: the Mac sources moved unchanged to `platform/osx`, the Windows version is in `platform/windows`, both use `shared/test-server` and `shared/test-vectors` (b1accba, e3e7485, d8b0a39).
 - Core, .NET 11 with Tmds.Ssh 0.91.0 (40272ee, a1c10e7, a3abb6f, 55943c3, 7fed01a): password, key file and agent, host keys that fail closed, transfers with private part files and resume, queue with two sessions, saved sites with the secrets in Windows Credential Manager, ssh_config import. Moves delete an original only when it is still the file that was copied, in the folder that was listed (d54bbd2, 4149694, 5a384ce, 2e1a947, 3f9dc0a).
