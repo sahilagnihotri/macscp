@@ -479,6 +479,34 @@ public sealed class QueueTests(TestServer server) : IClassFixture<TestServer>
         Assert.Equal("f", TestServer.Shell($"ls {R("late-victim")}"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_folder_swapped_while_the_question_is_open_is_not_read(bool answerLater)
+    {
+        // Later: the question is cancelled, the folder swapped, and the job started again. The first attempt's folder counts.
+        var name = answerLater ? "ask-later" : "ask";
+        TestServer.Shell($"mkdir {R(name)} {R(name + "-victim")} && printf own > {R(name)}/f && printf other > {R(name + "-victim")}/f");
+        File.WriteAllText(L(name + "-f"), "here");
+        void Swap() => TestServer.Shell($"mv {R(name)} {R(name + "-was")} && ln -s {R(name + "-victim")} {R(name)}");
+        var resolver = new Resolver((_, _) => { if (!answerLater) Swap(); return Task.FromResult(new ConflictDecision(answerLater ? ConflictAction.Cancel : ConflictAction.Overwrite)); });
+        await using var q = new TransferQueue(_ => server.ConnectAsync(), resolver, remover: new OnlyInside(server.Local));
+        var id = q.Enqueue(new TransferRequest(TransferDirection.Download, L(name + "-f"), R(name) + "/f", Move: true))[0];
+        await Settle(q);
+        if (answerLater)
+        {
+            Assert.Equal(TransferState.Cancelled, q.Find(id)!.State);
+            Swap();
+            q.Retry(id);
+            await Settle(q);
+        }
+        Assert.Equal(TransferState.Failed, q.Find(id)!.State);
+        Assert.Contains("was replaced", q.Find(id)!.Reason);
+        Assert.Equal("here", File.ReadAllText(L(name + "-f")));
+        Assert.Equal("other", TestServer.Shell($"cat {R(name + "-victim")}/f"));
+        Assert.Single(resolver.Asked);
+    }
+
     [Fact]
     public async Task A_short_name_does_not_reach_another_file()
     {

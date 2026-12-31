@@ -23,6 +23,8 @@ internal interface IJobHooks
     void SetDestinationName(string name);
     /// <summary>Reserves a destination for this job. False when another running job is writing there.</summary>
     bool TryClaim(string destination);
+    /// <summary>Keeps the real folder of the source, so that a later attempt is compared with what the first one saw.</summary>
+    void SetSourceFolder(string folder);
     void SetTotal(long bytes);
     void Progress(long done, long total, double speed, TimeSpan? remaining);
 }
@@ -56,11 +58,8 @@ internal static class TransferRunner
         RefuseBadLocalName(job, to);
 
         var around = job.SourceFolder;
-        if (around is null && job.Request.Move) around = await source.RealFolderAsync(source.Parent(from), ct).ConfigureAwait(false);
-        if (!await IsStillInAsync(source, from, around).ConfigureAwait(false)) throw Replaced(from);
-        var src = await source.FindAsync(from, ct).ConfigureAwait(false) ?? throw MacScpException.NoSuchFile(from);
-        if (src.Kind != FileKind.File)
-            throw MacScpException.Local(src.Kind == FileKind.Symlink ? $"{from} is a link, which is not followed" : $"{from} is not a regular file");
+        if (around is null && job.Request.Move) hooks.SetSourceFolder(around = await source.RealFolderAsync(source.Parent(from), ct).ConfigureAwait(false));
+        var src = await FindSourceFileAsync(source, from, around, ct).ConfigureAwait(false);
 
         bool overwrite = false;
         if (await target.FindAsync(to, ct).ConfigureAwait(false) is { } existing)
@@ -82,6 +81,8 @@ internal static class TransferRunner
                     hooks.SetDestinationName(name);
                     break;
             }
+            // The question may have been open for hours.
+            src = await FindSourceFileAsync(source, from, around, ct).ConfigureAwait(false);
         }
 
         // The name of the part file says which source it came from: server, path, size and time. So another file, or a
@@ -106,6 +107,14 @@ internal static class TransferRunner
         await (job.Request.Direction == TransferDirection.Upload ? session.UploadAsync(from, to, resume, overwrite, id, Report, ct)
                                                                  : session.DownloadAsync(from, to, resume, overwrite, id, Report, ct)).ConfigureAwait(false);
         return new Outcome.Done(job.Request.Move ? await RemoveOriginalAsync(source, from, src, around).ConfigureAwait(false) : null);
+    }
+
+    private static async Task<FileEntry> FindSourceFileAsync(IFileSource source, string path, string? folder, CancellationToken ct)
+    {
+        if (!await IsStillInAsync(source, path, folder).ConfigureAwait(false)) throw Replaced(path);
+        var src = await source.FindAsync(path, ct).ConfigureAwait(false) ?? throw MacScpException.NoSuchFile(path);
+        if (src.Kind == FileKind.File) return src;
+        throw MacScpException.Local(src.Kind == FileKind.Symlink ? $"{path} is a link, which is not followed" : $"{path} is not a regular file");
     }
 
     // Not cancellable: the copy is complete, so the job is done whatever happens to the original.
@@ -156,6 +165,8 @@ internal static class TransferRunner
         {
             real = await source.RealFolderAsync(from, ct).ConfigureAwait(false);
             if (job.SourceFolder is { } around && real != source.Join(around, source.LastComponent(from))) throw Replaced(from);
+            // The path was a folder before it was resolved. If it still is one, no link was resolved.
+            if (await source.FindAsync(from, ct).ConfigureAwait(false) is not { IsDirectory: true }) throw Replaced(from);
         }
 
         if (await target.FindAsync(to, ct).ConfigureAwait(false) is { } existing)
@@ -167,7 +178,9 @@ internal static class TransferRunner
         var children = new List<ChildPlan>();
         bool upload = job.Request.Direction == TransferDirection.Upload;
         var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var child in (await source.ListAsync(from, ct).ConfigureAwait(false)).OrderBy(c => c.Name, StringComparer.Ordinal))
+        var found = await source.ListAsync(from, ct).ConfigureAwait(false);
+        if (real is not null && await source.RealFolderAsync(from, ct).ConfigureAwait(false) != real) throw Replaced(from);
+        foreach (var child in found.OrderBy(c => c.Name, StringComparer.Ordinal))
         {
             string s = source.Join(from, child.Name), d = target.Join(to, child.Name);
             var request = new TransferRequest(job.Request.Direction, upload ? s : d, upload ? d : s, child.IsDirectory, job.Request.Move);

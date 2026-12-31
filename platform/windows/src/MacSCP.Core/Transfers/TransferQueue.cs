@@ -318,6 +318,7 @@ public sealed class TransferQueue : IAsyncDisposable
                 return true;
             }
         }
+        public void SetSourceFolder(string folder) { lock (queue._lock) queue.Update(entry, j => j with { SourceFolder = folder }); }
         public void SetTotal(long bytes) { lock (queue._lock) queue.Update(entry, j => j with { TotalBytes = bytes }); }
         public void Progress(long done, long total, double speed, TimeSpan? remaining)
         {
