@@ -5,6 +5,12 @@
 - Rights for everything inside a folder, found by a security review of f16dde8 (b897c72, 94b7c6b, a8bf640, 06418e3): files no longer get the special bits of the folder (octal 7000), folders inside keep their own, only the owner can write to a folder while its contents change and the final rights come last, and the app also asks when a chosen folder itself is open to others, and a folder of someone else is left alone with everything in it.
 - W-otp, logins that ask for more than a password (34c5fc7, bc495d7): one time codes, a key followed by a code, several questions. The list and the queue share the connection after such a login, so the user answers once. A test server with PAM is in `shared/test-server/otp`.
 - W-drag-out (65c9ccd): files and folders of the server can be dragged to Explorer or the desktop. Explorer fetches them itself, in the background, through a connection of its own.
+- W-edit-leftovers (5a47715): copies for an editor that an earlier run left behind are found at the next start. Those that are the same as on the server are deleted, the others are shown once before the login.
+- W-editor-save (de6aff3): `scripts/check-editors.ps1` saves in the real Visual Studio Code and checks that the file reaches the server, 4 of 4 runs.
+- W-upgrade-busy (6a9fc08, b0e8688): an upgrade ended the app during a transfer without waiting for an answer and cut an upload at 10.6 of 60 MB. The app now refuses to close and asks, also when Windows signs out.
+- Installer (90cac75): the removal says that settings, sites and passwords stay. `-Timestamp` was tried and works.
+- W-queue-speed (4a95ca2): the work for one transfer no longer grows with the length of the queue. Pausing 20,000 transfers one by one: from 80 s to 0.2 s.
+- W-link-target (d6b0f9b): the question about a taken name says when a link would be replaced.
 - `scripts/falsify.py` runs the tests that noticed something once more without a defect. Before, a broken test server made every defect look noticed. That happened when a defect followed a link out of its test and changed the rights of the home folder of the test server. The tests wait up to four minutes now, because the PC can be very busy.
 - Files from Explorer can be dropped on the pane of this PC, and Windows copies them with its own window (20075b0).
 - Connecting can be stopped with Esc or a button (20075b0).
