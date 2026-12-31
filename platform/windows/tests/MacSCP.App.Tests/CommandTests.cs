@@ -148,6 +148,18 @@ public sealed class CommandTests(TestServer server) : MainTestBase(server), ICla
     });
 
     [Fact]
+    public Task Root_is_warned_about_folders_of_someone_else() => WithAsync(async (m, _) =>
+    {
+        TestServer.Shell($"cd {m.Remote.Path} && mkdir theirs roots && chmod 755 theirs roots");
+        TestServer.Shell($"chown root {m.Remote.Path}/roots", "root");
+        await using var root = await server.ConnectAsRootAsync();
+        var source = new RemoteSource(root, "x");
+        Assert.True(await MainModel.IsSharedAsync(source, m.Remote.Path + "/theirs"));
+        Assert.False(await MainModel.IsSharedAsync(source, m.Remote.Path + "/roots"));
+        Assert.False(await MainModel.IsSharedAsync(m.Remote.Source!, m.Remote.Path + "/theirs"));   // Our own.
+    });
+
+    [Fact]
     public Task Remembers_folders_for_each_server() => WithAsync(async (m, _) =>
     {
         var (here, there) = (m.Local.Path, m.Remote.Path);

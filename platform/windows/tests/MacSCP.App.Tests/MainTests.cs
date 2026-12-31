@@ -17,6 +17,7 @@ public abstract class MainTestBase(TestServer server)
     /// <summary>A connected window model with its own folder on each side.</summary>
     private protected Task WithAsync(Func<MainModel, OnlyInside, Task> test, Func<Site, Site>? change = null, string? secret = TestServer.Password, bool connect = true) => Ui.RunAsync(async () =>
     {
+        MainModel.ConnectTimeout = TimeSpan.FromSeconds(Ui.Patience);
         var id = Guid.NewGuid().ToString("N")[..8];
         var profile = new Profile(L("profile-" + id));
         Directory.CreateDirectory(L(id));
@@ -27,7 +28,7 @@ public abstract class MainTestBase(TestServer server)
         var main = new MainModel(profile, _dialogs, remover, SynchronizationContext.Current!, server.Local, (program, file) => _started.Add((program, file)));
         try
         {
-            if (connect) Assert.True(await main.ConnectAsync(site, secret, false));
+            if (connect) Assert.True(await main.ConnectAsync(site, secret, false), string.Join(" / ", _dialogs.Errors));
             await test(main, remover);
         }
         finally

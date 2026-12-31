@@ -313,6 +313,7 @@ M=[
 ('rights: files run as the group of the folder','Files/FileTree.cs','int plain = mode & 0x1FF;','int plain = mode;','*FileTreeTests'),
 ('rights: folders inside lose what is special','Files/FileTree.cs','(special ?? before & 0xE00)','(special ?? 0)','*FileTreeTests'),
 ('rights: the tree of a shared folder without a question','App/Models/MainModel.cs','inside && await IsSharedAsync','false && await IsSharedAsync','*CommandTests'),
+('rights: root is not warned about folders of someone else','App/Models/MainModel.cs','e.Owner is { Uid: not 0 }','false','*CommandTests'),
 ('rights: a chosen folder open to all without a question','App/Models/MainModel.cs','shared = shared || await IsSharedAsync(remote, source','shared = shared && await IsSharedAsync(remote, source','*CommandTests'),
 ('bookmarks: written over when unreadable','App/Models/Bookmarks.cs','catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)','catch (Exception e) when (e is not JsonException)','*CommandTests'),
 ('bookmarks: the same for every user','App/Models/Bookmarks.cs','$"{site.Username}@','$"@','*CommandTests'),

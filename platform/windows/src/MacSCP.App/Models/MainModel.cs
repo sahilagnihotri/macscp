@@ -60,6 +60,9 @@ public sealed partial class MainModel : Observable
 
     // ---- connecting
 
+    /// <summary>Longer in the tests, which share the PC with other work.</summary>
+    internal static TimeSpan ConnectTimeout { get; set; } = TimeSpan.FromSeconds(10);
+
     /// <param name="secret">Null looks in the saved secrets and asks when there is none.</param>
     /// <param name="keep">The site is saved, so a secret typed later can be saved with it.</param>
     public async Task<bool> ConnectAsync(Site site, string? secret, bool keep)
@@ -82,7 +85,7 @@ public sealed partial class MainModel : Observable
                 SessionOpener? opener = null;
                 try
                 {
-                    var settings = site.ToConnection(secret, _prompter) with { LoginPrompter = _dialogs, KnownHostsPath = Profile.KnownHosts, SystemKnownHostsPath = Profile.SystemKnownHosts };
+                    var settings = site.ToConnection(secret, _prompter) with { ConnectTimeout = ConnectTimeout, LoginPrompter = _dialogs, KnownHostsPath = Profile.KnownHosts, SystemKnownHostsPath = Profile.SystemKnownHosts };
                     opener = new(settings);
                     session = await opener.OpenAsync(mine.Token);
                     await CloseAsync();
@@ -357,9 +360,14 @@ public sealed partial class MainModel : Observable
 
     internal const string SharedWarning = "\n\nOther users of the server can write to this folder. If one of them replaces files while the delete runs, it can reach files elsewhere.";
 
+    /// <summary>Whether someone else can put a link into the folder. The server refuses changes in a folder of another user, but not for root.</summary>
     internal static async Task<bool> IsSharedAsync(IFileSource source, string path)
     {
-        try { return await source.FindAsync(path) is { Permissions: var p } && (p & 0x12) != 0; }   // octal 022
+        try
+        {
+            return await source.FindAsync(path) is { } e && ((e.Permissions & 0x12) != 0   // octal 022
+                || source is RemoteSource { Session.Settings.Username: "root" } && e.Owner is { Uid: not 0 });
+        }
         catch (MacScpException) { return false; }
     }
 
