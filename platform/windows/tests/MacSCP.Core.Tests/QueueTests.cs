@@ -143,8 +143,18 @@ public sealed class QueueTests(TestServer server) : IClassFixture<TestServer>
         await Settle(q);
         Assert.Single(resolver.Asked);
         Assert.Equal(1, resolver.MaxAtOnce);
-        Assert.Equal(ConflictPolicy.Overwrite, q.Policy);
         Assert.All(Enumerable.Range(0, 4), i => Assert.Equal("new", File.ReadAllText(L("q" + i))));
+        // It was an answer for those files. The next transfer asks again.
+        File.WriteAllText(L("q0"), "precious");
+        q.Enqueue(Down(R("q0"), L("q0")));
+        await Settle(q);
+        Assert.Equal(2, resolver.Asked.Count);
+
+        TestServer.Shell($"mkdir -p {R("all")}/sub && printf new | tee {R("all")}/a > {R("all")}/sub/b");
+        Directory.CreateDirectory(L(@"all\sub")); File.WriteAllText(L(@"all\a"), "old"); File.WriteAllText(L(@"all\sub\b"), "old");
+        q.Enqueue(Down(R("all"), L("all"), true));
+        await Settle(q);
+        Assert.Equal(3, resolver.Asked.Count);   // One answer covers a whole tree.
     }
 
     [Fact]

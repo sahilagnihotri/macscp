@@ -16,6 +16,7 @@ public partial class PaneView : UserControl
     private Point? _pressedAt;
     private Row? _pressedOnSelected;
     private ListViewItem? _dropRow;
+    private (string Path, string Name, int Index) _cursor;
 
     public event Action? LoginRequested, ReconnectRequested;
 
@@ -61,7 +62,11 @@ public partial class PaneView : UserControl
     // ---- selection and focus
 
     private void OnSelection(object s, SelectionChangedEventArgs e) => _pane.Select(List.SelectedItems.Cast<Row>());
-    private void OnListFocus(object s, KeyboardFocusChangedEventArgs e) => _main.Active = _pane;
+    private void OnListFocus(object s, KeyboardFocusChangedEventArgs e)
+    {
+        _main.Active = _pane;
+        if (e.NewFocus is ListViewItem { Content: Row row }) _cursor = (_pane.Path, row.Name, List.Items.IndexOf(row));
+    }
     private void OnListMouseDown(object s, MouseButtonEventArgs e) { if (!List.IsKeyboardFocusWithin) FocusList(); }
 
     /// <summary>The row with the cursor, which is not always a selected one.</summary>
@@ -81,14 +86,17 @@ public partial class PaneView : UserControl
         if (List.ItemContainerGenerator.ContainerFromItem(row) is ListViewItem item) item.Focus(); else List.Focus();
     }
 
-    private void SelectNames(IReadOnlyCollection<string> names)
+    private void SelectNames(IReadOnlyCollection<string> names, bool keepCursor)
     {
         bool focused = List.IsKeyboardFocusWithin || _main.Active == _pane && !IsTextFocused();
         var wanted = names.ToHashSet();
         var rows = _pane.Rows.Where(r => wanted.Contains(r.Name)).ToList();
         List.SelectedItems.Clear();
         foreach (var r in rows) List.SelectedItems.Add(r);
-        var target = rows.FirstOrDefault() ?? _pane.Rows.FirstOrDefault();
+        Row? target = null;
+        if (keepCursor && _cursor.Path == _pane.Path && _pane.Rows.Count > 0)   // A deleted row leaves the cursor to the one that took its place.
+            target = _pane.Rows.FirstOrDefault(r => r.Name == _cursor.Name) ?? _pane.Rows[Math.Clamp(_cursor.Index, 0, _pane.Rows.Count - 1)];
+        target ??= rows.FirstOrDefault() ?? _pane.Rows.FirstOrDefault();
         if (target is null) return;
         if (focused && Window.GetWindow(this)?.IsActive == true) FocusRow(target); else List.ScrollIntoView(target);
     }

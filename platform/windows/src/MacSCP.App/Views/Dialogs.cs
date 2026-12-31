@@ -216,7 +216,7 @@ public sealed class Dialogs(Window owner) : IDialogs
         var table = box.Table();
         box.Line(table, up ? "On this PC" : "On the server", $"{Format.Size(info.SourceSize)}, {Format.Time(info.SourceModified)}" + Newer(info.SourceModified, info.DestinationModified));
         box.Line(table, up ? "On the server" : "On this PC", $"{Format.Size(info.DestinationSize)}, {Format.Time(info.DestinationModified)}" + Newer(info.DestinationModified, info.SourceModified));
-        var all = new CheckBox { Content = "Do the same for all other files", Margin = new(0, 14, 0, 0) };
+        var all = new CheckBox { Content = "Do the same for the rest of this transfer", Margin = new(0, 14, 0, 0) };
         AutomationProperties.SetAutomationId(all, "ForAll");
         box.Body.Children.Add(all);
         foreach (var (text, choice) in new[] { ("Replace", ConflictAction.Overwrite), ("Keep both", ConflictAction.KeepBoth), ("Skip", ConflictAction.Skip) })

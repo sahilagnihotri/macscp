@@ -28,6 +28,9 @@ public sealed record Site
 
     [JsonIgnore] public string SecretAccount => Id.ToString("D").ToUpperInvariant();
 
+    /// <summary>True when a saved secret for one is meant for the other too.</summary>
+    public bool IsSameLogin(Site other) => Host == other.Host && Port == other.Port && Username == other.Username && Auth == other.Auth && KeyPath == other.KeyPath;
+
     /// <summary>The first problem with this site, or null.</summary>
     public string? Problem()
     {

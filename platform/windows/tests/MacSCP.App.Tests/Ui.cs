@@ -1,0 +1,68 @@
+using System.Collections.Concurrent;
+using System.Windows.Threading;
+using MacSCP.App.Models;
+using MacSCP.Core.Files;
+using MacSCP.Core.Sftp;
+using MacSCP.Core.Sites;
+using MacSCP.Core.Transfers;
+
+namespace MacSCP.App.Tests;
+
+/// <summary>One UI thread with the real app resources. WPF allows one Application per process.</summary>
+internal static class Ui
+{
+    private static readonly Lazy<Dispatcher> Thread = new(() =>
+    {
+        var ready = new TaskCompletionSource<Dispatcher>();
+        var t = new System.Threading.Thread(() =>
+        {
+            var app = new App { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+            app.InitializeComponent();
+            ready.SetResult(Dispatcher.CurrentDispatcher);
+            Dispatcher.Run();
+        }) { IsBackground = true };
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+        return ready.Task.Result;
+    });
+
+    /// <summary>Runs a whole test on the UI thread, awaits included.</summary>
+    public static Task RunAsync(Func<Task> test) => Thread.Value.InvokeAsync(test).Task.Unwrap();
+
+    public static async Task UntilAsync(Func<bool> done, string what, int seconds = 15)
+    {
+        for (var end = DateTime.UtcNow.AddSeconds(seconds); !done(); await Task.Delay(20))
+            if (DateTime.UtcNow > end) Assert.Fail("Waited in vain for: " + what);
+    }
+}
+
+/// <summary>Answers from a script and keeps what was asked. A question nobody expected fails the test.</summary>
+internal sealed class FakeDialogs : IDialogs
+{
+    public ConcurrentQueue<string> Said { get; } = new();
+    public Func<string, bool> OnConfirm = t => throw new InvalidOperationException("Unexpected question: " + t);
+    public Func<Func<string, string?>, string?> OnText = _ => throw new InvalidOperationException("Unexpected question for a text");
+    public Func<string?, (string, bool)?> OnSecret = r => throw new InvalidOperationException("Unexpected question for a password: " + r);
+    public Func<FileProperties, int?> OnProperties = _ => null;
+    public Func<ConflictInfo, ConflictDecision> OnConflict = i => throw new InvalidOperationException("Unexpected conflict: " + i.Name);
+    public HostKeyDecision HostKey = HostKeyDecision.TrustOnce;
+    public int HostKeysAsked;
+    public List<string> Errors { get; } = [];
+
+    public bool Confirm(string title, string text, string action, bool danger = false) { Said.Enqueue($"{title}|{text}|{action}|{danger}"); return OnConfirm(title); }
+    public string? AskText(string title, string label, string initial, string action, Func<string, string?> problem) => OnText(problem);
+    public (string Secret, bool Save)? AskSecret(Site site, string? reason, bool canSave) => OnSecret(reason);
+    public void Error(string title, string text) => Errors.Add($"{title}: {text}");
+    public int? Properties(FileProperties properties) => OnProperties(properties);
+    public Task<HostKeyDecision> DecideAsync(HostKeyInfo info, CancellationToken ct) { Interlocked.Increment(ref HostKeysAsked); return Task.FromResult(HostKey); }
+    public Task<ConflictDecision> ResolveAsync(ConflictInfo info, CancellationToken ct) => Task.FromResult(OnConflict(info));
+}
+
+/// <summary>Deletes for real, but only inside the folder of the test.</summary>
+internal sealed class OnlyInside(string folder) : ILocalRemover
+{
+    public List<string> Removed { get; } = [];
+    private void Check(string path) { Assert.StartsWith(folder + "\\", Path.GetFullPath(path)); Removed.Add(path); }
+    public void RemoveFile(string path) { Check(path); File.Delete(path); }
+    public void RemoveTree(string path) { Check(path); Directory.Delete(path, true); }
+}

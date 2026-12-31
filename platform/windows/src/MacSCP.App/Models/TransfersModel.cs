@@ -56,7 +56,7 @@ public sealed class TransfersModel(SynchronizationContext ui) : Observable
     public TransferQueue? Queue { get; private set; }
     public ObservableCollection<TransferRow> Rows { get; } = [];
     public string Summary { get; private set => Set(ref field, value); } = "No transfers";
-    public bool HasFinished => Rows.Any(r => r.Job.State is TransferState.Done or TransferState.Skipped);
+    public bool HasFinished => Rows.Any(r => r.Job.State is TransferState.Done or TransferState.Skipped or TransferState.Cancelled);
     /// <summary>A job reached its end. Raised on the UI thread.</summary>
     public event Action<TransferJob>? Ended;
 
@@ -125,5 +125,9 @@ public sealed class TransfersModel(SynchronizationContext ui) : Observable
     public void Cancel(IEnumerable<TransferRow> rows) { foreach (var r in rows.ToList()) Queue?.Cancel(r.Job.Id); }
     /// <summary>Goes on with paused jobs and starts failed or cancelled ones again.</summary>
     public void Continue(IEnumerable<TransferRow> rows) { foreach (var r in rows.ToList()) { Queue?.Resume(r.Job.Id); Queue?.Retry(r.Job.Id); } }
-    public void ClearFinished() => Queue?.ClearFinished();
+    public void ClearFinished()
+    {
+        foreach (var r in Rows.Where(r => r.Job.State is TransferState.Cancelled).ToList()) Queue?.Remove(r.Job.Id);
+        Queue?.ClearFinished();
+    }
 }

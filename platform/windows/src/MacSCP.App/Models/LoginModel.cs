@@ -98,7 +98,7 @@ public sealed class LoginModel : Observable
     {
         if (Read() is not { } site) return null;
         // The saved secret belongs to the saved server. Never send it to one that was only typed here.
-        bool same = IsSaved && site.Host == _original.Host && site.Port == _original.Port && site.Username == _original.Username && site.Auth == _original.Auth && site.KeyPath == _original.KeyPath;
+        bool same = IsSaved && site.IsSameLogin(_original);
         return (site, Secret.Length > 0 ? Secret : null, same);
     }
 

@@ -1,4 +1,4 @@
-"""Puts one deliberate defect at a time into a copy of the core and reports whether the tests notice it.
+"""Puts one deliberate defect at a time into a copy of the sources and reports whether the tests notice it.
 
 Usage: python scripts/falsify.py [part of a defect name ...]
 Needs the test container (scripts/test.ps1 starts it). Works in four copies under artifacts/falsify, which are kept
@@ -11,6 +11,17 @@ repo, work = os.path.dirname(os.path.dirname(here)), os.path.join(here, 'artifac
 C='src/MacSCP.Core/'
 T='Sftp/SftpSession.Transfer.cs'; F='Sftp/SftpSession.Files.cs'; S='Sftp/SftpSession.cs'; K='Sftp/KnownHosts.cs'; L='Files/LocalSource.cs'; Q='Transfers/TransferQueue.cs'; R='Transfers/TransferRunner.cs'; W='Files/WindowsNames.cs'; I='Sites/SiteStore.cs'
 M=[
+('selection made during a refresh lost','App/Models/PaneModel.cs','select ?? [.. Selected.Select(r => r.Name)]','select ?? []','*PaneTests'),
+('late folder replaces a newer one','App/Models/PaneModel.cs','if (_loading != mine) return false;','','*PaneTests'),
+('command acts in the folder on screen','App/Models/MainModel.cs','source.RenameAsync(source.Join(path, row.Name)','source.RenameAsync(source.Join(pane.Path, row.Name)','*MainTests'),
+('delete without asking','App/Models/MainModel.cs','if (!_dialogs.Confirm(Ask("Delete", rows), text, "Delete", danger: true)) return;','_dialogs.Confirm(Ask("Delete", rows), text, "Delete", danger: true);','*MainTests'),
+('move without asking','App/Models/MainModel.cs','if (move && !_dialogs.Confirm(','if (move && _dialogs is null && !_dialogs!.Confirm(','*MainTests'),
+('same names on Windows accepted','App/Models/MainModel.cs','if (twice.Count > 0)','if (false)','*MainTests'),
+('saved password sent to a typed server','App/Models/LoginModel.cs','bool same = IsSaved && site.IsSameLogin(_original);','bool same = IsSaved;','*LoginTests'),
+('wrong password saved','App/Models/MainModel.cs','await session.ConnectAsync();\n                    await CloseAsync();','if (save) Profile.Sites.Update(site, secret);\n                    await session.ConnectAsync();\n                    await CloseAsync();','*MainTests'),
+('host key asked for every connection','App/Models/MainModel.cs','if (_trusted.Contains(info)) return HostKeyDecision.TrustOnce;','','*MainTests'),
+('recycle bin skipped','App/Shell/RecycleBin.cs','| AllowUndo |','|','*ShellTests'),
+# The wildcard check of RecycleBin is not in this list on purpose: without it a test would really delete by pattern.
 ('changed host key treated as unknown',K,'named ? HostKeyStatus.Changed','named ? HostKeyStatus.Unknown','*'),
 ('unreadable known_hosts ignored',K,'throw MacScpException.Local($"Cannot read {file}','continue; throw MacScpException.Local($"Cannot read {file}','*'),
 ('revoked ignored',K,'if (sameKey) return HostKeyStatus.Revoked;','','*'),
@@ -49,6 +60,17 @@ M=[
 ('move leaves empty folders',Q,'if (outcome is not null && entry.Job.Request.Move)','if (false)','*QueueTests'),
 ('move deletes through a swapped folder',R,'            if (!await IsStillInAsync(source, path, folder).ConfigureAwait(false)) return','            if (false) return','*QueueTests'),
 ('reads through a swapped folder',R,'        if (!await IsStillInAsync(source, path, folder).ConfigureAwait(false)) throw Replaced(path);','','*QueueTests'),
+('answer for all outlives its transfer',Q,'answers.TryGetValue(entry.Job.Batch','answers.TryGetValue(Guid.Empty','*QueueTests'),
+('password kept for another server','Sites/Site.cs','Host == other.Host && ','','*SiteTests'),
+('cursor lost on refresh','App/Views/PaneView.xaml.cs','keepCursor && _cursor.Path','false && _cursor.Path','*WindowTests'),
+('way up can be marked','App/Views/PaneView.xaml.cs','if (!row.IsParent) { if (List','if (true) { if (List','*WindowTests'),
+('select all takes the way up','App/Views/PaneView.xaml.cs','List.SelectedItems.Remove(up);','_ = up;','*WindowTests'),
+('keys taken from a text box','App/Views/MainWindow.xaml.cs','&& !(everywhere && Keyboard.FocusedElement is not TextBox)','&& false','*WindowTests'),
+('buttons not updated','App/Views/MainWindow.xaml.cs','b.IsEnabled = c.Can();','','*WindowTests'),
+('buttons not updated on a selection','App/Views/MainWindow.xaml.cs','CommandManager.RequerySuggested += _update = UpdateButtons;','_update = UpdateButtons;','*WindowTests'),
+('folder not remembered','App/Views/MainWindow.xaml.cs',', LocalFolder = _model.Local.Path','','*WindowTests'),
+('drop target not shown','App/Themes/Styles.xaml','Property="v:PaneView.IsDropTarget" Value="True"','Property="v:PaneView.IsDropTarget" Value="False"','*WindowTests'),
+('rights of a swapped link changed','App/Models/MainModel.cs','found?.Kind != t.Entry.Kind','false','*MainTests'),
 ('picked file not guarded',R,'if (around is null && NeedsRealFolder(job)) hooks','if (false) hooks','*QueueTests'),
 ('opened file not checked','Sftp/SftpSession.Transfer.cs','if (folder is not null && !NativeFile.IsIn(input, local, folder)) throw','if (false) throw','*TransferTests'),
 ('plain upload of a picked file not guarded',R,'(around is null && NeedsRealFolder(job))','(around is null && job.Request.Move)','*QueueTests'),
@@ -60,7 +82,7 @@ M=[
 ('damaged site file overwritten',I,'File.Move(path, aside, overwrite: false);','','*SiteTests'),
 ('newer site file overwritten',I,'if (version > FormatVersion)','if (version > 99)','*SiteTests'),
 ('secret kept after removal',I,'secrets.Remove(gone.SecretAccount);','','*SiteTests'),
-('password reused as passphrase',I,'if (sites[i].Auth != site.Auth) secrets.Remove(site.SecretAccount);','','*SiteTests'),
+('password reused as passphrase',I,'if (!sites[i].IsSameLogin(site)) secrets.Remove(site.SecretAccount);','','*SiteTests'),
 ('site changed although its secret was not saved',I,'            Save(new List<Site>(sites) { [i] = site });\n            try { StoreSecret(site, site.Auth == SiteAuth.Agent ? "" : secret); }\n            catch { Save(sites); throw; }','            Save(new List<Site>(sites) { [i] = site });\n            StoreSecret(site, site.Auth == SiteAuth.Agent ? "" : secret);','*SiteTests'),
 ('two jobs write one file',Q,'if (IsClaimed(DestinationOf(e.Job), e)) continue;','','*QueueTests'),
 ('claims compare case',Q,'destination, StringComparison.OrdinalIgnoreCase)','destination, StringComparison.Ordinal)','*QueueTests'),
@@ -76,7 +98,7 @@ def prepare(n):
     slot = os.path.join(work, f'slot{n}')
     for part in ('platform/windows', 'shared'):
         for folder, names, files in os.walk(os.path.join(repo, part)):
-            names[:] = [x for x in names if x not in ('bin', 'obj', 'artifacts') and not x.startswith('MacSCP.App')]
+            names[:] = [x for x in names if x not in ('bin', 'obj', 'artifacts')]
             to = os.path.join(slot, os.path.relpath(folder, repo)); os.makedirs(to, exist_ok=True)
             for x in files: copy(os.path.join(folder, x), os.path.join(to, x))
     slots.put(slot)
@@ -87,17 +109,18 @@ def run(m):
     name, file, old, new, flt = m
     slot = slots.get()
     try:
-        root = os.path.join(slot, 'platform', 'windows'); p = os.path.join(root, C, file)
+        root = os.path.join(slot, 'platform', 'windows'); app = file.startswith('App/'); suite = 'MacSCP.App.Tests' if app else 'MacSCP.Core.Tests'
+        p = os.path.join(root, 'src/MacSCP.App/' + file[4:] if app else C + file)
         original = open(p, 'rb').read(); s = original.decode('utf-8').replace('\r\n', '\n')
         if s.count(old) != 1: return f'BAD MUTATION  {name}: {s.count(old)} matches'
         try:
             open(p, 'w', encoding='utf-8').write(s.replace(old, new))
-            t = os.path.join(root, 'tests', 'MacSCP.Core.Tests')
+            t = os.path.join(root, 'tests', suite)
             b = subprocess.run(['dotnet', 'build', t, '-v', 'quiet', '-nologo', '-p:TreatWarningsAsErrors=false', '--disable-build-servers'], capture_output=True, text=True)
             if b.returncode: return f'DOES NOT BUILD {name}: ' + ' '.join(re.findall(r'error [^\[]*', b.stdout)[:1])
-            r = subprocess.run([os.path.join(t, 'bin', 'Debug', 'net11.0-windows', 'MacSCP.Core.Tests.exe'), '--timeout', '90s', '--progress', 'off', '--parallel', 'all', '--filter-class', flt], capture_output=True, text=True, encoding='utf-8', errors='replace')
+            r = subprocess.run([os.path.join(t, 'bin', 'Debug', 'net11.0-windows', *(['win-x64'] if app else []), suite + '.exe'), '--timeout', '90s', '--progress', 'off', '--parallel', 'all', '--filter-class', flt], capture_output=True, text=True, encoding='utf-8', errors='replace')
         finally: open(p, 'wb').write(original)
-        failed = re.findall(r'^failed MacSCP\.Core\.Tests\.(\S+?)(?:\(| \()', r.stdout, re.M)
+        failed = re.findall(r'^failed MacSCP\.(?:Core|App)\.Tests\.(\S+?)(?:\(| \()', r.stdout, re.M)
         return f'noticed   {name}: {len(failed)} ({", ".join(sorted(set(failed))[:3])})' if failed else f'NOT NOTICED {name} (exit {r.returncode})'
     finally: slots.put(slot)
 only = sys.argv[1:]

@@ -67,9 +67,9 @@ public sealed class SiteStore(string path, ISecretStore secrets)
             int i = sites.FindIndex(s => s.Id == site.Id);
             if (i < 0) throw MacScpException.Local("The site no longer exists.");
             Check(site, sites);
-            // A password is not a passphrase: what was saved for another kind of login must not be tried here.
+            // What was saved for one server, user or key must not be sent to another, and a password is not a passphrase.
             // So it goes first. If that fails nothing has changed, and if a later step fails there is no secret left to misuse.
-            if (sites[i].Auth != site.Auth) secrets.Remove(site.SecretAccount);
+            if (!sites[i].IsSameLogin(site)) secrets.Remove(site.SecretAccount);
             Save(new List<Site>(sites) { [i] = site });
             try { StoreSecret(site, site.Auth == SiteAuth.Agent ? "" : secret); }
             catch { Save(sites); throw; }

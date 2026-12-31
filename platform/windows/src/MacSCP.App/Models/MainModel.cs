@@ -176,6 +176,8 @@ public sealed class MainModel : Observable
         rows = [.. rows.Where(r => !r.IsParent)];
         if (rows.Count == 0 || !from.IsInFolder || !to.IsInFolder || Transfers.Queue is not { } queue) return false;
         folder ??= to.Path;
+        // A question may follow, and a folder that is still loading can show up behind it. So everything is read now.
+        var (source, target, here) = (from.Source!, to.Source!, from.Path);
         if (move && !_dialogs.Confirm(Ask("Move", rows), $"{(rows.Count == 1 ? "It goes" : "They go")} to {folder}. Each original is deleted once its copy is complete.", "Move")) return false;
         // Two of these would be one file here, and the second would replace the first.
         var twice = from.Side == Side.Remote ? rows.GroupBy(r => r.Name, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).ToList() : [];
@@ -186,9 +188,9 @@ public sealed class MainModel : Observable
         }
         queue.Enqueue(rows.Select(r =>
         {
-            string here = from.Source!.Join(from.Path, r.Name), there = to.Source!.Join(folder, r.Name);
-            return from.Side == Side.Local ? new TransferRequest(TransferDirection.Upload, here, there, r.Entry.IsDirectory, move)
-                                           : new TransferRequest(TransferDirection.Download, there, here, r.Entry.IsDirectory, move);
+            string original = source.Join(here, r.Name), copy = target.Join(folder, r.Name);
+            return from.Side == Side.Local ? new TransferRequest(TransferDirection.Upload, original, copy, r.Entry.IsDirectory, move)
+                                           : new TransferRequest(TransferDirection.Download, copy, original, r.Entry.IsDirectory, move);
         }));
         return true;
     }
@@ -236,17 +238,21 @@ public sealed class MainModel : Observable
 
     public async Task NewFolderAsync(PaneModel pane)
     {
-        if (!pane.IsInFolder || _dialogs.AskText("New folder", "Name", "", "Create", n => NameProblem(pane, n)) is not { } name) return;
-        if (await RunAsync(pane, $"Cannot create \"{name}\"", () => pane.Source!.MakeDirectoryAsync(pane.Source.Join(pane.Path, name)))) await pane.RefreshAsync(name);
+        if (!pane.IsInFolder) return;
+        var (source, path) = (pane.Source!, pane.Path);
+        if (_dialogs.AskText("New folder", "Name", "", "Create", n => NameProblem(pane, n)) is not { } name) return;
+        if (await RunAsync(pane, $"Cannot create \"{name}\"", () => source.MakeDirectoryAsync(source.Join(path, name)))) await ShowAsync(pane, path, name);
     }
 
     public async Task RenameAsync(PaneModel pane, Row row)
     {
         if (row.IsParent || !pane.IsInFolder) return;
+        var (source, path) = (pane.Source!, pane.Path);
         if (_dialogs.AskText("Rename", $"New name for \"{row.Name}\"", row.Name, "Rename", n => NameProblem(pane, n)) is not { } name || name == row.Name) return;
-        var source = pane.Source!;
-        if (await RunAsync(pane, $"Cannot rename \"{row.Name}\"", () => source.RenameAsync(source.Join(pane.Path, row.Name), source.Join(pane.Path, name)))) await pane.RefreshAsync(name);
+        if (await RunAsync(pane, $"Cannot rename \"{row.Name}\"", () => source.RenameAsync(source.Join(path, row.Name), source.Join(path, name)))) await ShowAsync(pane, path, name);
     }
+
+    private static Task ShowAsync(PaneModel pane, string path, string name) => pane.Path == path ? pane.RefreshAsync(name) : Task.CompletedTask;
 
     public async Task DeleteAsync(PaneModel pane, IReadOnlyList<Row> rows)
     {
@@ -285,11 +291,11 @@ public sealed class MainModel : Observable
     {
         rows = [.. rows.Where(r => !r.IsParent)];
         if (rows.Count == 0 || !pane.IsInFolder) return;
-        var source = pane.Source!;
+        var (source, path) = (pane.Source!, pane.Path);
         var first = rows[0].Entry;
         string? link = null;
         if (rows.Count == 1 && first.Kind == FileKind.Symlink)
-            link = source is RemoteSource r ? await ReadLinkAsync(r, source.Join(pane.Path, first.Name)) : new System.IO.FileInfo(source.Join(pane.Path, first.Name)).LinkTarget;
+            link = source is RemoteSource r ? await ReadLinkAsync(r, source.Join(path, first.Name)) : new System.IO.FileInfo(source.Join(path, first.Name)).LinkTarget;
         // Changing the rights of a link would change the file it points at, so links are left out.
         var targets = pane.Side == Side.Remote ? rows.Where(x => !x.IsLink).ToList() : [];
         var kinds = first.Kind switch { FileKind.Directory => "Folder", FileKind.Symlink => "Link", FileKind.File => "File", _ => "Special file" };
@@ -298,7 +304,16 @@ public sealed class MainModel : Observable
             : new($"{rows.Count:N0} items", pane.PathText, "", Format.Size(rows.Sum(x => x.Entry.Size)), "", null, targets.Count > 0 ? targets[0].Entry.Permissions : null));
         if (answer is not { } mode || source is not RemoteSource remote) return;
         foreach (var t in targets)
-            if (!await RunAsync(pane, $"Cannot change the rights of \"{t.Name}\"", () => remote.Session.ChmodAsync(source.Join(pane.Path, t.Name), mode))) break;
+        {
+            var target = source.Join(path, t.Name);
+            if (!await RunAsync(pane, $"Cannot change the rights of \"{t.Name}\"", async () =>
+            {
+                // SFTP v3 changes what a link points at, and it may have become one since the list was read.
+                var found = await remote.FindAsync(target);
+                if (found?.Kind != t.Entry.Kind) throw MacScpException.Local("It is no longer what the list shows. Refresh and look again.");
+                await remote.Session.ChmodAsync(target, mode);
+            })) break;
+        }
         await pane.RefreshAsync();
     }
 

@@ -26,6 +26,7 @@ public partial class MainWindow : Window
     private readonly Profile _profile;
     private readonly MainModel _model;
     private readonly List<(Command Command, Button Control)> _buttons = [];
+    private readonly EventHandler _update;
     private readonly Command[] _commands;
     private bool _leaving;
 
@@ -97,7 +98,7 @@ public partial class MainWindow : Window
         this.Jobs.ContextMenu = Menu(pause, resume, cancel, null, clear);
         this.Jobs.KeyDown += (_, e) => { if (e.Key == Key.Delete) { _model.Transfers.Cancel(Picked); e.Handled = true; } };
 
-        CommandManager.RequerySuggested += UpdateButtons;
+        CommandManager.RequerySuggested += _update = UpdateButtons;   // WPF keeps only a weak reference to it.
         _model.PropertyChanged += (_, _) => UpdateButtons(null, EventArgs.Empty);
         _model.Transfers.PropertyChanged += (_, _) => UpdateButtons(null, EventArgs.Empty);
         PreviewKeyDown += OnKey;
@@ -145,7 +146,8 @@ public partial class MainWindow : Window
         return menu;
     }
 
-    private void UpdateButtons(object? s, EventArgs e) { 
+    private void UpdateButtons(object? s, EventArgs e)
+    {
         foreach (var (c, b) in _buttons)
         {
             b.IsEnabled = c.Can();
@@ -155,18 +157,22 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OnKey(object s, KeyEventArgs e)
+    private void OnKey(object s, KeyEventArgs e) => e.Handled = Press(e.Key == Key.System ? e.SystemKey : e.Key, Keyboard.Modifiers);
+
+    /// <summary>True when the key was a command here, even one that cannot run now.</summary>
+    internal bool Press(Key key, ModifierKeys modifiers)
     {
-        var key = e.Key == Key.System ? e.SystemKey : e.Key;
         bool inList = LocalView.List.IsKeyboardFocusWithin || RemoteView.List.IsKeyboardFocusWithin;
         // Keys that mean something else in a text box, on a button or in the queue act only on the file lists.
-        bool everywhere = key is >= Key.F1 and <= Key.F12 || Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && key is Key.N or Key.R or Key.Q or Key.L or Key.D || Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Alt);
-        if (!inList && !(key == Key.Tab && Keyboard.Modifiers == 0 && Jobs.IsKeyboardFocusWithin) && !(everywhere && Keyboard.FocusedElement is not TextBox)) return;
-        var command = _commands.FirstOrDefault(c => c.Key == key && c.Modifiers == Keyboard.Modifiers);
-        if (command is null) return;
-        e.Handled = true;
-        if (command.Can()) await command.Run();
+        bool everywhere = key is >= Key.F1 and <= Key.F12 || modifiers.HasFlag(ModifierKeys.Control) && key is Key.N or Key.R or Key.Q or Key.L or Key.D || modifiers == (ModifierKeys.Control | ModifierKeys.Alt);
+        if (!inList && !(key == Key.Tab && modifiers == 0 && Jobs.IsKeyboardFocusWithin) && !(everywhere && Keyboard.FocusedElement is not TextBox)) return false;
+        var command = _commands.FirstOrDefault(c => c.Key == key && c.Modifiers == modifiers);
+        if (command is null) return false;
+        if (command.Can()) Run(command);
+        return true;
     }
+
+    private static async void Run(Command command) => await command.Run();
 
     private void SwitchPane() { if (Pane.Side == Side.Local && _model.Remote.HasSource) RemoteView.FocusList(); else LocalView.FocusList(); }
 
@@ -220,7 +226,7 @@ public partial class MainWindow : Window
         _leaving = true;
         var r = RestoreBounds;
         _profile.SaveState(new() { Left = r.Left, Top = r.Top, Width = r.Width, Height = r.Height, Maximized = WindowState == WindowState.Maximized, ShowHidden = _model.Local.ShowHidden, LocalFolder = _model.Local.Path });
-        CommandManager.RequerySuggested -= UpdateButtons;
+        CommandManager.RequerySuggested -= _update;
         Hide();
         // Part files are closed properly before the process ends. A server that no longer answers must not keep it alive.
         await Task.WhenAny(_model.DisconnectAsync(), Task.Delay(TimeSpan.FromSeconds(8)));

@@ -1,0 +1,192 @@
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using MacSCP.App.Models;
+using MacSCP.App.Views;
+
+namespace MacSCP.App.Tests;
+
+/// <summary>The real window in this process, without a server. It never takes the focus away from what the user is doing.</summary>
+public sealed class WindowTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("macscp-app-").FullName;
+    private string Files => Path.Combine(_root, "files");
+
+    public WindowTests()
+    {
+        Directory.CreateDirectory(Path.Combine(Files, "sub"));
+        for (int i = 0; i < 40; i++) File.WriteAllText(Path.Combine(Files, $"f{i}"), "");
+        new Profile(_root).SaveState(new() { LocalFolder = Files, Left = 100, Top = 100, Width = 1000, Height = 640 });
+    }
+
+    public void Dispose() => Directory.Delete(_root, true);
+
+    private static readonly SemaphoreSlim OneWindow = new(1);   // Two windows would take the focus from each other.
+
+    private Task WithAsync(Func<MainWindow, ListView, PaneModel, Task> test) => Ui.RunAsync(async () =>
+    {
+        await OneWindow.WaitAsync();
+        MainWindow? w = null;
+        try
+        {
+            w = new MainWindow(new Profile(_root), askLogin: false) { ShowActivated = false, ShowInTaskbar = false };
+            w.Show();
+            var list = (ListView)w.LocalView.FindName("List");
+            var pane = ((MainModel)w.DataContext).Local;
+            await Ui.UntilAsync(() => pane.Rows.Count > 0 && list.ItemContainerGenerator.ContainerFromIndex(0) is not null, "the first folder");
+            w.LocalView.FocusList();
+            Assert.True(list.IsKeyboardFocusWithin, "The list did not take the keyboard");
+            await test(w, list, pane);
+        }
+        finally { w?.Close(); OneWindow.Release(); }
+    });
+
+    private static string Cursor => ((Keyboard.FocusedElement as ListViewItem)?.Content as Row)?.Name ?? "none";
+
+    private static void Raise(Key key)
+    {
+        var target = (UIElement)Keyboard.FocusedElement;
+        var e = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(target)!, 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+        target.RaiseEvent(e);
+        Assert.True(e.Handled, key + " was not taken");
+    }
+
+    [Fact]
+    public Task Marks_with_Ins_and_selects_all_but_the_way_up() => WithAsync((w, list, pane) =>
+    {
+        Assert.Equal("..", Cursor);
+        Raise(Key.Insert);   // ".." cannot be marked.
+        Assert.Empty(list.SelectedItems);
+        Assert.Equal("sub", Cursor);
+        Raise(Key.Insert); Raise(Key.Insert); Raise(Key.Insert);
+        Assert.Equal(["sub", "f0", "f1"], pane.Selected.Select(r => r.Name));
+        Assert.Equal("f2", Cursor);
+        Assert.True(w.Press(Key.A, ModifierKeys.Control));
+        Assert.Equal(41, pane.Selected.Count);
+        Assert.Equal(41, list.SelectedItems.Count);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task A_refresh_keeps_the_cursor_and_the_selection() => WithAsync(async (w, list, pane) =>
+    {
+        for (int i = 0; i < 30; i++) Raise(Key.Insert);
+        var (cursor, selected) = (Cursor, pane.Selected.Count);
+        Assert.Equal("f28", cursor);
+        await pane.RefreshAsync();
+        Assert.Equal(cursor, Cursor);
+        Assert.Equal(selected, pane.Selected.Count);
+        // The row under the cursor goes away: the next one takes its place.
+        File.Delete(Path.Combine(Files, "f28"));
+        await pane.RefreshAsync();
+        Assert.Equal("f29", Cursor);
+        pane.Sort(SortColumn.Name);
+        Assert.Equal("f29", Cursor);
+    });
+
+    [Fact]
+    public Task Enter_and_Backspace_walk_the_tree() => WithAsync(async (w, _, pane) =>
+    {
+        w.Press(Key.Insert, 0);
+        Raise(Key.Enter);
+        await Ui.UntilAsync(() => pane.Path.EndsWith("sub") && !pane.IsBusy, "the folder to open");
+        Raise(Key.Back);
+        await Ui.UntilAsync(() => pane.Path == Files && !pane.IsBusy, "the parent folder");
+        Assert.Equal("sub", Cursor);
+        w.Press(Key.Left, ModifierKeys.Alt);
+        await Ui.UntilAsync(() => pane.Path.EndsWith("sub"), "going back");
+    });
+
+    [Fact]
+    public Task Keys_in_a_text_box_stay_there() => WithAsync((w, list, pane) =>
+    {
+        w.Press(Key.L, ModifierKeys.Control);
+        Assert.IsType<TextBox>(Keyboard.FocusedElement);
+        foreach (var key in new[] { Key.Delete, Key.Back, Key.F8, Key.Insert, Key.Enter, Key.F2 }) Assert.False(w.Press(key, 0), key.ToString());
+        Assert.False(w.Press(Key.A, ModifierKeys.Control));
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task Buttons_are_on_only_when_they_can_do_something() => WithAsync((w, list, pane) =>
+    {
+        Button Find(string id) => All<Button>(w).Single(b => AutomationProperties.GetAutomationId(b) == id);
+        CommandManager.InvalidateRequerySuggested();
+        list.SelectedItems.Clear();
+        Pump();
+        Assert.True(Find("ToolNewfolder").IsEnabled);
+        foreach (var id in new[] { "ToolDelete", "ToolUpload", "ToolDownload", "ToolDisconnect", "KeyCopy", "KeyMove", "KeyDelete", "QueuePause", "QueueClearfinished" }) Assert.False(Find(id).IsEnabled, id);
+        GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();   // WPF holds the handler that updates the buttons only weakly.
+        list.SelectedIndex = 2;
+        CommandManager.InvalidateRequerySuggested(); Pump();
+        Assert.True(Find("ToolDelete").IsEnabled);
+        Assert.False(Find("KeyCopy").IsEnabled);   // There is no server to copy to.
+        Assert.Equal("on", AutomationProperties.GetItemStatus(Find("ToolHiddenfiles")));
+        w.Press(Key.H, ModifierKeys.Control | ModifierKeys.Alt);
+        Assert.Equal("off", AutomationProperties.GetItemStatus(Find("ToolHiddenfiles")));
+        Assert.False(pane.ShowHidden);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task Only_the_row_under_a_drag_is_framed() => WithAsync((w, list, _) =>
+    {
+        var rows = All<ListViewItem>(list).ToList();
+        Assert.True(rows.Count > 5);
+        Assert.DoesNotContain(rows, PaneView.GetIsDropTarget);
+        var ink = ((SolidColorBrush)w.FindResource("Ink")).Color;
+        Color Frame(ListViewItem r) => ((SolidColorBrush)((Border)VisualTreeHelper.GetChild(r, 0)).BorderBrush).Color;
+        Assert.DoesNotContain(rows, r => Frame(r) == ink);
+        PaneView.SetIsDropTarget(rows[1], true);
+        Assert.Equal([rows[1]], rows.Where(r => Frame(r) == ink));
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public async Task Closing_remembers_the_window()
+    {
+        await WithAsync(async (w, _, pane) => { await pane.GoAsync(Path.Combine(Files, "sub")); w.Width = 900; });
+        await Ui.UntilAsync(() => new Profile(_root).LoadState().LocalFolder.EndsWith("sub"), "the state file");
+        Assert.Equal(900, new Profile(_root).LoadState().Width);
+    }
+
+    [Theory]
+    [InlineData("Light")]
+    [InlineData("Dark")]
+    [InlineData("Contrast")]
+    public Task Every_theme_has_every_colour_and_text_can_be_read(string name) => Ui.RunAsync(() =>
+    {
+        ResourceDictionary Load(string n) => new() { Source = new($"pack://application:,,,/MacSCP;component/Themes/{n}.xaml") };
+        var (theme, light) = (Load(name), Load("Light"));
+        Assert.Equal(light.Keys.Cast<string>().Order(), theme.Keys.Cast<string>().Order());
+        if (name == "Contrast") return Task.CompletedTask;   // Its colours come from the user.
+        double Light(string key)
+        {
+            var c = ((SolidColorBrush)theme[key]).Color;
+            static double Part(byte v) { double x = v / 255.0; return x <= 0.04045 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4); }
+            return 0.2126 * Part(c.R) + 0.7152 * Part(c.G) + 0.0722 * Part(c.B);
+        }
+        foreach (var (ink, paper) in new[] { ("Ink", "Paper"), ("Ink", "Frame"), ("Ink", "HereTint"), ("Ink", "ThereTint"), ("Ink", "Idle"), ("Quiet", "Paper"), ("Quiet", "Frame"), ("IdleInk", "Idle"), ("Alarm", "Paper"), ("Alarm", "AlarmTint"), ("Alarm", "Frame") })
+        {
+            var (a, b) = (Light(ink), Light(paper));
+            double contrast = (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05);
+            Assert.True(contrast >= 4.5, $"{ink} on {paper}: {contrast:0.00}");
+        }
+        foreach (var bar in new[] { "Here", "There" }) Assert.True(1.05 / (Light(bar) + 0.05) >= 4.5, $"White on {bar}: {1.05 / (Light(bar) + 0.05):0.00}");
+        return Task.CompletedTask;
+    });
+
+    private static void Pump() => System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+    private static IEnumerable<T> All<T>(DependencyObject o) where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++)
+        {
+            var c = VisualTreeHelper.GetChild(o, i);
+            if (c is T t) yield return t;
+            foreach (var below in All<T>(c)) yield return below;
+        }
+    }
+}

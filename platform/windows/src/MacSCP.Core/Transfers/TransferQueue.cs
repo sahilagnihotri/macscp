@@ -33,6 +33,7 @@ public sealed class TransferQueue : IAsyncDisposable
     private readonly List<Task> _workers = [];
     private readonly int _maxConcurrent;
     private TaskCompletionSource _work = NewSignal(), _idle = NewSignal();
+    private readonly Dictionary<Guid, ConflictAction> _answers = [];   // "Do the same for all", per batch.
     private ConflictPolicy _policy;
 
     public event Action<TransferChange, TransferJob>? Changed;
@@ -64,7 +65,8 @@ public sealed class TransferQueue : IAsyncDisposable
         lock (_lock)
         {
             if (_shutdown.IsCancellationRequested) return [];
-            var added = requests.Select(r => Add(new TransferJob(Guid.NewGuid(), r))).ToList();
+            var batch = Guid.NewGuid();
+            var added = requests.Select(r => Add(new TransferJob(Guid.NewGuid(), r) { Batch = batch })).ToList();
             while (_workers.Count < _maxConcurrent) _workers.Add(Task.Run(WorkAsync));
             Wake();
             return added;
@@ -253,7 +255,7 @@ public sealed class TransferQueue : IAsyncDisposable
                 case Outcome.CancelledByUser: Move(entry, TransferState.Cancelled); break;
                 case Outcome.Expanded x:
                     foreach (var child in x.Children)
-                        Add(new TransferJob(Guid.NewGuid(), child.Request) { Root = entry.Job.Root, SourceFolder = child.SourceFolder, State = child.SkipReason is null ? TransferState.Queued : TransferState.Skipped, Reason = child.SkipReason });
+                        Add(new TransferJob(Guid.NewGuid(), child.Request) { Root = entry.Job.Root, Batch = entry.Job.Batch, SourceFolder = child.SourceFolder, State = child.SkipReason is null ? TransferState.Queued : TransferState.Skipped, Reason = child.SkipReason });
                     Move(entry, TransferState.Done);
                     break;
                 default:
@@ -339,18 +341,23 @@ public sealed class TransferQueue : IAsyncDisposable
                 try { decision = await queue._resolver.ResolveAsync(info, ct).ConfigureAwait(false); }
                 finally { lock (queue._lock) queue.Move(entry, TransferState.Running); }
                 if (decision.ApplyToAll && decision.Action != ConflictAction.Cancel)
-                    queue.Policy = decision.Action switch { ConflictAction.Overwrite => ConflictPolicy.Overwrite, ConflictAction.KeepBoth => ConflictPolicy.KeepBoth, _ => ConflictPolicy.Skip };
+                    lock (queue._lock) queue._answers[entry.Job.Batch] = decision.Action;
                 return decision;
             }
             finally { queue._prompt.Release(); }
         }
 
-        private ConflictDecision? FromPolicy() => queue.Policy switch
+        private ConflictDecision? FromPolicy()
         {
-            ConflictPolicy.Overwrite => new(ConflictAction.Overwrite),
-            ConflictPolicy.Skip => new(ConflictAction.Skip),
-            ConflictPolicy.KeepBoth => new(ConflictAction.KeepBoth),
-            _ => null,
-        };
+            lock (queue._lock)
+                if (queue._answers.TryGetValue(entry.Job.Batch, out var action)) return new(action);
+            return queue.Policy switch
+            {
+                ConflictPolicy.Overwrite => new(ConflictAction.Overwrite),
+                ConflictPolicy.Skip => new(ConflictAction.Skip),
+                ConflictPolicy.KeepBoth => new(ConflictAction.KeepBoth),
+                _ => null,
+            };
+        }
     }
 }

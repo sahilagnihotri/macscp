@@ -77,6 +77,11 @@ public sealed class SiteTests : IDisposable
         store.Update(site with { Name = "renamed" }); Assert.Equal("one", store.Secret(site));
         store.Update(site, "two"); Assert.Equal("two", store.Secret(site));
         store.Update(site with { Auth = SiteAuth.KeyFile, KeyPath = "k" }); Assert.Null(store.Secret(site));
+        foreach (var other in new[] { site with { Host = "other" }, site with { Port = 23 }, site with { Username = "other" } })
+        {
+            store.Update(site, "mine"); store.Update(other); Assert.Null(store.Secret(site));
+            store.Update(site, "mine"); store.Update(other, "new"); Assert.Equal("new", store.Secret(site));
+        }
         store.Update(site, "three"); store.Update(site, ""); Assert.Null(store.Secret(site));
         store.Update(site, "four"); store.Update(site with { Auth = SiteAuth.Agent }, "five"); Assert.Null(store.Secret(site));
         store.Update(site, "six"); store.Remove(site.Id); Assert.Empty(_secrets.Items);

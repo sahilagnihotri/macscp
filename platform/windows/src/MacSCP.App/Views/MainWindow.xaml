@@ -1,5 +1,5 @@
 <Window x:Class="MacSCP.App.Views.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:v="clr-namespace:MacSCP.App.Views" Style="{StaticResource AppWindow}" Title="{Binding WindowTitle}" Icon="/MacSCP.ico" MinWidth="720" MinHeight="420" Width="1180" Height="760">
+        xmlns:v="clr-namespace:MacSCP.App.Views" Style="{StaticResource AppWindow}" Title="{Binding WindowTitle}" Icon="pack://application:,,,/MacSCP;component/MacSCP.ico" MinWidth="720" MinHeight="420" Width="1180" Height="760">
     <Window.Resources>
         <Style x:Key="JobRow" TargetType="ListViewItem" BasedOn="{StaticResource RowBase}">
             <Setter Property="AutomationProperties.Name" Value="{Binding}"/>

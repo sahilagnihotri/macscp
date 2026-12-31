@@ -46,12 +46,12 @@ public sealed partial class PaneModel(Side side) : Observable
     public string? HiddenNote { get; private set => Set(ref field, value); }
     public SortColumn SortBy { get; private set => Set(ref field, value); }
     public bool Descending { get; private set => Set(ref field, value); }
-    public bool ShowHidden { get; set { if (Set(ref field, value)) Show(); } } = true;
+    public bool ShowHidden { get; set { if (Set(ref field, value)) ShowAgain(); } } = true;
 
     /// <summary>The rows the user has selected, without "..". Set by the view.</summary>
     public IReadOnlyList<Row> Selected { get; private set; } = [];
-    /// <summary>Asks the view to select these names and to put the focus on the first.</summary>
-    public event Action<IReadOnlyCollection<string>>? SelectRequested;
+    /// <summary>Asks the view to select these names. The cursor goes to the first, or with true stays where it was.</summary>
+    public event Action<IReadOnlyCollection<string>, bool>? SelectRequested;
     /// <summary>The connection failed while listing.</summary>
     public event Action<MacScpException>? ConnectionLost;
 
@@ -78,8 +78,8 @@ public sealed partial class PaneModel(Side side) : Observable
     /// <summary>Lists a folder. On failure the pane stays where it is and says why.</summary>
     public Task<bool> GoAsync(string path, params string[] select) => LoadAsync(path, true, select);
 
-    public Task<bool> RefreshAsync(params string[] select) =>
-        LoadAsync(Path, false, select.Length > 0 ? select : [.. Selected.Select(r => r.Name)]);
+    /// <summary>Lists the folder again. Without names, what is selected when the new list arrives stays selected.</summary>
+    public Task<bool> RefreshAsync(params string[] select) => LoadAsync(Path, false, select.Length > 0 ? select : null);
 
     public Task<bool> UpAsync()
     {
@@ -142,7 +142,7 @@ public sealed partial class PaneModel(Side side) : Observable
         return true;
     }
 
-    private async Task<bool> LoadAsync(string path, bool remember, string[] select)
+    private async Task<bool> LoadAsync(string path, bool remember, string[]? select)
     {
         if (Source is not { } source) return false;
         _loading?.Cancel();
@@ -161,9 +161,10 @@ public sealed partial class PaneModel(Side side) : Observable
             (_entries, _unsafeNames, _loaded, Error) = (entries, hidden, true, null);
             Path = path;
             if (drives) Raise(nameof(PathText));
+            var names = select ?? [.. Selected.Select(r => r.Name)];
             Selected = [];
             Show();
-            SelectRequested?.Invoke(select);
+            SelectRequested?.Invoke(names, select is null);
             return true;
         }
         catch (OperationCanceledException) { return false; }
@@ -184,9 +185,15 @@ public sealed partial class PaneModel(Side side) : Observable
         if (SortBy == column) Descending = !Descending;
         // New dates and large files are what people look for, so those start at the top.
         else (SortBy, Descending) = (column, column is SortColumn.Modified or SortColumn.Size);
+        ShowAgain();
+    }
+
+    private void ShowAgain()
+    {
         var names = Selected.Select(r => r.Name).ToList();
+        Selected = [];
         Show();
-        SelectRequested?.Invoke(names);
+        SelectRequested?.Invoke(names, true);
     }
 
     private void Show()
