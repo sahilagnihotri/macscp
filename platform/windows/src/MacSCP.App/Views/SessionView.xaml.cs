@@ -162,9 +162,7 @@ public partial class SessionView : UserControl
         foreach (var (c, b) in _buttons)
         {
             b.IsEnabled = c.Can();
-            if (c.IsOn is null) continue;
-            if (c.IsOn()) b.SetResourceReference(BackgroundProperty, "Idle"); else b.ClearValue(BackgroundProperty);
-            AutomationProperties.SetItemStatus(b, c.IsOn() ? "on" : "off");
+            if (c.IsOn is not null) AutomationProperties.SetItemStatus(b, c.IsOn() ? "on" : "off");   // The style shows it too.
         }
     }
 

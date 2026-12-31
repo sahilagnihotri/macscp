@@ -43,6 +43,8 @@
                 <Trigger Property="Tag" Value="{x:Null}"><Setter TargetName="Glyph" Property="Visibility" Value="Collapsed"/><Setter TargetName="Label" Property="Margin" Value="0"/></Trigger>
                 <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
                 <Trigger Property="IsPressed" Value="True"><Setter TargetName="Box" Property="Background" Value="{DynamicResource Line}"/></Trigger>
+                <!-- A switch that is on. After the mouse, because a contrast theme has no colour that both could share. -->
+                <Trigger Property="AutomationProperties.ItemStatus" Value="on"><Setter TargetName="Box" Property="Background" Value="{DynamicResource ChosenIdle}"/><Setter Property="Foreground" Value="{DynamicResource ChosenInk}"/></Trigger>
                 <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Box" Property="Opacity" Value="0.38"/></Trigger>
             </ControlTemplate.Triggers>
         </ControlTemplate></Setter.Value></Setter>

@@ -360,6 +360,12 @@ public sealed class WindowTests : IDisposable
         Assert.All(All<TextBlock>(row).Where(t => t.Text.Length > 0), t => Assert.Equal(SystemColors.HighlightTextColor, Of(t.Foreground)));
         Assert.Equal(SystemColors.HighlightColor, Of(((Border)w.Current.LocalView.FindName("Bar")).Background));
         Assert.Equal(SystemColors.HighlightTextColor, Of(w.Current.LocalView.Foreground));
+        var hidden = All<Button>(w).Single(b => AutomationProperties.GetAutomationId(b) == "ToolHiddenfiles");
+        (Color, Color) Shown() => (((Border)VisualTreeHelper.GetChild(hidden, 0)).Background is SolidColorBrush b ? b.Color : default, Of(All<TextBlock>(hidden).First().Foreground));
+        pane.ShowHidden = w.Current.Model.Remote.ShowHidden = true; CommandManager.InvalidateRequerySuggested(); Pump();
+        Assert.Equal((SystemColors.HighlightColor, SystemColors.HighlightTextColor), Shown());
+        w.Current.Press(Key.H, ModifierKeys.Control | ModifierKeys.Alt); Pump();
+        Assert.Equal((Colors.Transparent, SystemColors.WindowTextColor), Shown());
         return Task.CompletedTask;
     });
 

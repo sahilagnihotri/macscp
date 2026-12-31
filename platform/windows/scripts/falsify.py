@@ -202,6 +202,7 @@ M=[
 ('window: state of a transfer not read out','App/Views/SessionView.xaml','{Binding Spoken}','{Binding}','*WindowTests'),
 ('window: error in a pane not read out','App/Views/PaneView.xaml.cs','ErrorText.Announce();','{ }','*WindowTests'),
 ('window: login problem not read out','App/Views/LoginWindow.xaml.cs','ProblemText.Announce();','{ }','*WindowTests'),
+('window: switch that is on not shown','App/Themes/Styles.xaml','<Trigger Property="AutomationProperties.ItemStatus" Value="on">','<Trigger Property="AutomationProperties.ItemStatus" Value="never">','*WindowTests'),
 ('window: selected row invisible with a contrast theme','App/Themes/Contrast.xaml','"HereTint" Color="{DynamicResource {x:Static SystemColors.HighlightColorKey','"HereTint" Color="{DynamicResource {x:Static SystemColors.WindowColorKey','*WindowTests'),
 ('window: reason of a pause not shown','App/Models/TransfersModel.cs',' + (Job.Reason is { } why ? ": " + why : "")','','*WindowTests'),
 ('window: pause for a reason is no problem','App/Models/TransfersModel.cs','TransferState.Done or TransferState.Paused, Reason','TransferState.Done, Reason','*WindowTests'),
