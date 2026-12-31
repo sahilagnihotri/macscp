@@ -1,0 +1,31 @@
+# The Windows installer
+
+| Command | What it does |
+|---|---|
+| `scripts/installer.ps1` | Publishes, signs and packs. Result in `artifacts/installer`: `MacSCP-<version>-setup.exe`, `MacSCP.cer`, `SHA256SUMS.txt` |
+| `scripts/installer.ps1 -Timestamp` | The same with timestamps from a public service (DigiCert) |
+| `scripts/test-installer.ps1` | Installs into a temporary folder, runs the end to end test there, upgrades, removes |
+| `scripts/test-installer.ps1 -Falsify` | Builds ten installers, nine of them broken, and checks that the test judges each correctly |
+
+Needed: the .NET SDK, Inno Setup 7 and the Windows SDK (signtool). The version is the one in `Directory.Build.props`.
+
+## What it does on a PC
+
+* It installs for one user into `%LOCALAPPDATA%\Programs\MacSCP`, without administrator rights. .NET is included.
+* It adds an entry to the start menu and, if wanted, an icon on the desktop.
+* An upgrade asks a running MacSCP to close and never ends it by force. If the program file is still in use, a silent upgrade
+  stops before it has changed anything.
+* An upgrade removes files that only the previous version had. Files that somebody else put into the folder stay.
+* The uninstaller does not start while MacSCP runs.
+* **Uninstalling keeps your settings and sites** in `%APPDATA%\MacSCP`, saved passwords in the Windows Credential Manager, and
+  your `known_hosts`. To remove those too, delete them by hand.
+
+## The signature
+
+The certificate `CN=MacSCP` is self-signed. Windows does not trust it, so it warns about an unknown publisher, and SmartScreen may
+too. The signature shows that a file was not changed after signing, if you compare the thumbprint of the certificate with one you
+got from a source you trust. The installer adds no certificate to Windows, and neither do the scripts make it trusted.
+
+The private key stays in the certificate store of the user who builds, and cannot be exported. On another PC, or after the
+certificate has ended, `scripts/certificate.ps1` creates a new one with another thumbprint. Without `-Timestamp` the signatures
+end with the certificate, after five years.

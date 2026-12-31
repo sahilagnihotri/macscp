@@ -4,7 +4,7 @@
   Publishes the app with .NET included, so that users need no .NET, and returns the folder.
   Builds below artifacts/publish and so never touches the obj folders of a normal build.
 .EXAMPLE
-  scripts/publish.ps1                    optimised build with precompiled code (starts faster)
+  scripts/publish.ps1                    optimised build with precompiled code (ReadyToRun)
   scripts/publish.ps1 -NoReadyToRun      without precompiled code, to compare size and start time
 #>
 param([switch]$NoReadyToRun)
