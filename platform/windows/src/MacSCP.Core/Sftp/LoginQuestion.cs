@@ -13,6 +13,9 @@ public sealed record LoginPrompt(string Text, bool IsSecret);
 /// <param name="IsRepeated">The user was logged in, and the connection broke.</param>
 public sealed record LoginQuestion(string Server, string Title, string Instruction, IReadOnlyList<LoginPrompt> Prompts, bool IsRefused, bool IsRepeated)
 {
+    /// <summary>The user is logged in, but the server allows one session for each login, and that one is in use.</summary>
+    public bool IsFurther { get; init; }
+
     /// <summary>Text of a server for a dialog: without characters that hide or turn around what is shown, and not longer than a dialog can hold.</summary>
     internal static string Clean(string text, int longest, int lines = 1)
     {

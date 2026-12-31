@@ -72,6 +72,29 @@ public sealed class LoginQuestionTests(TestServer server) : MainTestBase(server)
         Assert.Single(reasons);
     }, connect: false);
 
+    [Fact]
+    public async Task A_server_with_one_session_for_each_login_still_transfers()
+    {
+        var name = OtpServer.NewUser(single: true);
+        try
+        {
+            await WithAsync(async (m, _) =>
+            {
+                List<bool> further = [];
+                _dialogs.OnLogin = q => { further.Add(q.IsFurther); if (q.IsFurther) OtpServer.NewCode(name); return [OtpServer.Code]; };
+                var files = Directory.CreateDirectory(L("single")).FullName;
+                for (int i = 0; i < 5; i++) File.WriteAllText(Path.Combine(files, $"f{i}"), "x");
+                Assert.True(await m.ConnectAsync(Site(name) with { LocalDirectory = files }, TestServer.Password, false));
+                Assert.True(m.Transfer(m.Local, [.. m.Local.Rows]));
+                await IdleAsync(m);
+                Assert.All(m.Transfers.Rows, r => Assert.True(r.Job.State == Core.Transfers.TransferState.Done, r.Job.Reason));
+                Assert.Equal([false, true], further);
+                Assert.Empty(_dialogs.Errors);
+            }, connect: false);
+        }
+        finally { OtpServer.Remove(name); }
+    }
+
     // "late" says only after the code that the password was wrong, and then asks for both again.
     [Theory]
     [InlineData("late", "wrong", null)]
@@ -127,6 +150,17 @@ public sealed class LoginQuestionTests(TestServer server) : MainTestBase(server)
         Press(ask, "AnswerLogin");
         Assert.True(await connecting);
         Assert.Equal("/home/code", w.Current.Model.Remote.Path);
+    });
+
+    [Fact]
+    public Task The_window_says_why_it_asks_once_more() => WindowTests.WithAsync(L("window-further"), async (w, _, _) =>
+    {
+        var asked = new Dialogs(w).AnswerAsync(new("server", "", "", [new("Code:", true)], false, false) { IsFurther = true }, CancellationToken.None);
+        var ask = await DialogAsync("LoginAnswer0");
+        Assert.Contains(WindowTests.All<TextBlock>(ask), t => t.Text.StartsWith("It allows one session for each login"));
+        Press(ask, "AnswerCancel");
+        if (ask.IsVisible) ask.Close();
+        Assert.Null(await asked);
     });
 
     [Fact]

@@ -37,6 +37,7 @@ public sealed partial class SftpSession(ConnectionSettings settings) : IAsyncDis
     /// <summary>One of those questions was for a password. Which one the server accepted in the end is not known.</summary>
     public bool AskedPassword { get; private set; }
     internal bool IsRepeated { get; init; }
+    internal bool IsFurther { get; init; }
     internal Link? Shared => _link;
 
     public async Task ConnectAsync(CancellationToken ct = default)
@@ -47,7 +48,7 @@ public sealed partial class SftpSession(ConnectionSettings settings) : IAsyncDis
         // Not the limit of the library, which goes on where it stopped: after an answer the server may need longer than before it.
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var talk = new LoginConversation(Settings, (Settings.Authentication as Authentication.Password)?.Value, IsRepeated, waiting =>
-            limit.CancelAfter(waiting ? Timeout.InfiniteTimeSpan : Settings.ConnectTimeout > AfterAnAnswer ? Settings.ConnectTimeout : AfterAnAnswer));
+            limit.CancelAfter(waiting ? Timeout.InfiniteTimeSpan : Settings.ConnectTimeout > AfterAnAnswer ? Settings.ConnectTimeout : AfterAnAnswer), IsFurther);
         var ssh = new SshClient(new SshClientSettings
         {
             HostName = Settings.Host,
@@ -85,7 +86,8 @@ public sealed partial class SftpSession(ConnectionSettings settings) : IAsyncDis
     }
 
     /// <summary>A session of its own over a connection that is logged in. Takes over the share of the caller, also when it fails.</summary>
-    internal static async Task<SftpSession> OverAsync(ConnectionSettings settings, Link link, CancellationToken ct)
+    /// <returns>Null when the server allows no further session on this connection.</returns>
+    internal static async Task<SftpSession?> OverAsync(ConnectionSettings settings, Link link, CancellationToken ct)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(settings.ConnectTimeout);
@@ -93,8 +95,10 @@ public sealed partial class SftpSession(ConnectionSettings settings) : IAsyncDis
         try { session._client = await link.Client.OpenSftpClientAsync(limit.Token).ConfigureAwait(false); }
         catch (Exception e)
         {
+            bool alive = link.IsAlive;
             link.Release();
             ct.ThrowIfCancellationRequested();
+            if (alive && e is SshChannelException) return null;
             throw new MacScpException(ErrorKind.ConnectionFailed, e is OperationCanceledException ? $"{session.Where} did not answer in time." : $"{session.Where} opens no further session: {e.Message}", e);
         }
         session._link = link;

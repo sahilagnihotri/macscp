@@ -8,6 +8,7 @@ server gets a tab of its own. The layout and the keys follow WinSCP Commander. W
 - Log in with a password, a private key file (OpenSSH format) or the keys in the Windows SSH agent.
 - Log in on servers that ask for more, such as a one time code. The app shows the question of the server, and saves no answer.
   One answer is enough for the list and the transfers, until the connection breaks.
+  A server that allows one session for each login asks once more for the transfers.
 - Save sites in folders, and import them from an OpenSSH config file.
 - Open several servers at once, one in each tab.
 - Edit files of the server in an editor of your choice, such as Visual Studio Code or Notepad.

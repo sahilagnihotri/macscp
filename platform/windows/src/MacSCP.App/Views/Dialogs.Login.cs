@@ -34,6 +34,7 @@ public sealed partial class Dialogs
         return box.Ask() ? [.. fields.Select(f => f is PasswordBox p ? p.Password : ((TextBox)f).Text)] : null;
     }, "Log in", $"{question.Server} asks for more",
        question.IsRefused ? "It did not accept the last login. Try again."
+       : question.IsFurther ? "It allows one session for each login, and that one is in use. Log in once more. If it asks for a code, wait for a new one."
        : question.IsRepeated ? "The connection was lost, so you have to log in again. A code that you used before does not work twice."
        : "It wants to know something besides your password or key.");
 }

@@ -221,6 +221,51 @@ public sealed class OneTimeCodeTests : IDisposable
         finally { OtpServer.Remove(name); }
     }
 
+    // Such a server lets nothing share the connection. One more login is enough for all transfers.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_server_with_one_session_for_each_login_asks_once_more(bool agrees)
+    {
+        var name = OtpServer.NewUser(single: true);
+        var user = new Answers(OtpServer.Code, agrees ? OtpServer.Code : null, null, null);
+        try
+        {
+            await using var opener = new SessionOpener(OtpServer.Settings(name, user));
+            await using var list = await opener.OpenAsync(TestContext.Current.CancellationToken);
+            OtpServer.NewCode(name);
+            await using var queue = new TransferQueue(opener.OpenAsync, retryDelay: TimeSpan.FromMilliseconds(300), maxRetries: 50);   // The server frees a session a moment after it was closed.
+            foreach (var turn in Enumerable.Range(0, 2))   // The workers let go of their session in between.
+            {
+                queue.Enqueue(Enumerable.Range(0, 5).Select(i =>
+                {
+                    var from = Path.Combine(_local, $"s{turn}-{i}");
+                    File.WriteAllBytes(from, TestServer.Bytes(300_000));
+                    return new TransferRequest(TransferDirection.Upload, from, $"/home/{name}/s{turn}-{i}", false);
+                }));
+                while (!queue.IsIdle) await Task.Delay(20, TestContext.Current.CancellationToken);
+                if (!agrees) break;
+            }
+            if (agrees) Assert.All(queue.Snapshot(), j => Assert.True(j.State == TransferState.Done, j.Reason));
+            else Assert.All(queue.Snapshot(), j => Assert.Contains("was cancelled", j.Reason));
+            Assert.Equal([(false, false), (false, true)], user.Asked.Select(q => (q.IsRepeated, q.IsFurther)));
+            Assert.Equal("/home/" + name, await list.RealPathAsync("."));   // The list is not harmed.
+            if (!agrees) return;
+            await queue.DisposeAsync();
+            SftpSession? second = null;
+            while (second is null)
+            {
+                try { second = await opener.OpenAsync(TestContext.Current.CancellationToken); }
+                catch (MacScpException busy) when (busy.Kind == ErrorKind.ConnectionFailed) { await Task.Delay(100, TestContext.Current.CancellationToken); }
+            }
+            await using var _ = second;
+            var e = await Expect.Error(ErrorKind.ConnectionFailed, () => opener.OpenAsync(TestContext.Current.CancellationToken));
+            Assert.Contains("one session for each login", e.Message);   // Both are in use, and a third question would be too much.
+            Assert.Equal(2, user.Asked.Count);
+        }
+        finally { OtpServer.Remove(name); }
+    }
+
     [Fact]
     public async Task Servers_that_ask_nothing_keep_a_connection_for_each_session()
     {

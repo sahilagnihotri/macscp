@@ -7,8 +7,9 @@ namespace MacSCP.Core.Sftp;
 /// <summary>Answers a server during one login: from what is known where that is enough, otherwise by asking the user.</summary>
 /// <param name="password">Null for a login with a key.</param>
 /// <param name="isRepeated">See <see cref="LoginQuestion.IsRepeated"/>.</param>
+/// <param name="isFurther">See <see cref="LoginQuestion.IsFurther"/>.</param>
 /// <param name="waiting">Told when the user is being asked, and when that is over.</param>
-internal sealed class LoginConversation(ConnectionSettings settings, string? password, bool isRepeated, Action<bool> waiting) : ILoggerFactory, ILogger
+internal sealed class LoginConversation(ConnectionSettings settings, string? password, bool isRepeated, Action<bool> waiting, bool isFurther = false) : ILoggerFactory, ILogger
 {
     private const int MaxAttempts = 3, MaxQuestions = 10;
     // A hidden question with one of these words is not for the password, even when it says "one-time password".
@@ -74,7 +75,7 @@ internal sealed class LoginConversation(ConnectionSettings settings, string? pas
         // OpenSSH puts what the server has to say in front of the question, in the same text. The question is the last line.
         var parts = prompts.Select(p => p.Text.Trim()).Select(t => t.LastIndexOf('\n') is >= 0 and var end ? (t[..end], t[(end + 1)..]) : ("", t)).ToList();
         var question = new LoginQuestion(settings.Port == 22 ? settings.Host : $"{settings.Host}:{settings.Port}", LoginQuestion.Clean(title, 100), LoginQuestion.Clean(string.Join('\n', [_heard, instruction, .. parts.Select(p => p.Item1)]), 1000, 12),
-            [.. prompts.Zip(parts, (p, t) => p with { Text = LoginQuestion.Clean(t.Item2, 200) })], refused, isRepeated);
+            [.. prompts.Zip(parts, (p, t) => p with { Text = LoginQuestion.Clean(t.Item2, 200) })], refused, isRepeated) { IsFurther = isFurther };
         _heard = "";
         waiting(true);
         var answers = await prompter.AnswerAsync(question, ct).ConfigureAwait(false);
