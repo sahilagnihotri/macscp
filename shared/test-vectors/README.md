@@ -22,4 +22,4 @@ Read by `platform/windows/tests/MacSCP.Core.Tests/VectorTests.cs` and
 
 - The expected value is what the Swift version does. A new case goes in only when both versions agree.
 - Where they differ, fix one of them first. Do not bend the case.
-- No Mac at hand: `check-swift.sh` runs the Swift side in Docker. That is Linux, so the Mac test run still counts.
+- No Mac at hand: `bash shared/test-vectors/check-swift.sh` runs the Swift side in Docker. That is Linux, so the Mac test run still counts.

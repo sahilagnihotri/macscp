@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs the Swift vector tests in a Linux container, for PCs without Swift: shared/test-vectors/check-swift.sh
+# Runs the Swift vector tests in a Linux container, for PCs without Swift: bash shared/test-vectors/check-swift.sh
 # Only the sources that need no Mac framework are compiled, and the Keychain part of SecretStore.swift is left out.
 # This is no replacement for platform/osx/scripts/test.sh: Foundation on the Mac can differ in small ways.
 set -euo pipefail

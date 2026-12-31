@@ -51,3 +51,16 @@ Different, probably harmless:
 17. Warning texts of the import.
 
 Not known: whether NSString on the Mac splits an ending that holds a space (`a.b c`) as Linux does. Left out.
+
+Update, same day: 2a9c9d7 changed the three Windows cases. Read in the code: 1 is moved aside now and 3 is left alone, both as
+on the Mac. 2 no longer throws, but still differs: C# moves the file aside, Swift reads it. The C# vectors passed again on
+that version, 7 of 7, Debug.
+
+## 2026-12-31 platform/windows/README.md
+
+- Every claim was read in the code. The app was not started and no key was pressed for it, and the commands under "Build and
+  run" and "Test" were not run from the README.
+- `check-swift.sh` was run again after its comment changed: 3 of 3 passed on Linux.
+- The script is not marked executable in git, so the README calls it through `bash`.
+- TODO.md W-remote-move says a move within the server works through Rename. It does not: Rename refuses a slash
+  (MainModel.cs:236, PosixPath.cs:29). The README says so.
