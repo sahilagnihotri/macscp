@@ -3,6 +3,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using MacSCP.App.Models;
+using MacSCP.Core.Editing;
 using MacSCP.Core.Sftp;
 using MacSCP.Core.Sites;
 using MacSCP.Core.Transfers;
@@ -119,6 +120,49 @@ public sealed class Dialogs(Window owner, Action? come = null) : IDialogs
         box.Loaded += (_, _) => input.Focus();
         return box.Ask() ? (input.Password, save.IsChecked == true) : null;
     }
+
+    public (string Program, bool Remember)? AskEditor(string file, IReadOnlyList<Editor> found, string? usual, bool remember)
+    {
+        var box = new Box(owner, "Edit", $"Which editor for \"{file}\"?", null);
+        var list = new ListBox { Margin = new(0, 14, 0, 0), MinWidth = 380, MaxHeight = 260 };
+        AutomationProperties.SetAutomationId(list, "Editors"); AutomationProperties.SetName(list, "Editors");
+        void Add(string name, string program)
+        {
+            var text = new StackPanel { Margin = new(2, 3, 2, 3) };
+            text.Children.Add(new TextBlock { Text = name });
+            var where = new TextBlock { Text = program, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 420, HorizontalAlignment = HorizontalAlignment.Left };
+            where.SetResourceReference(TextBlock.ForegroundProperty, "Quiet");
+            text.Children.Add(where);
+            var item = new ListBoxItem { Content = text, Tag = program, ToolTip = program };
+            AutomationProperties.SetName(item, name);
+            item.MouseDoubleClick += (_, _) => box.DialogResult = true;
+            list.Items.Add(item);
+        }
+        foreach (var e in found) Add(e.Name, e.Program);
+        if (usual is not null && !found.Any(e => e.Program.Equals(usual, StringComparison.OrdinalIgnoreCase)) && System.IO.File.Exists(usual)) Add(System.IO.Path.GetFileNameWithoutExtension(usual), usual);
+        list.SelectedItem = list.Items.Cast<ListBoxItem>().FirstOrDefault(i => usual?.Equals((string)i.Tag, StringComparison.OrdinalIgnoreCase) == true) ?? list.Items.Cast<ListBoxItem>().FirstOrDefault();
+        var more = new Button { Content = "Choose a program...", HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 8, 0, 0) };
+        AutomationProperties.SetAutomationId(more, "ChooseProgram");
+        more.Click += (_, _) =>
+        {
+            var pick = new Microsoft.Win32.OpenFileDialog { Title = "Choose an editor", Filter = "Programs (*.exe)|*.exe", CheckFileExists = true };
+            if (pick.ShowDialog(box) != true) return;
+            Add(System.IO.Path.GetFileNameWithoutExtension(pick.FileName), pick.FileName);
+            list.SelectedIndex = list.Items.Count - 1;
+            list.ScrollIntoView(list.SelectedItem);
+        };
+        var keep = new CheckBox { Content = "Always use this editor. Shift+F4 asks again.", IsChecked = remember, Margin = new(0, 14, 0, 0) };
+        AutomationProperties.SetAutomationId(keep, "RememberEditor");
+        box.Body.Children.Add(list); box.Body.Children.Add(more); box.Body.Children.Add(keep);
+        var yes = box.Answer("Edit", () => box.DialogResult = true, isDefault: true);
+        box.Answer("Cancel", null, isCancel: true);
+        list.SelectionChanged += (_, _) => yes.IsEnabled = list.SelectedItem is not null;
+        yes.IsEnabled = list.SelectedItem is not null;
+        box.Loaded += (_, _) => (list.SelectedItem as ListBoxItem ?? (UIElement)more).Focus();
+        return box.Ask() && list.SelectedItem is ListBoxItem { Tag: string program } ? (program, keep.IsChecked == true) : null;
+    }
+
+    public void Synchronise(SyncModel model) => new SyncWindow(model) { Owner = owner }.ShowDialog();
 
     public void Error(string title, string text) => ShowError(owner, title, text);
 

@@ -6,7 +6,7 @@ using MacSCP.Core.Transfers;
 
 namespace MacSCP.App.Tests;
 
-public sealed class MainTests(TestServer server) : IClassFixture<TestServer>
+public sealed partial class MainTests(TestServer server) : IClassFixture<TestServer>
 {
     private readonly FakeDialogs _dialogs = new();
     private string L(string name) => Path.Combine(server.Local, name);
@@ -21,7 +21,7 @@ public sealed class MainTests(TestServer server) : IClassFixture<TestServer>
         var site = new Site { Name = "Test", Host = TestServer.Host, Port = TestServer.Port, Username = TestServer.User, Auth = SiteAuth.Password, LocalDirectory = L(id), RemoteDirectory = $"{server.Remote}/{id}" };
         site = change?.Invoke(site) ?? site;
         var remover = new OnlyInside(server.Local);
-        var main = new MainModel(profile, _dialogs, remover, SynchronizationContext.Current!, server.Local);
+        var main = new MainModel(profile, _dialogs, remover, SynchronizationContext.Current!, server.Local, (program, file) => _started.Add((program, file)));
         try
         {
             if (connect) Assert.True(await main.ConnectAsync(site, secret, false));

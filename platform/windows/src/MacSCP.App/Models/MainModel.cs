@@ -17,10 +17,11 @@ public sealed class MainModel : Observable
     private CancellationTokenSource? _connecting;
     private ConnectionSettings? _settings;
 
-    public MainModel(Profile profile, IDialogs dialogs, ILocalRemover remover, SynchronizationContext ui, string? home = null)
+    public MainModel(Profile profile, IDialogs dialogs, ILocalRemover remover, SynchronizationContext ui, string? home = null, Action<string, string>? startEditor = null)
     {
         (Profile, _dialogs, _remover, _prompter) = (profile, dialogs, remover, new(dialogs, profile.Trusted));
         Transfers = new(ui);
+        Edits = new(profile, dialogs, Transfers, () => Remote.Source, startEditor);
         Transfers.Ended += OnEnded;
         Local.Attach(new LocalSource(remover, home));
         Local.IsActive = true;
@@ -32,6 +33,7 @@ public sealed class MainModel : Observable
     public PaneModel Local { get; } = new(Side.Local);
     public PaneModel Remote { get; } = new(Side.Remote);
     public TransfersModel Transfers { get; }
+    public EditsModel Edits { get; }
     public Site? Site { get; private set { if (Set(ref field, value)) { Raise(nameof(WindowTitle)); Raise(nameof(TabTitle)); } } }
     public string WindowTitle => Site is null ? "MacSCP" : $"{Site.Name} | MacSCP";
     public string TabTitle => Site?.Name ?? "Not connected";
@@ -155,8 +157,17 @@ public sealed class MainModel : Observable
     /// <summary>False when the user would rather let the transfers finish.</summary>
     public bool ConfirmLeaving(string action) => ConfirmLeaving([this], _dialogs, action);
 
-    public static bool ConfirmLeaving(IEnumerable<MainModel> sessions, IDialogs dialogs, string action) =>
-        !sessions.Any(s => s.Transfers.IsUnfinished) || dialogs.Confirm("Transfers are not finished", "They stop now. What has arrived so far is kept, and starting the same transfer again continues from there.", action, danger: true);
+    public static bool ConfirmLeaving(IEnumerable<MainModel> sessions, IDialogs dialogs, string action)
+    {
+        var all = sessions.ToList();
+        bool unfinished = all.Exists(s => s.Transfers.IsUnfinished);
+        var edits = all.SelectMany(s => s.Edits.Rows).ToList();
+        var warning = EditsModel.Warning(edits);
+        if (!unfinished && warning is null) return true;
+        var stops = "They stop now. What has arrived so far is kept, and starting the same transfer again continues from there.";
+        var open = edits.Count == 1 ? $"\"{edits[0].Name}\" is open in an editor" : $"{edits.Count:N0} files are open in an editor";
+        return dialogs.Confirm(unfinished ? "Transfers are not finished" : open, !unfinished ? warning! : warning is null ? stops : $"{stops}\n\n{open}. {warning}", action, danger: unfinished || edits.Exists(EditsModel.IsUnsent));
+    }
 
     public async Task DisconnectAsync()
     {
@@ -173,6 +184,7 @@ public sealed class MainModel : Observable
         Transfers.Attach(null);
         Remote.Attach(null);
         if (queue is not null) await queue.DisposeAsync();
+        Edits.End();   // After the queue, which may still read a copy.
         if (session is not null) await session.DisposeAsync();
     }
 
@@ -217,6 +229,7 @@ public sealed class MainModel : Observable
     // Shows what arrived, or what a move took away, in the folder on screen. Many ends in a row cause one refresh.
     private void OnEnded(TransferJob job)
     {
+        _ = Edits.EndedAsync(job);
         if (job.State is not (TransferState.Done or TransferState.Failed)) return;
         bool up = job.Request.Direction == TransferDirection.Upload;
         Note(Remote, job.Request.RemotePath, up || job.Request.Move);
@@ -235,6 +248,31 @@ public sealed class MainModel : Observable
         _toRefresh.Remove(pane);
         if (!pane.IsBusy && !(pane == Remote && IsLost)) await pane.RefreshAsync();
     }
+
+    // ---- editing and synchronising
+
+    /// <param name="choose">Asks for the program, even when one is remembered.</param>
+    public async Task EditAsync(PaneModel pane, Row row, bool choose = false)
+    {
+        if (row.IsParent || row.Entry.IsDirectory || !pane.IsInFolder) return;
+        if (pane.Source is not RemoteSource source) { Edits.EditHere(pane.Source!.Join(pane.Path, row.Name), choose); return; }
+        var (path, folder) = (pane.Path, pane.RealPath);
+        if (await RunAsync(pane, $"Cannot edit \"{row.Name}\"", () => EnsureSameAsync(source, path, folder))) await Edits.EditThereAsync(source, folder, row, choose);
+    }
+
+    /// <summary>Marks on both sides what the other does not have, or has differently.</summary>
+    public void Compare()
+    {
+        if (!CanCompare) return;
+        var (here, there) = Core.Sync.FolderSync.Differences(Entries(Local), Entries(Remote));
+        Local.Mark(here); Remote.Mark(there);
+        if (here.Count + there.Count == 0) _dialogs.Error("No differences", "Both lists show the same names, sizes and times. What is inside folders was not compared. Synchronise does that.");
+        static IEnumerable<FileEntry> Entries(PaneModel p) => p.Rows.Where(r => !r.IsParent).Select(r => r.Entry);
+    }
+
+    public bool CanCompare => Local.IsInFolder && Remote.IsInFolder && !IsLost;
+
+    public void Synchronise() { if (CanCompare) _dialogs.Synchronise(new(this, _dialogs, (LocalSource)Local.Source!, Remote.Source!)); }
 
     // ---- file commands
 

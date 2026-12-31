@@ -66,6 +66,9 @@ public sealed partial class PaneModel(Side side) : Observable
 
     public void Select(IEnumerable<Row> rows) { Selected = [.. rows.Where(r => !r.IsParent)]; ShowStatus(); }
 
+    /// <summary>Selects rows by name. The cursor stays where it is.</summary>
+    public void Mark(IReadOnlyCollection<string> names) => SelectRequested?.Invoke(names, true);
+
     public void Attach(IFileSource? source)
     {
         _loading?.Cancel();

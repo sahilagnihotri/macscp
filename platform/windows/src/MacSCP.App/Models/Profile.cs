@@ -15,6 +15,8 @@ public sealed record AppState
     public bool Maximized { get; init; }
     public bool ShowHidden { get; init; } = true;
     public string LocalFolder { get; init; } = "";
+    /// <summary>The program that edits files. Empty until the user has chosen one.</summary>
+    public string Editor { get; init; } = "";
 }
 
 /// <summary>
@@ -31,6 +33,7 @@ public sealed class Profile
         KnownHosts = folder is null ? Core.Sftp.KnownHosts.DefaultPath : Path.Combine(Folder, "known_hosts");
         SystemKnownHosts = folder is null ? Core.Sftp.KnownHosts.SystemPath : null;
         _statePath = Path.Combine(Folder, "state.json");
+        EditRoot = folder is null ? Core.Editing.EditFolder.DefaultRoot : Path.Combine(Folder, "edit");
         Secrets = new CredentialManagerStore(folder is null ? "MacSCP" : $"MacSCP {Folder}");
         Sites = new SiteStore(Path.Combine(Folder, "sites.json"), Secrets);
     }
@@ -38,6 +41,8 @@ public sealed class Profile
     public string Folder { get; }
     public string KnownHosts { get; }
     public string? SystemKnownHosts { get; }
+    /// <summary>Where the copies of files that are being edited are.</summary>
+    public string EditRoot { get; }
     public ISecretStore Secrets { get; }
     public SiteStore Sites { get; }
     /// <summary>Host keys that were trusted once, for all tabs until the app closes.</summary>

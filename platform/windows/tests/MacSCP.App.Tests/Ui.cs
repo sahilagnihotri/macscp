@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Windows.Threading;
 using MacSCP.App.Models;
+using MacSCP.Core.Editing;
 using MacSCP.Core.Files;
 using MacSCP.Core.Sftp;
 using MacSCP.Core.Sites;
@@ -53,6 +54,10 @@ internal sealed class FakeDialogs : IDialogs
     public bool Confirm(string title, string text, string action, bool danger = false) { Said.Enqueue($"{title}|{text}|{action}|{danger}"); return OnConfirm(title); }
     public string? AskText(string title, string label, string initial, string action, Func<string, string?> problem) => OnText(problem);
     public (string Secret, bool Save)? AskSecret(Site site, string? reason, bool canSave) => OnSecret(reason);
+    public Func<string, IReadOnlyList<Editor>, string?, bool, (string, bool)?> OnEditor = (f, _, _, _) => throw new InvalidOperationException("Unexpected question for an editor: " + f);
+    public (string Program, bool Remember)? AskEditor(string file, IReadOnlyList<Editor> found, string? usual, bool remember) => OnEditor(file, found, usual, remember);
+    public List<SyncModel> Synchronised { get; } = [];
+    public void Synchronise(SyncModel model) => Synchronised.Add(model);
     public void Error(string title, string text) => Errors.Add($"{title}: {text}");
     public int? Properties(FileProperties properties) => OnProperties(properties);
     public Task<HostKeyDecision> DecideAsync(HostKeyInfo info, CancellationToken ct) { Interlocked.Increment(ref HostKeysAsked); return Task.FromResult(HostKey); }

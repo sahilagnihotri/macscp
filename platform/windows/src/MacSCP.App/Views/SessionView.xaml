@@ -25,6 +25,26 @@
                     <TextBlock Text="Transfers" FontWeight="SemiBold" VerticalAlignment="Center"/>
                     <TextBlock x:Name="QueueSummary" AutomationProperties.AutomationId="QueueSummary" Text="{Binding Transfers.Summary}" Foreground="{DynamicResource Quiet}" VerticalAlignment="Center" Margin="10,0,0,0" TextTrimming="CharacterEllipsis"/>
                 </DockPanel>
+                <!-- What is open in an editor. Only there while something is. -->
+                <ScrollViewer DockPanel.Dock="Top" MaxHeight="84" VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="{Binding Edits.Any, Converter={StaticResource Show}}">
+                    <ItemsControl x:Name="Edits" ItemsSource="{Binding Edits.Rows}" Focusable="False" AutomationProperties.AutomationId="Edits" AutomationProperties.Name="Open in an editor">
+                        <ItemsControl.ItemTemplate><DataTemplate>
+                            <Border Background="{DynamicResource ThereTint}" CornerRadius="4" Margin="6,1,6,2" Padding="8,0,2,0">
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <Button x:Name="Send" Style="{StaticResource Flat}" Padding="7,3" Content="Save again" ToolTip="Send the copy to the server once more" AutomationProperties.AutomationId="EditSend" Click="OnEditSend" Visibility="{Binding CanSend, Converter={StaticResource Show}}"/>
+                                        <Button Style="{StaticResource Flat}" Padding="7,3" Content="Show editor" IsEnabled="{Binding IsHere}" AutomationProperties.AutomationId="EditOpen" Click="OnEditAgain"/>
+                                        <Button Style="{StaticResource Flat}" Padding="7,3" Content="Stop editing" ToolTip="Later saves stay on this PC" AutomationProperties.AutomationId="EditStop" Click="OnEditStop"/>
+                                    </StackPanel>
+                                    <TextBlock Text="&#xE70F;" FontFamily="{StaticResource Glyphs}" Foreground="{DynamicResource ChosenInk}" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                                    <TextBlock Style="{StaticResource Cell}" Text="{Binding Name}" ToolTip="{Binding RemotePath}" FontWeight="SemiBold" Foreground="{DynamicResource ChosenInk}" Margin="0,0,10,0" MaxWidth="320"/>
+                                    <TextBlock x:Name="Words" Style="{StaticResource Cell}" Text="{Binding State, NotifyOnTargetUpdated=True}" TargetUpdated="OnEditState" ToolTip="{Binding State}" Foreground="{DynamicResource ChosenInk}" AutomationProperties.AutomationId="EditState" AutomationProperties.LiveSetting="Polite"/>
+                                </DockPanel>
+                            </Border>
+                            <DataTemplate.Triggers><DataTrigger Binding="{Binding IsProblem}" Value="True"><Setter TargetName="Words" Property="Foreground" Value="{DynamicResource ChosenAlarm}"/></DataTrigger></DataTemplate.Triggers>
+                        </DataTemplate></ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
                 <ListView x:Name="Jobs" AutomationProperties.AutomationId="Queue" AutomationProperties.Name="Transfers" Style="{StaticResource Rows}" ItemsSource="{Binding Transfers.Rows}" ItemContainerStyle="{StaticResource JobRow}" SizeChanged="OnJobsSize">
                     <ListView.View>
                         <GridView ColumnHeaderContainerStyle="{StaticResource Head}" AllowsColumnReorder="False">

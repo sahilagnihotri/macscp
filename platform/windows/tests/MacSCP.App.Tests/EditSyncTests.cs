@@ -1,0 +1,326 @@
+using MacSCP.App.Models;
+using MacSCP.Core.Files;
+using MacSCP.Core.Sync;
+using MacSCP.Core.Tests;
+using MacSCP.Core.Transfers;
+
+namespace MacSCP.App.Tests;
+
+/// <summary>Editing and synchronising, on the model and the disposable server. The editor is this test.</summary>
+public sealed partial class MainTests
+{
+    private readonly List<(string Program, string File)> _started = [];
+    private static readonly string Notepad = Path.Combine(Environment.SystemDirectory, "notepad.exe");
+
+    /// <summary>Opens a file of the server in the "editor" and gives its row.</summary>
+    private async Task<EditRow> OpenAsync(MainModel m, string name)
+    {
+        m.Edits.Pause = TimeSpan.FromMilliseconds(80);
+        if (m.Profile.LoadState().Editor.Length == 0) m.Profile.SaveState(new() { Editor = Notepad });
+        int before = _started.Count;
+        await m.Remote.RefreshAsync();
+        await m.EditAsync(m.Remote, Row(m.Remote, name));
+        await Ui.UntilAsync(() => _started.Count == before + 1, "the editor to start");
+        return m.Edits.Rows.Single(r => r.LocalPath == _started[^1].File);
+    }
+
+    private static Task ShowsAsync(EditRow e, string state) => Ui.UntilAsync(() => e.State.StartsWith(state), $"\"{state}\", not \"{e.State}\"");
+    private static string Cat(string path) => TestServer.Shell($"cat '{path}'");
+    private static void Save(EditRow e, string text) => File.WriteAllText(e.LocalPath, text);
+
+    [Fact]
+    public Task Each_save_in_the_editor_goes_to_the_server() => WithAsync(async (m, _) =>
+    {
+        TestServer.Shell($"printf one > {m.Remote.Path}/a.conf");
+        await m.Remote.RefreshAsync();
+        m.Edits.Pause = TimeSpan.FromMilliseconds(80);
+        // The first time it asks, and remembers the answer.
+        var asked = new List<string>();
+        _dialogs.OnEditor = (file, found, usual, remember) =>
+        {
+            asked.Add($"{file} {usual ?? "none"} {remember}");
+            Assert.Contains(found, e => e.Name == "Notepad");
+            return (Notepad, remember);
+        };
+        await m.EditAsync(m.Remote, Row(m.Remote, "a.conf"));
+        Assert.Equal(["a.conf none True"], asked);
+        await Ui.UntilAsync(() => _started.Count == 1, "the editor");
+        var e = m.Edits.Rows.Single();
+        Assert.Equal((Notepad, e.LocalPath), _started[0]);
+        Assert.Equal("one", File.ReadAllText(e.LocalPath));
+        Assert.StartsWith(m.Profile.EditRoot, e.LocalPath);
+        await ShowsAsync(e, "Open");
+
+        // No question about the file that is already there, not even for the second save.
+        Save(e, "two and more");
+        await ShowsAsync(e, "Saved to the server at");
+        Assert.Equal("two and more", Cat(e.RemotePath));
+        Save(e, "three");
+        await Ui.UntilAsync(() => Cat(e.RemotePath) == "three", "the second save");
+        await ShowsAsync(e, "Saved to the server at");
+        await Task.Delay(400);
+        Assert.Equal(3, m.Transfers.Rows.Count);   // Nothing is sent when nothing was saved.
+        Assert.False(e.CanSend);
+
+        // The same file again opens the same copy. "Edit with" asks, and forgets when told so.
+        await m.EditAsync(m.Remote, Row(m.Remote, "a.conf"), choose: true);
+        Assert.Equal(["a.conf none True", $"a.conf {Notepad} False"], asked);
+        Assert.Equal(e.LocalPath, _started[1].File);
+        Assert.Equal(e, m.Edits.Rows.Single());
+        m.Edits.OpenAgain(e);
+        Assert.Equal(3, _started.Count);
+
+        m.Edits.Stop(e);
+        Assert.Empty(m.Edits.Rows);
+        Assert.False(Directory.Exists(Path.GetDirectoryName(e.LocalPath)));
+        Assert.Empty(_dialogs.Said);
+    });
+
+    [Fact]
+    public Task A_save_over_someone_elses_change_asks() => WithAsync(async (m, _) =>
+    {
+        TestServer.Shell($"printf one > {m.Remote.Path}/a.conf");
+        var e = await OpenAsync(m, "a.conf");
+        TestServer.Shell($"printf 'by another' > {e.RemotePath}");
+        int asked = 0;
+        _dialogs.OnConflict = _ => { asked++; return new(ConflictAction.Skip); };
+        Save(e, "mine");
+        await ShowsAsync(e, "Not saved to the server");
+        Assert.True(e.IsProblem && e.CanSend);
+        await Task.Delay(400);
+        Assert.Equal(1, asked);   // Not once a second.
+        Assert.Equal("by another", Cat(e.RemotePath));
+
+        // "Keep both" leaves the other one alone, now and with the next save.
+        _dialogs.OnConflict = _ => { asked++; return new(ConflictAction.KeepBoth); };
+        m.Edits.SendAgain(e);
+        await ShowsAsync(e, "Saved to the server as \"a (2).conf\"");
+        Assert.Equal("by another|mine", Cat(e.RemotePath) + "|" + Cat(m.Remote.Path + "/a (2).conf"));
+        _dialogs.OnConflict = _ => { asked++; return new(ConflictAction.Overwrite); };
+        Save(e, "mine again");
+        await ShowsAsync(e, "Saved to the server at");
+        Assert.Equal(3, asked);
+        Assert.Equal("mine again", Cat(e.RemotePath));
+        Save(e, "and again");   // Mine since the last save.
+        await Ui.UntilAsync(() => Cat(e.RemotePath) == "and again", "the last save");
+        Assert.Equal(3, asked);
+    });
+
+    [Fact]
+    public Task A_save_that_failed_can_be_started_again_from_the_queue() => WithAsync(async (m, _) =>
+    {
+        TestServer.Shell($"mkdir {m.Remote.Path}/locked; printf one > {m.Remote.Path}/locked/a.conf");
+        await m.Remote.GoAsync(m.Remote.Path + "/locked");
+        var e = await OpenAsync(m, "a.conf");
+        TestServer.Shell($"chmod 555 {m.Remote.Path}; chmod 444 {e.RemotePath}");
+        Save(e, "two");
+        await ShowsAsync(e, "Not saved to the server");
+        Assert.Contains("ermission", e.State);
+        // Leaving now would lose sight of the change, so it warns and tells where the copy is.
+        _dialogs.OnConfirm = _ => false;
+        Assert.False(m.ConfirmLeaving("Quit"));
+        var said = _dialogs.Said.Last();
+        Assert.StartsWith("\"a.conf\" is open in an editor|", said);
+        Assert.Contains(e.LocalPath, said);
+        Assert.EndsWith("|Quit|True", said);
+        TestServer.Shell($"chmod 755 {m.Remote.Path}; chmod 644 {e.RemotePath}");
+        m.Transfers.Continue([m.Transfers.Rows[^1]]);
+        await ShowsAsync(e, "Saved to the server at");
+        Assert.False(e.IsProblem);
+        Assert.Equal("two", Cat(e.RemotePath));
+        Assert.False(m.ConfirmLeaving("Quit"));
+        Assert.EndsWith("What you save in the editor from now on stays on this PC.|Quit|False", _dialogs.Said.Last());
+    });
+
+    [Fact]
+    public Task The_copy_stays_when_the_server_does_not_have_it() => WithAsync(async (m, _) =>
+    {
+        TestServer.Shell($"cd {m.Remote.Path}; printf 1 > sent; printf 1 > unsent; printf 1 > stopped");
+        var sent = await OpenAsync(m, "sent"); var unsent = await OpenAsync(m, "unsent"); var stopped = await OpenAsync(m, "stopped");
+        _dialogs.OnConflict = _ => new(ConflictAction.Skip);
+        TestServer.Shell($"cd {m.Remote.Path}; printf other > unsent; printf other > stopped");
+        Save(unsent, "22"); Save(stopped, "22");
+        await ShowsAsync(unsent, "Not saved"); await ShowsAsync(stopped, "Not saved");
+        _dialogs.OnConfirm = _ => false;
+        m.Edits.Stop(stopped);
+        Assert.Contains(stopped, m.Edits.Rows);
+        _dialogs.OnConfirm = _ => true;
+        m.Edits.Stop(stopped);
+        Assert.DoesNotContain(stopped, m.Edits.Rows);
+        await m.DisconnectAsync();
+        Assert.Empty(m.Edits.Rows);
+        Assert.False(File.Exists(sent.LocalPath));
+        Assert.Equal("2222", File.ReadAllText(unsent.LocalPath) + File.ReadAllText(stopped.LocalPath));
+    });
+
+    [Fact]
+    public Task A_link_is_followed_and_stays_a_link() => WithAsync(async (m, _) =>
+    {
+        TestServer.Shell($"cd {m.Remote.Path}; mkdir real; printf one > real/file; ln -s real/file link; ln -s real folder; ln -s nowhere broken");
+        var e = await OpenAsync(m, "link");
+        Assert.EndsWith("/real/file", e.RemotePath);
+        Save(e, "two");
+        await ShowsAsync(e, "Saved to the server at");
+        Assert.Equal("two real/file", TestServer.Shell($"cd {m.Remote.Path}; echo $(cat real/file) $(readlink link)"));
+        await m.EditAsync(m.Remote, Row(m.Remote, "folder"));
+        await m.EditAsync(m.Remote, Row(m.Remote, "broken"));
+        await m.EditAsync(m.Remote, Row(m.Remote, "real"));   // A folder is not for editing.
+        await m.EditAsync(m.Remote, Row(m.Remote, ".."));
+        Assert.Equal(2, _dialogs.Errors.Count);
+        Assert.Contains("not a regular file", _dialogs.Errors[0]);
+        Assert.Single(_started);
+    });
+
+    [Fact]
+    public Task Opens_only_what_can_be_edited() => WithAsync(async (m, _) =>
+    {
+        TestServer.Shell($"cd {m.Remote.Path}; dd if=/dev/zero of=large bs=1M count=21 2>/dev/null; printf 1 > secret; chmod 000 secret; printf 1 > other");
+        File.WriteAllText(Path.Combine(m.Local.Path, "here.txt"), "1");
+        await m.Local.RefreshAsync(); await m.Remote.RefreshAsync();
+        // A program that is gone is asked for again.
+        m.Profile.SaveState(new() { Editor = @"C:\gone\editor.exe", Width = 1234 });
+        _dialogs.OnEditor = (_, _, usual, _) => { Assert.Equal(@"C:\gone\editor.exe", usual); return null; };
+        await m.EditAsync(m.Local, Row(m.Local, "here.txt"));
+        await m.EditAsync(m.Remote, Row(m.Remote, "other"));
+        Assert.Empty(_started);
+        _dialogs.OnEditor = (_, _, _, _) => (Notepad, true);
+        await m.EditAsync(m.Local, Row(m.Local, "here.txt"));
+        Assert.Equal([(Notepad, Path.Combine(m.Local.Path, "here.txt"))], _started);
+        Assert.Equal((Notepad, 1234), (m.Profile.LoadState().Editor, m.Profile.LoadState().Width));
+
+        _dialogs.OnConfirm = t => { Assert.Equal("\"large\" has 21.0 MB", t.Replace(',', '.')); return false; };
+        await m.EditAsync(m.Remote, Row(m.Remote, "large"));
+        Assert.Single(_dialogs.Said);
+        Assert.Empty(m.Edits.Rows);
+        Assert.Empty(m.Transfers.Rows);
+
+        await m.EditAsync(m.Remote, Row(m.Remote, "secret"));
+        var e = m.Edits.Rows.Single();
+        await ShowsAsync(e, "Not opened: ");
+        Assert.False(e.IsHere || e.CanSend);
+        m.Edits.OpenAgain(e);
+        Assert.Single(_started);
+        m.Edits.Stop(e);
+        Assert.Empty(m.Edits.Rows);
+        Assert.Empty(Directory.GetDirectories(m.Profile.EditRoot));
+    });
+
+    [Fact]
+    public Task Compare_marks_what_differs_on_both_sides() => WithAsync(async (m, _) =>
+    {
+        foreach (var n in new[] { "same", "mine", "size" }) File.WriteAllText(Path.Combine(m.Local.Path, n), n);
+        await m.Local.RefreshAsync();
+        m.Transfer(m.Local, [.. m.Local.Rows]);
+        await IdleAsync(m);
+        TestServer.Shell($"cd {m.Remote.Path}; rm mine; printf longer > size; printf 1 > theirs");
+        await m.Remote.RefreshAsync();
+        IReadOnlyCollection<string> here = [], there = [];
+        m.Local.SelectRequested += (n, keep) => here = n; m.Remote.SelectRequested += (n, keep) => there = n;
+        m.Compare();
+        Assert.Equal(["mine", "size"], here.Order());
+        Assert.Equal(["size", "theirs"], there.Order());
+        Assert.Empty(_dialogs.Errors);
+        TestServer.Shell($"cd {m.Remote.Path}; rm size theirs"); File.Delete(Path.Combine(m.Local.Path, "size")); File.Delete(Path.Combine(m.Local.Path, "mine"));
+        await m.Local.RefreshAsync(); await m.Remote.RefreshAsync();
+        m.Compare();
+        Assert.Empty(here); Assert.Empty(there);
+        Assert.StartsWith("No differences", Assert.Single(_dialogs.Errors));
+    });
+
+    private SyncModel Sync(MainModel m) { m.Synchronise(); return _dialogs.Synchronised[^1]; }
+    private static string[] Told(SyncModel s) => [.. s.Rows.Select(r => $"{r.Path}: {r.Action}{(r.IsTicked ? "" : ", not ticked")}")];
+
+    [Fact]
+    public Task Makes_the_server_like_this_PC() => WithAsync(async (m, _) =>
+    {
+        Directory.CreateDirectory(Path.Combine(m.Local.Path, "sub"));
+        File.WriteAllText(Path.Combine(m.Local.Path, "new"), "new"); File.WriteAllText(Path.Combine(m.Local.Path, "sub", "newer"), "newer");
+        TestServer.Shell($"cd {m.Remote.Path}; mkdir sub old; printf 1 > sub/newer; touch -d '2020-01-01 00:00:00' sub/newer; printf 1 > old/x; printf 1 > gone; ln -s gone link");
+        await m.Local.RefreshAsync(); await m.Remote.RefreshAsync();
+        var s = Sync(m);
+        Assert.False(s.CanRun);
+        await s.CompareAsync();
+        Assert.Equal(["link: Leave alone, not ticked", "new: Upload", "sub/newer: Upload"], Told(s));
+        s.Subfolders = false;   // The list no longer fits.
+        Assert.Empty(s.Rows);
+        Assert.False(s.CanRun || await s.RunAsync());
+        await s.CompareAsync();
+        Assert.Equal(["link: Leave alone, not ticked", "new: Upload"], Told(s));
+        (s.Subfolders, s.Delete) = (true, true);
+        await s.CompareAsync();
+        Assert.Equal(["gone: Delete on the server", "link: Leave alone, not ticked", "new: Upload", "old: Delete on the server", "sub/newer: Upload"], Told(s));
+        Assert.Equal("5 differences. Ticked: 2 to upload, 2 to delete on the server.", s.Status);
+        Assert.True(s.AllTicked);
+        s.Tick(s.Rows, false);
+        Assert.False(s.CanRun);
+        Assert.False(s.Rows[1].IsTicked);
+        s.Tick(s.Rows, true);
+        Assert.False(s.Rows[1].IsTicked);   // What is left alone cannot be ticked.
+        s.Rows[0].IsTicked = false;
+        Assert.Null(s.AllTicked);
+
+        // Deleting asks once more. After "no" nothing at all happened.
+        _dialogs.OnConfirm = t => { Assert.Equal("Delete \"old\"?", t); return false; };
+        Assert.False(await s.RunAsync());
+        Assert.Empty(m.Transfers.Rows);
+        Assert.Equal("gone link old sub", TestServer.Shell($"echo $(ls {m.Remote.Path})"));
+        _dialogs.OnConfirm = _ => true;
+        Assert.True(await s.RunAsync());
+        await IdleAsync(m);
+        Assert.Equal("gone link new sub newer", TestServer.Shell($"echo $(ls {m.Remote.Path}) $(cat {m.Remote.Path}/sub/newer)"));
+        Assert.Contains("cannot be undone", _dialogs.Said.Last());
+        Assert.Empty(_dialogs.Errors);
+        Assert.DoesNotContain(m.Remote.Rows, r => r.Name == "old");
+    });
+
+    [Fact]
+    public Task Makes_this_PC_like_the_server() => WithAsync(async (m, remover) =>
+    {
+        File.WriteAllText(Path.Combine(m.Local.Path, "extra"), "1"); File.WriteAllText(Path.Combine(m.Local.Path, "kept"), "1");
+        TestServer.Shell($"cd {m.Remote.Path}; printf server > down");
+        await m.Local.RefreshAsync(); await m.Remote.RefreshAsync();
+        var s = Sync(m);
+        (s.Direction, s.Delete) = (SyncDirection.ToThisPc, true);
+        await s.CompareAsync();
+        Assert.Equal(["down: Download", "extra: Delete on this PC", "kept: Delete on this PC"], Told(s));
+        // It changed after the comparison, so it is not deleted, and the user hears of it.
+        File.WriteAllText(Path.Combine(m.Local.Path, "kept"), "changed");
+        _dialogs.OnConfirm = _ => true;
+        Assert.True(await s.RunAsync());
+        await IdleAsync(m);
+        Assert.Contains("Recycle Bin", _dialogs.Said.Single());
+        Assert.Equal([Path.Combine(m.Local.Path, "extra")], remover.Removed);
+        Assert.Contains("changed since the comparison", Assert.Single(_dialogs.Errors));
+        Assert.Equal("server", File.ReadAllText(Path.Combine(m.Local.Path, "down")));
+
+        // Both ways never deletes.
+        s.Direction = SyncDirection.Both;
+        Assert.False(s.Delete || s.CanDelete);
+        s.Delete = true;
+        Assert.False(s.Delete);
+        await s.CompareAsync();
+        Assert.Equal(["kept: Upload"], Told(s));
+    });
+
+    [Fact]
+    public Task A_comparison_that_fails_or_is_stopped_offers_nothing() => WithAsync(async (m, _) =>
+    {
+        TestServer.Shell($"mkdir {m.Remote.Path}/a; printf 1 > {m.Remote.Path}/b");
+        await m.Remote.RefreshAsync();
+        var s = Sync(m);
+        var running = s.CompareAsync();
+        Assert.True(s.IsBusy);
+        s.Stop();
+        await running;
+        Assert.Equal("The comparison was stopped.", s.Status);
+        Assert.False(s.IsCompared || s.IsBusy || s.CanRun);
+        TestServer.Shell($"rm -r {m.Remote.Path}");
+        await s.CompareAsync();
+        Assert.NotNull(s.Problem);
+        Assert.Empty(s.Rows);
+        await m.DisconnectAsync();
+        m.Synchronise();
+        m.Compare();
+        Assert.Single(_dialogs.Synchronised);   // Nothing to compare with.
+    });
+}

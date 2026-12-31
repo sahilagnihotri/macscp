@@ -1,3 +1,4 @@
+using MacSCP.Core.Editing;
 using MacSCP.Core.Files;
 using MacSCP.Core.Sftp;
 using MacSCP.Core.Sites;
@@ -13,6 +14,12 @@ public interface IDialogs : IHostKeyPrompter, IConflictResolver
     /// <param name="problem">Why a text cannot be used, or null when it can.</param>
     string? AskText(string title, string label, string initial, string action, Func<string, string?> problem);
     (string Secret, bool Save)? AskSecret(Site site, string? reason, bool canSave);
+    /// <summary>Which program edits files. Null when the user would rather not.</summary>
+    /// <param name="usual">What was remembered before.</param>
+    /// <param name="remember">Whether the box to remember the answer is ticked at first.</param>
+    (string Program, bool Remember)? AskEditor(string file, IReadOnlyList<Editor> found, string? usual, bool remember);
+    /// <summary>Shows the window that compares and synchronises.</summary>
+    void Synchronise(SyncModel model);
     void Error(string title, string text);
     /// <summary>Shows the properties and returns new permissions, or null when nothing should change.</summary>
     int? Properties(FileProperties properties);

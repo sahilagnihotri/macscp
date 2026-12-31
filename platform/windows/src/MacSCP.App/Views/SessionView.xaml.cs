@@ -50,6 +50,10 @@ public partial class SessionView : UserControl
         Command closeTab = new("Close tab", null, Key.W, ModifierKeys.Control, () => true, () => host.CloseTabAsync(this));
         Command refresh = new("Refresh", "\uE72C", Key.R, ModifierKeys.Control, () => Pane.HasSource, async () => await Pane.RefreshAsync());
         Command copy = new("Copy", null, Key.F5, 0, Both, () => { _model.Transfer(Pane, View.Chosen); return Task.CompletedTask; });
+        Command edit = new("Edit", "\uE70F", Key.F4, 0, () => Folder() && View.Current is { IsParent: false, Entry.IsDirectory: false } && !(Pane.Side == Side.Remote && _model.IsLost), () => _model.EditAsync(Pane, View.Current!));
+        Command editWith = edit with { Label = "Edit with...", Modifiers = ModifierKeys.Shift, Run = () => _model.EditAsync(Pane, View.Current!, choose: true) };
+        Command compare = new("Compare", "\uE8A9", Key.F2, ModifierKeys.Shift, () => _model.CanCompare, () => { _model.Compare(); return Task.CompletedTask; });
+        Command synchronise = new("Synchronise", "\uE895", Key.S, ModifierKeys.Control, () => _model.CanCompare, () => { _model.Synchronise(); return Task.CompletedTask; });
         Command upload = new("Upload", "\uE898", Key.None, 0, () => LocalView.Chosen.Count > 0 && _model.Local.IsInFolder && _model.Remote.IsInFolder && !_model.IsLost, () => { _model.Transfer(_model.Local, LocalView.Chosen); return Task.CompletedTask; });
         Command download = new("Download", "\uE896", Key.None, 0, () => RemoteView.Chosen.Count > 0 && _model.Local.IsInFolder && !_model.IsLost, () => { _model.Transfer(_model.Remote, RemoteView.Chosen); return Task.CompletedTask; });
         Command move = new("Move", null, Key.F6, 0, Both, () => { _model.Transfer(Pane, View.Chosen, move: true); return Task.CompletedTask; });
@@ -66,7 +70,7 @@ public partial class SessionView : UserControl
 
         _commands =
         [
-            login, disconnect, closeTab, refresh, copy, move, rename, folder, delete, properties, hidden, quit,
+            login, disconnect, closeTab, refresh, edit, editWith, compare, synchronise, copy, move, rename, folder, delete, properties, hidden, quit,
             delete with { Key = Key.Delete }, properties with { Key = Key.Enter, Modifiers = ModifierKeys.Alt },
             new("Next tab", null, Key.Tab, ModifierKeys.Control, () => true, () => { host.Step(1); return Task.CompletedTask; }),
             new("Previous tab", null, Key.Tab, ModifierKeys.Control | ModifierKeys.Shift, () => true, () => { host.Step(-1); return Task.CompletedTask; }),
@@ -87,16 +91,16 @@ public partial class SessionView : UserControl
                 new Command("Sort", null, Key.F3 + i, ModifierKeys.Control, () => true, () => { Pane.Sort(c); return Task.CompletedTask; })),
         ];
 
-        foreach (var group in new Command[][] { [login, disconnect], [refresh], [upload, download], [folder, rename, properties, delete], [hidden] })
+        foreach (var group in new Command[][] { [login, disconnect], [refresh], [upload, download], [edit, folder, rename, properties, delete], [compare, synchronise], [hidden] })
         {
             if (Toolbar.Children.Count > 0) Toolbar.Children.Add(new Separator { Style = (Style)FindResource("Gap") });
             foreach (var c in group) Toolbar.Children.Add(Button(c, c.Label, c.Glyph, "Tool"));
         }
         foreach (var c in new[] { pause, resume, cancel, clear }) QueueButtons.Children.Add(Button(c, c.Label, c.Glyph, "Queue", new Thickness(7, 3, 7, 3)));
-        foreach (var c in new[] { rename, copy, move, folder, delete, properties, quit }) Keys.Children.Add(Button(c, $"{c.Shortcut} {c.Label}", null, "Key", new Thickness(4, 3, 4, 3)));
+        foreach (var c in new[] { rename, edit, copy, move, folder, delete, properties, quit }) Keys.Children.Add(Button(c, $"{c.Shortcut} {c.Label}", null, "Key", new Thickness(4, 3, 4, 3)));
 
-        LocalView.List.ContextMenu = Menu(upload, move, null, folder, rename, delete, properties, null, refresh);
-        RemoteView.List.ContextMenu = Menu(download, move, null, folder, rename, delete, properties, null, refresh);
+        LocalView.List.ContextMenu = Menu(edit, editWith, null, upload, move, null, folder, rename, delete, properties, null, refresh);
+        RemoteView.List.ContextMenu = Menu(edit, editWith, null, download, move, null, folder, rename, delete, properties, null, refresh);
         this.Jobs.ContextMenu = Menu(pause, resume, cancel, null, clear);
         this.Jobs.KeyDown += (_, e) => { if (e.Key == Key.Delete) { _model.Transfers.Cancel(Picked); e.Handled = true; } };
 
@@ -169,7 +173,7 @@ public partial class SessionView : UserControl
     {
         bool inList = LocalView.List.IsKeyboardFocusWithin || RemoteView.List.IsKeyboardFocusWithin;
         // Keys that mean something else in a text box, on a button or in the queue act only on the file lists.
-        bool everywhere = key is >= Key.F1 and <= Key.F12 || modifiers.HasFlag(ModifierKeys.Control) && key is Key.N or Key.R or Key.Q or Key.L or Key.D or Key.W or Key.Tab || modifiers == (ModifierKeys.Control | ModifierKeys.Alt);
+        bool everywhere = key is >= Key.F1 and <= Key.F12 || modifiers.HasFlag(ModifierKeys.Control) && key is Key.N or Key.R or Key.Q or Key.S or Key.L or Key.D or Key.W or Key.Tab || modifiers == (ModifierKeys.Control | ModifierKeys.Alt);
         if (!inList && !(key == Key.Tab && modifiers == 0 && Jobs.IsKeyboardFocusWithin) && !(everywhere && Keyboard.FocusedElement is not TextBox)) return false;
         var command = _commands.FirstOrDefault(c => c.Key == key && c.Modifiers == modifiers);
         if (command is null) return false;
@@ -187,6 +191,12 @@ public partial class SessionView : UserControl
         if (_host.Current == this) RemoteView.FocusList();
         return true;
     }
+
+    private void OnEditState(object? s, System.Windows.Data.DataTransferEventArgs e) => ((TextBlock)s!).Announce();
+    private static EditRow Edited(object sender) => (EditRow)((FrameworkElement)sender).DataContext;
+    private void OnEditAgain(object s, RoutedEventArgs e) => _model.Edits.OpenAgain(Edited(s));
+    private void OnEditSend(object s, RoutedEventArgs e) => _model.Edits.SendAgain(Edited(s));
+    private void OnEditStop(object s, RoutedEventArgs e) => _model.Edits.Stop(Edited(s));
 
     private void OnJobsSize(object s, SizeChangedEventArgs e)
     {
