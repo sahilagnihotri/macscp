@@ -91,3 +91,14 @@ public static class Expect
         return e;
     }
 }
+
+internal static class Junction
+{
+    /// <summary>Links to folders need no special rights as a junction, unlike symbolic links.</summary>
+    public static void Create(string link, string target)
+    {
+        using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", ["/c", "mklink", "/J", link, target]) { RedirectStandardOutput = true })!;
+        p.StandardOutput.ReadToEnd(); p.WaitForExit();
+        Assert.Equal(0, p.ExitCode);
+    }
+}

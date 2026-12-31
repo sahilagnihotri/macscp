@@ -177,7 +177,7 @@ public sealed class MainModel : Observable
         if (rows.Count == 0 || !from.IsInFolder || !to.IsInFolder || Transfers.Queue is not { } queue) return false;
         folder ??= to.Path;
         // A question may follow, and a folder that is still loading can show up behind it. So everything is read now.
-        var (source, target, here, real) = (from.Source!, to.Source!, from.Path, from.RealPath);
+        var (source, target, here, listed) = (from.Source!, to.Source!, from.Path, from.ListedFolder);
         if (move && !_dialogs.Confirm(Ask("Move", rows), $"{(rows.Count == 1 ? "It goes" : "They go")} to {folder}. Each original is deleted once its copy is complete.", "Move")) return false;
         // Two of these would be one file here, and the second would replace the first.
         var twice = from.Side == Side.Remote ? rows.GroupBy(r => r.Name, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).ToList() : [];
@@ -191,7 +191,7 @@ public sealed class MainModel : Observable
             string original = source.Join(here, r.Name), copy = target.Join(folder, r.Name);
             return from.Side == Side.Local ? new TransferRequest(TransferDirection.Upload, original, copy, r.Entry.IsDirectory, move)
                                            : new TransferRequest(TransferDirection.Download, copy, original, r.Entry.IsDirectory, move);
-        }), move && from.Side == Side.Remote ? real : null);   // A move deletes, so only from the folder the list shows.
+        }), move || from.Side == Side.Local ? listed : null);   // What is deleted or sent out must come from the folder the list shows.
         return true;
     }
 

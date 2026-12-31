@@ -78,7 +78,7 @@ M=[
 ('changes in a swapped folder','App/Models/MainModel.cs','if (source is RemoteSource && await source.RealFolderAsync(path) != folder)','if (false)','*MainTests'),
 ('rename in a swapped folder','App/Models/MainModel.cs','await EnsureSameAsync(source, path, folder); await source.RenameAsync','await source.RenameAsync','*MainTests'),
 ('new folder in a swapped folder','App/Models/MainModel.cs','await EnsureSameAsync(source, path, folder); await source.MakeDirectoryAsync','await source.MakeDirectoryAsync','*MainTests'),
-('move from a swapped folder','App/Models/MainModel.cs','move && from.Side == Side.Remote ? real : null','null','*MainTests'),
+('move from a swapped folder','App/Models/MainModel.cs','move || from.Side == Side.Local ? listed : null','null','*MainTests'),
 ('rights of a swapped link changed','App/Models/MainModel.cs','found?.Kind != t.Entry.Kind','false','*MainTests'),
 ('picked file not guarded',R,'if (around is null && NeedsRealFolder(job)) hooks','if (false) hooks','*QueueTests'),
 ('opened file not checked','Sftp/SftpSession.Transfer.cs','if (folder is not null && !NativeFile.IsIn(input, local, folder)) throw','if (false) throw','*TransferTests'),

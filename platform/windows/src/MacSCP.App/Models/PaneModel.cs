@@ -35,9 +35,11 @@ public sealed partial class PaneModel(Side side) : Observable
     public IFileSource? Source { get; private set; }
     public string Title { get; private set => Set(ref field, value); } = side == Side.Local ? "This PC" : "Not connected";
     public string Path { get; private set { if (Set(ref field, value)) Raise(nameof(PathText)); } } = "";
-    /// <summary>The path as shown and typed. The list of drives has no path of its own.</summary>
     /// <summary>Where the rows were read, without links on the way. The same as Path on this PC.</summary>
     public string RealPath { get; private set; } = "";
+    /// <summary>What transfers compare the folder with when they start. Null when it cannot be told, as for the list of drives.</summary>
+    public string? ListedFolder { get; private set; }
+    /// <summary>The path as shown and typed. The list of drives has no path of its own.</summary>
     public string PathText => Side == Side.Local && _loaded && Path == LocalSource.Drives ? "Drives" : Path;
     public IReadOnlyList<Row> Rows { get; private set => Set(ref field, value); } = [];
     public string? Error { get; set => Set(ref field, value); }
@@ -154,6 +156,13 @@ public sealed partial class PaneModel(Side side) : Observable
         {
             // On a server the list is read from where the folder really is, and commands work there too, so a link put in its place later is not followed.
             var real = source is RemoteSource ? await source.RealFolderAsync(path, mine.Token) : path;
+            string? listed = real;
+            if (source is not RemoteSource)
+            {
+                // Some drives cannot tell. Then the transfer looks for itself when it starts.
+                try { listed = path == LocalSource.Drives ? null : await source.RealFolderAsync(path, mine.Token); }
+                catch (MacScpException) { listed = null; }
+            }
             var (entries, hidden) = await source.ListCountingAsync(real, mine.Token);
             if (_loading != mine) return false;   // The user went somewhere else meanwhile.
             if (remember && _loaded && path != Path)
@@ -163,7 +172,7 @@ public sealed partial class PaneModel(Side side) : Observable
             }
             bool drives = !_loaded;
             (_entries, _unsafeNames, _loaded, Error) = (entries, hidden, true, null);
-            (Path, RealPath) = (path, real);
+            (Path, RealPath, ListedFolder) = (path, real, listed);
             if (drives) Raise(nameof(PathText));
             var names = select ?? [.. Selected.Select(r => r.Name)];
             Selected = [];

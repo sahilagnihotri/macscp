@@ -204,6 +204,37 @@ public sealed class MainTests(TestServer server) : IClassFixture<TestServer>
         if (!what.StartsWith("move")) Assert.Contains("no longer the one the list shows", Assert.Single(_dialogs.Errors));
     });
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task Nothing_is_sent_from_a_folder_of_this_PC_that_was_swapped_since_it_was_listed(bool move) => WithAsync(async (m, _) =>
+    {
+        var root = m.Local.Path;
+        foreach (var d in new[] { "open", "private" }) { Directory.CreateDirectory(Path.Combine(root, d)); File.WriteAllText(Path.Combine(root, d, "f"), d); }
+        await m.Local.GoAsync(Path.Combine(root, "open"));
+        var row = Row(m.Local, "f");
+        void Swap() { Directory.Move(Path.Combine(root, "open"), Path.Combine(root, "old")); Junction.Create(Path.Combine(root, "open"), Path.Combine(root, "private")); }
+        _dialogs.OnConfirm = _ => { Swap(); return true; };
+        if (!move) Swap();
+        Assert.True(m.Transfer(m.Local, [row], move: move));
+        await m.Transfers.Queue!.WaitUntilIdleAsync();
+        Assert.Equal(TransferState.Failed, Assert.Single(m.Transfers.Queue!.Snapshot()).State);
+        Assert.Equal("private", File.ReadAllText(Path.Combine(root, "private", "f")));
+        Assert.Equal("", TestServer.Shell($"ls -A {m.Remote.Path}"));
+    });
+
+    [Fact]
+    public Task Copies_from_a_folder_of_this_PC_that_was_opened_through_a_junction() => WithAsync(async (m, _) =>
+    {
+        var root = m.Local.Path;
+        Directory.CreateDirectory(Path.Combine(root, "real")); File.WriteAllText(Path.Combine(root, "real", "f"), "x");
+        Junction.Create(Path.Combine(root, "way"), Path.Combine(root, "real"));
+        await m.Local.GoAsync(Path.Combine(root, "way"));
+        Assert.True(m.Transfer(m.Local, [Row(m.Local, "f")]));
+        await m.Transfers.Queue!.WaitUntilIdleAsync();
+        Assert.Equal("x", TestServer.Shell($"cat {m.Remote.Path}/f"));
+    });
+
     [Fact]
     public Task Rights_are_not_changed_through_a_link_that_took_the_place_of_a_file() => WithAsync(async (m, _) =>
     {
