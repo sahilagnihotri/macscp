@@ -23,10 +23,6 @@
 
 * W-otp-info: a server can send a round with text and no question, for example a web address to log in with. The library wants an
   answer at once, so the text is only shown together with the next question. Such a login by web address cannot be used.
-* W-otp-saved: when a server says only after the code that the password was wrong, and the user types the right password in the question of
-  the server, a password with "save" ticked is saved as it was typed first. The next login asks again. Not tested.
-* W-otp-sessions: a server with `MaxSessions 1` allows no second session on the shared connection. Transfers then fail with "opens no further
-  session". Not tested.
 * Only tried with the test modules of `shared/test-server/otp`, not with a real Duo, Google Authenticator or Windows OpenSSH server.
 * `otp-server.sh` is in git without the executable bit, because a commit with paths on Windows drops it. On a Mac: `bash otp-server.sh`.
 
@@ -37,3 +33,14 @@
 * A code counts one time, so each test makes its own user in the container. A shared user made runs at the same time disturb each other.
 * On a PC at full load "review: cancel between remove and rename" went unnoticed twice and was noticed when it ran alone. Its test
   depends on timing.
+
+## Follow-ups (2027-01-01)
+
+* W-otp-saved, done (c2c877d). The test failed first: with a server that says only after the code that the password was wrong (user `late`), "wrong"
+  was saved, also over an earlier saved one. Now nothing is saved when the server asked for a password in a question. The right password with a
+  code after it is still saved. What the user typed in the question is not saved, because which one the server accepted is not known.
+* W-otp-sessions, done. With `MaxSessions 1` every transfer failed: "opens no further session". Now the app asks for one more login, and all transfers
+  go one after the other over that connection. It is kept, so later transfers do not ask again. There is no third login: whoever needs one gets
+  "allows only one session for each login". Dragging out during a transfer can meet this. That case is not tested.
+* A server frees a session a moment after it was closed, so a transfer started right then can wait for a retry (two seconds).
+* To change the server while others test: `NAME=other PORT=2224 otp-server.sh start`, with MACSCP_TEST_OTP_CONTAINER and MACSCP_TEST_OTP_PORT for the tests.
