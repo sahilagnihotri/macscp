@@ -199,6 +199,15 @@ public sealed class WindowTests : IDisposable
         return Task.CompletedTask;
     });
 
+    [Theory]
+    [InlineData(null, "Paused at 0%", false)]
+    [InlineData("no connection", "Paused at 0%: no connection", true)]
+    public void A_transfer_that_was_paused_for_a_reason_says_so(string? reason, string state, bool problem)
+    {
+        var row = new TransferRow(new(Guid.NewGuid(), new(TransferDirection.Upload, @"C:\a", "/a")) { State = TransferState.Paused, Reason = reason });
+        Assert.Equal((state, problem), (row.State, row.IsProblem));
+    }
+
     /// <summary>What a screen reader is told to read while an action runs.</summary>
     private static async Task<string> HeardAsync(Window w, Func<Task> action)
     {

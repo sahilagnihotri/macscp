@@ -30,13 +30,13 @@ public sealed class TransferRow(TransferJob job) : Observable
         TransferState.Queued => Job.Attempts > 0 ? "Trying again soon" : "Waiting",
         TransferState.Running => Job.Request.IsDirectory ? "Reading folder" : $"{Math.Floor(Percent):0}%",
         TransferState.WaitingForDecision => "Waiting for your answer",
-        TransferState.Paused => $"Paused at {Math.Floor(Percent):0}%",
+        TransferState.Paused => $"Paused at {Math.Floor(Percent):0}%" + (Job.Reason is { } why ? ": " + why : ""),
         TransferState.Done => Job.Reason is { } note ? "Done, " + note : "Done",
         TransferState.Skipped => "Skipped: " + Job.Reason,
         TransferState.Cancelled => "Cancelled",
         _ => "Failed: " + Job.Reason,
     };
-    public bool IsProblem => Job.State is TransferState.Failed or TransferState.Skipped || Job is { State: TransferState.Done, Reason: not null };
+    public bool IsProblem => Job.State is TransferState.Failed or TransferState.Skipped || Job is { State: TransferState.Done or TransferState.Paused, Reason: not null };
     /// <summary>What screen readers say.</summary>
     public string Spoken => $"{Direction} {Name}, {State}";
     public override string ToString() => Spoken;
