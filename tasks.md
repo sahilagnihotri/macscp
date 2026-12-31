@@ -11,6 +11,7 @@ Paths below platform/windows. Shared files (MainModel.cs, SessionView.xaml*, Dia
 |----|------|-------------|--------|------|
 | N1 | Small fixes (main) | Core/Files, Core/Sites/SshConfigImporter.cs, App/Models/LoginModel.cs, PaneModel.cs, PaneView | verified except W-link-target, which N3.queue does (20075b0) | W-link-target, W-delete-near-root, W-missing |
 | N2 | WinSCP gaps (main) | new App/Models/MainModel.Files.cs, Core/Files | verified (408 Core and 145 App tests, 15 defects noticed) | W-remote-move, W-missing |
+| N2.1 | Rights of a whole tree: special bits never reach files, others cannot write to a folder while it is worked on, ask also when a chosen folder is open to all (from a security review of f16dde8) | Core/Files/FileTree.cs, FileTreeTests, CommandTests, MainModel.PropertiesAsync | in-progress: tested in a copy (15 Core and 19 App tests, 8 defects noticed), waits for the claim on MainModel.cs | none |
 | N3.queue | Queue speed, orphans, mark of the web, kept queue | Core/Transfers, Core/Sftp/SftpSession.Transfer.cs, App/Models/TransfersModel.cs, QueueTests, TransferTests | in-progress | W-queue-speed, W-part-orphans, W-motw, W-queue-kept |
 | N3.login | One time codes, cancel while connecting | Core/Sftp/SftpSession.cs, ConnectionSettings.cs, ConnectionTests, shared/test-server | in-progress | W-otp, W-missing |
 | N3.edits | Copies after a crash, saving from real editors | Core/Editing, App/Models/EditsModel.cs, EditTests, EditSyncTests | in-progress | W-edit-leftovers, W-editor-save |
