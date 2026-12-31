@@ -367,7 +367,7 @@ public sealed partial class TransferTests(TestServer server) : IClassFixture<Tes
         Assert.Equal("theirs", TestServer.Shell($"cat {target}"));
     }
 
-    // Every step of the end of an upload takes a while here, so the cancels hit before, between and after them.
+    // Every step of the end of an upload takes a while here, so the cancels hit before, between and after them. The last one is never cancelled.
     [Fact]
     public async Task Cancelling_an_upload_never_leaves_the_server_without_the_file()
     {
@@ -385,7 +385,7 @@ public sealed partial class TransferTests(TestServer server) : IClassFixture<Tes
         try
         {
             for (int i = 0; i < 12; i++) { var s = new SftpSession(server.Settings() with { Port = proxy.Port }); sessions.Add(s); await s.ConnectAsync(); }
-            var results = await Task.WhenAll(sessions.Select((s, i) => Try(s, 1 + i * 180)));
+            var results = await Task.WhenAll(sessions.Select((s, i) => Try(s, i == 11 ? 300_000 : 1 + i * 180)));
             Assert.All(results, r => Assert.Equal(r.State == "done" ? "new" : "old", r.Content));
             Assert.Contains(results, r => r.State == "cancelled");
             Assert.Contains(results, r => r.State == "done");

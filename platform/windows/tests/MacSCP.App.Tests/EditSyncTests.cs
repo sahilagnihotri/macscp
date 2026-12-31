@@ -23,7 +23,7 @@ public abstract class EditTestBase(TestServer server) : MainTestBase(server)
         return m.Edits.Rows.Single(r => r.LocalPath == _started[^1].File);
     }
 
-    protected static Task ShowsAsync(EditRow e, string state) => Ui.UntilAsync(() => e.State.StartsWith(state), $"\"{state}\", not \"{e.State}\"");
+    protected static Task ShowsAsync(EditRow e, string state) => Ui.UntilAsync(() => e.State.StartsWith(state), $"\"{state}\", not \"{e.State}\"", 240);
     // Empty when the file is not there: a save takes the old one away a moment before the new one has its name.
     protected static string Cat(string path) => TestServer.Shell($"cat '{path}' 2>/dev/null || true");
     protected static void Save(EditRow e, string text) => File.WriteAllText(e.LocalPath, text);

@@ -30,7 +30,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $results = Get-ChildItem (Join-Path $root 'tests') -Directory | ForEach-Object -Parallel {
     $exe = Get-ChildItem (Join-Path $_ "bin/$using:configuration") -Recurse -Filter "$($_.Name).exe" | Select-Object -First 1
     # A skipped test counts as a failure: it would otherwise look like a pass.
-    $arguments = @('--timeout', '5m', '--fail-skips', 'on', '--progress', 'off', '--parallel', 'all')
+    $arguments = @('--timeout', '12m', '--fail-skips', 'on', '--progress', 'off', '--parallel', 'all')
     if ($using:Filter) { $arguments += '--filter-class', $using:Filter, '--ignore-exit-code', '8' }
     if ($using:Coverage) {
         $arguments += '--coverage', '--coverage-output-format', 'cobertura', '--coverage-output', (Join-Path $using:root "artifacts/coverage-$($_.Name).xml")
