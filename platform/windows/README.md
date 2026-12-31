@@ -1,13 +1,16 @@
 # MacSCP for Windows
 
-A native SFTP client with two panes: this PC on the left, one server on the right, the transfers below. The layout and
-the keys follow WinSCP Commander. Written in C# with .NET 11 and WPF. Pre-alpha.
+A native SFTP client with two panes: this PC on the left, one server on the right, the transfers below. Each further
+server gets a tab of its own. The layout and the keys follow WinSCP Commander. Written in C# with .NET 11 and WPF. Pre-alpha.
 
 ## What it can do
 
 - Log in with a password, a private key file (OpenSSH format) or the keys in the Windows SSH agent.
 - Save sites in folders, and import them from an OpenSSH config file.
-- Copy and move files and folders both ways. Two transfers run at a time. They can be paused, continued and
+- Open several servers at once, one in each tab.
+- Edit files of the server in an editor of your choice, such as Visual Studio Code or Notepad.
+- Compare two folders, and synchronise them with everything below.
+- Copy and move files and folders both ways. Two transfers run at a time for each server. They can be paused, continued and
   cancelled, and a broken connection is tried again twice.
 - Continue an interrupted transfer. The bytes collect in a file ending in `.macscp-part`, which gets the real name only
   when everything has arrived.
@@ -23,6 +26,90 @@ What it does to be safe:
 - Deleting a whole folder is refused for top level folders, your home folder and what lies above it.
 - Links are not followed when a folder is copied. They are listed as skipped.
 - A server file whose name Windows cannot hold, such as `a:b` or `CON`, is refused with the reason and never renamed silently.
+- Synchronising changes nothing before you have seen the list of what would happen.
+
+## Tabs
+
+One tab is one server, with its own two panes and its own transfers. Ctrl+N asks for the next server and opens it in a new
+tab, or in the current tab when that has no server yet. The row of tabs shows only when there is more than one.
+
+- Transfers go on in tabs you do not see. The tab says how many are to go, or how many failed.
+- Ctrl+W, the cross or a click with the middle button closes a tab. The last tab stays and only disconnects.
+- When transfers are unfinished or files are open in an editor, the app asks before it closes a tab, disconnects or quits.
+
+Tabs are not opened again at the next start.
+
+## Edit a file of the server
+
+Press F4 on the file. The first time, the app asks which editor to use. It lists those it finds of Visual Studio Code
+(also Insiders), Notepad++, Sublime Text and Notepad, and "Choose a program..." takes any other `.exe`. With "Always use this
+editor" ticked, F4 no longer asks. Shift+F4 asks again, for one file or, with the box ticked, for good.
+
+The file is downloaded and the copy opens in the editor. **Each save goes to the server by itself**, a second or two later, as
+a normal upload in the list of transfers. Above that list is a line for each open file, which says whether the last save
+arrived:
+
+- **Save again** appears when a save did not arrive, and sends the copy once more. The next save in the editor does so too.
+- **Show editor** opens the copy in the editor again. F4 on the same file does the same.
+- **Stop editing** ends it. Later saves stay on this PC.
+
+**When someone else changed the file** since you opened or last saved it, your save does not simply replace it. The app asks:
+replace, keep both (yours arrives under another name), skip or cancel. After skip or cancel your changes are only in the
+copy. A change is noticed by size and time. One within the same second that keeps the size is not.
+
+**The copies** are in `%LOCALAPPDATA%\MacSCP\edit`, each in a folder of its own. When you stop editing, disconnect, close the
+tab or quit, a copy the server has is deleted, so close the file in the editor first. A copy stays when the server does not
+have your last changes, and the app tells you where it is before you leave. It also stays when it is still in use, or when
+the app ends unexpectedly. Copies that stayed are never removed later, so delete them yourself.
+
+Good to know:
+
+- F4 on this PC opens the file itself, not a copy.
+- For a link, the file it leads to is edited and the link stays.
+- Above 20 MB the app asks first, because each save sends the whole file.
+- The file is only ever handed to the editor and never run. The copy is marked as coming from the internet, so some programs
+  ask before they trust it.
+- A save puts a new file in the place of the old one. It keeps the rights, but belongs to the user you logged in as.
+
+## Compare and synchronise folders
+
+**Compare** (Shift+F2) selects in both panes what the other side does not have or has differently. It changes nothing. It looks
+only at the names on screen, and at folders only by name. F5 then copies the selected ones of the active pane.
+
+**Synchronise** (Ctrl+S) works on the two folders on screen:
+
+1. Choose the direction: bring the server up to date, bring this PC up to date, or copy what is newer both ways. Choose
+   also whether to include subfolders.
+2. **Compare** reads both sides and lists each difference, what would happen and why. Nothing has changed yet.
+3. Tick what you want. Space changes the selected lines.
+4. **Synchronise** does what is ticked. The copies go to the list of transfers.
+
+Files are the same when they have the same size and their times differ by two seconds at most. The content is not read.
+
+| Difference | What the list offers |
+|---|---|
+| Only on the side that is copied from | Copy it, ticked. A folder is one line and goes with everything in it |
+| Newer on the side that is copied from | Copy it, ticked |
+| Older there, or the same time and another size | Copy it, not ticked, because it could replace the better file |
+| Both ways, the same time and another size | Nothing. Decide yourself |
+| Links, special files, names that differ only in upper and lower case, a file against a folder | Nothing |
+| Names Windows cannot hold, when copying to this PC | Nothing |
+
+**What it can delete.** Nothing, unless you tick "Delete what the other side does not have". Then what exists only on the side
+that is brought up to date is listed for deletion too, and ticked. A folder is one line and goes with everything in it. The
+app asks once more before it deletes. On this PC things go to the Recycle Bin, on the server they are gone for good. Both ways
+never deletes, because a new file cannot be told from one that was deleted on the other side.
+
+When something changed after the list was made, a copy asks before it replaces the file. A file that changed is not deleted,
+and neither is anything that exists on both sides by then.
+
+Good to know:
+
+- Names that start with a dot are included, even when the panes hide them.
+- When the server is brought up to date with deleting on, a name Windows cannot hold counts as missing on this PC. It is
+  listed for deletion and ticked.
+- A folder that cannot be read is listed and left alone. Unfinished `.macscp-part` files are left out.
+- A server that does not keep the time of an upload makes files look newer there the next time.
 
 ## Keys
 
@@ -38,6 +125,9 @@ What it does to be safe:
 | Ins | Mark the row and go to the next |
 | Ctrl+A | Select all |
 | F2 | Rename |
+| Shift+F2 | Compare the two folders on screen |
+| F4 | Edit in your editor |
+| Shift+F4 | Edit, and choose the editor |
 | F5 | Copy to the other pane |
 | F6 | Move to the other pane |
 | F7 | New folder |
@@ -47,7 +137,10 @@ What it does to be safe:
 | Ctrl+R | Refresh |
 | Ctrl+Alt+H | Show or hide names that start with a dot |
 | Ctrl+F3 to Ctrl+F7 | Sort by name, extension, date, size, rights. Again: the other way round |
-| Ctrl+N | New session. When one is open, the next server gets its own window |
+| Ctrl+S | Synchronise the two folders |
+| Ctrl+N | New session. When one is open, the next server gets its own tab |
+| Ctrl+Tab, Ctrl+Shift+Tab | Next tab, previous tab |
+| Ctrl+W | Close the tab. The last one only disconnects |
 | Ctrl+Shift+D | Disconnect |
 | Ctrl+Q | Go to the transfers. There Del cancels the selected ones, and Tab returns to the files |
 
@@ -58,7 +151,8 @@ While you type in a text box, these keys belong to the text box.
 | What | Where |
 |---|---|
 | Sites | `%APPDATA%\MacSCP\sites.json`, the same format as on the Mac. It never holds a password |
-| Window position, last folder on this PC, hidden files on or off | `%APPDATA%\MacSCP\state.json` |
+| Window position, last folder on this PC, hidden files on or off, your editor | `%APPDATA%\MacSCP\state.json` |
+| Copies of files that are open in an editor | `%LOCALAPPDATA%\MacSCP\edit` |
 | Passwords and passphrases you chose to save | Windows Credential Manager, as `MacSCP/<site id>` |
 | Keys of known servers | `%USERPROFILE%\.ssh\known_hosts`, shared with `ssh`. `%ProgramData%\ssh\ssh_known_hosts` is read too, never written |
 
@@ -67,7 +161,7 @@ sites cannot be changed then.
 
 Two switches:
 
-- `MacSCP.exe --profile FOLDER` keeps sites, settings and known servers in that folder, and passwords under a name of
+- `MacSCP.exe --profile FOLDER` keeps sites, settings, known servers and the copies for the editor in that folder, and passwords under a name of
   their own in Credential Manager. Good for trying things out.
 - `MacSCP.exe --dark` shows the dark colours whatever Windows is set to.
 
@@ -89,7 +183,8 @@ What it does in detail, and what the signature is worth: [installer/README.md](i
 
 ## What it does not do yet
 
-- Several servers in one window. Each gets its own window.
+- Recognise files that were deleted on one side when synchronising both ways. They are copied back.
+- Synchronise by itself when something changes.
 - Drag files from the server to Explorer.
 - Move files to another folder on the same server. Rename only changes the name.
 - Servers that ask for a one time code.
@@ -98,10 +193,11 @@ What it does in detail, and what the signature is worth: [installer/README.md](i
 - Notice a change on the server that happens within the same second and keeps the size, when a transfer is continued.
 - ARM64 builds and automatic updates.
 
-Not planned for the first version: FTP and other protocols, synchronising folders, a text editor, a terminal, scripting.
+Not planned for the first version: FTP and other protocols, a text editor of its own, a terminal, scripting.
 
 Open work is in [TODO.md](../../TODO.md), the reasons behind the design in the
-[design document](../../docs/superpowers/specs/2026-12-31-windows-version-design.md).
+[design document](../../docs/superpowers/specs/2026-12-31-windows-version-design.md) and the one for
+[editing, synchronising and tabs](../../docs/superpowers/specs/2026-12-31-windows-edit-sync-tabs-design.md).
 
 ## Build and run
 
