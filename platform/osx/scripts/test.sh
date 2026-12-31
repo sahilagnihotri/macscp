@@ -3,7 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 scripts/deps/build-deps.sh
-scripts/test/sftp-server.sh status | grep -q macscp-test-sftp || scripts/test/sftp-server.sh start
+SERVER=../../shared/test-server/sftp-server.sh
+"$SERVER" status | grep -q macscp-test-sftp || "$SERVER" start
 swift test --disable-sandbox
 swift test --disable-sandbox -c release
 scripts/test-x86.sh

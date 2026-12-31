@@ -9,7 +9,7 @@ public func testTemporaryDirectory() -> String {
     return d
 }
 
-/// The disposable container from scripts/test/sftp-server.sh. Tests fail, never skip, when it is down.
+/// The disposable container from shared/test-server/sftp-server.sh. Tests fail, never skip, when it is down.
 public enum TestServer {
     public static let host = "127.0.0.1"
     public static let port = 2222
@@ -17,9 +17,10 @@ public enum TestServer {
     public static let password = "testpass"
     public static let passphrase = "testphrase"
     public static let keyDir: String = {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
-        return root.appendingPathComponent("scripts/test/.keys").path
+        // <root>/platform/osx/Tests/TestSupport/TestServer.swift
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<5 { root.deleteLastPathComponent() }
+        return root.appendingPathComponent("shared/test-server/.keys").path
     }()
     public static var plainKey: String { keyDir + "/id_ed25519" }
     public static var passphraseKey: String { keyDir + "/id_ed25519_pass" }

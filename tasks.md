@@ -1,6 +1,17 @@
 # tasks.md
 
-## CURRENT (2026-12-13)
+## CURRENT (2026-12-31) Windows version
+| ID | Goal | Owned paths | Status | TODO |
+|----|------|-------------|--------|------|
+| W1 | Folder split | platform/osx/, shared/ | awaiting-verification (needs a Mac run) | W1-mac-verify |
+| W2 | SFTP session, host keys, transfers | platform/windows/src/MacSCP.Core/Sftp/ | in-progress | |
+| W3 | File sources, transfer queue | platform/windows/src/MacSCP.Core/Files/, Transfers/ | queued | |
+| W4 | Site store, credentials, ssh_config | platform/windows/src/MacSCP.Core/Sites/ | queued | |
+| W5 | WPF app | platform/windows/src/MacSCP.App/ | queued | |
+| W6 | Falsification, coverage, security review | platform/windows/tests/ | queued | |
+| W7 | Signed installer | platform/windows/installer/, platform/windows/scripts/ | queued | |
+
+## 2026-12-13
 | ID | Goal | Owned paths | Status | TODO |
 |----|------|-------------|--------|------|
 | M0.1 | Repo, TODO, tasks, README | repo root | verified | M0 |

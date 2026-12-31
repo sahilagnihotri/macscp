@@ -2,7 +2,7 @@ import Testing
 import Foundation
 import CSSH
 
-/// Real libssh2 round trip against the disposable container (scripts/test/sftp-server.sh start).
+/// Real libssh2 round trip against the disposable container (shared/test-server/sftp-server.sh start).
 /// Fails loudly if the server is not running, so a missing server can never look like a pass.
 @Test func libssh2ListsHomeOverSFTP() throws {
     #expect(String(cString: libssh2_version(0)).hasPrefix("1.11"))
@@ -19,7 +19,7 @@ import CSSH
     let rc = withUnsafePointer(to: &addr) {
         $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
     }
-    try #require(rc == 0, "test server not running: scripts/test/sftp-server.sh start")
+    try #require(rc == 0, "test server not running: shared/test-server/sftp-server.sh start")
 
     let session = try #require(libssh2_session_init_ex(nil, nil, nil, nil))
     defer { libssh2_session_free(session) }

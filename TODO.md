@@ -1,6 +1,13 @@
 # TODO
 
-Last Updated: 2026-12-13. Live version: none (pre-alpha).
+Last Updated: 2026-12-31. Live version: none (pre-alpha).
+
+Paths in older entries are from before the folder split: read `Sources/`, `Tests/`, `Vendor/` and `scripts/` as `platform/osx/...`, and `scripts/test/` as `shared/test-server/`.
+
+## 2026-12-31 Windows version
+Design: docs/superpowers/specs/2026-12-31-windows-version-design.md. Plan: documentation/plans/2026-12-31-windows-version.md.
+- [ ] W1-mac-verify DEFER(W1-mac-verify): the Mac files were moved to platform/osx on a Windows PC. Checked in a Linux container: manifest resolves, all 45 Swift files parse, test key path resolves, scripts pass a syntax check. NOT run: the Mac build and test suite. Run `platform/osx/scripts/test.sh` on the Mac.
+- [ ] W-parity DEFER(W-parity): the core logic exists in Swift and in C#. Add shared test vectors (conflict names, ssh_config, sites.json) read by both suites so they cannot drift.
 
 ## 2026-12-12 Project start
 Design approved (docs/superpowers/specs/2026-12-12-macscp-design.md). Plan: documentation/plans/2026-12-12-macscp-v1.md.

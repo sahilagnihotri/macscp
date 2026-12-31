@@ -5,7 +5,13 @@ DerivedData/
 *.xcodeproj
 .swiftpm/
 .claude/
-Vendor/prefix/
-Vendor/prefix-*/
-Vendor/build/
-scripts/test/.keys/
+platform/osx/Vendor/prefix/
+platform/osx/Vendor/prefix-*/
+platform/osx/Vendor/build/
+shared/test-server/.keys/
+bin/
+obj/
+TestResults/
+platform/windows/artifacts/
+*.pfx
+.vs/

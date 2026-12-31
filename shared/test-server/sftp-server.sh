@@ -2,7 +2,8 @@
 # Disposable OpenSSH/SFTP server for integration tests. Only ever a container, never the host.
 # Usage: sftp-server.sh start|stop|status|reset
 # Listens on 127.0.0.1:$PORT (default 2222). User: tester / password: testpass, or key in $KEYDIR.
-# Self-healing: generates the test key and builds the image when missing.
+# Self-healing: generates the test keys and builds the image when either is missing. Used by both platforms
+# (on Windows run it from Git Bash).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 NAME="macscp-test-sftp"
@@ -22,7 +23,8 @@ ensure_key() {
 }
 
 ensure_image() {
-  if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  # The image holds the public keys, so an image without its local private keys is useless: rebuild it.
+  if [ ! -f "$KEYDIR/id_ed25519" ] || [ ! -f "$KEYDIR/id_ed25519_pass" ] || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
     ensure_key
     local ctx; ctx="$(mktemp -d)"
     cp "$HERE/Dockerfile" "$ctx/"
