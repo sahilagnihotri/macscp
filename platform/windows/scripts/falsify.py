@@ -70,6 +70,7 @@ M=[
 ('buttons not updated on a selection','App/Views/MainWindow.xaml.cs','CommandManager.RequerySuggested += _update = UpdateButtons;','_update = UpdateButtons;','*WindowTests'),
 ('folder not remembered','App/Views/MainWindow.xaml.cs',', LocalFolder = _model.Local.Path','','*WindowTests'),
 ('drop target not shown','App/Themes/Styles.xaml','Property="v:PaneView.IsDropTarget" Value="True"','Property="v:PaneView.IsDropTarget" Value="False"','*WindowTests'),
+('changes in a swapped folder','App/Models/MainModel.cs','if (folder is not null && await source.RealFolderAsync(path) != folder)','if (false)','*MainTests'),
 ('rights of a swapped link changed','App/Models/MainModel.cs','found?.Kind != t.Entry.Kind','false','*MainTests'),
 ('picked file not guarded',R,'if (around is null && NeedsRealFolder(job)) hooks','if (false) hooks','*QueueTests'),
 ('opened file not checked','Sftp/SftpSession.Transfer.cs','if (folder is not null && !NativeFile.IsIn(input, local, folder)) throw','if (false) throw','*TransferTests'),

@@ -26,16 +26,18 @@ if (-not $up) {
 dotnet build (Join-Path $root 'MacSCP.slnx') -c $configuration -v quiet -nologo
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$failed = 0
-foreach ($project in Get-ChildItem (Join-Path $root 'tests') -Directory) {
-    $exe = Get-ChildItem (Join-Path $project "bin/$configuration") -Recurse -Filter "$($project.Name).exe" | Select-Object -First 1
+# Side by side: the end to end test mostly waits (2 s for each action, see OwnDesktop.cs), so it does not slow the others down.
+$results = Get-ChildItem (Join-Path $root 'tests') -Directory | ForEach-Object -Parallel {
+    $exe = Get-ChildItem (Join-Path $_ "bin/$using:configuration") -Recurse -Filter "$($_.Name).exe" | Select-Object -First 1
     # A skipped test counts as a failure: it would otherwise look like a pass.
     $arguments = @('--timeout', '5m', '--fail-skips', 'on', '--progress', 'off', '--parallel', 'all')
-    if ($Filter) { $arguments += '--filter-class', $Filter, '--ignore-exit-code', '8' }
-    if ($Coverage) {
-        $arguments += '--coverage', '--coverage-output-format', 'cobertura', '--coverage-output', (Join-Path $root "artifacts/coverage-$($project.Name).xml")
+    if ($using:Filter) { $arguments += '--filter-class', $using:Filter, '--ignore-exit-code', '8' }
+    if ($using:Coverage) {
+        $arguments += '--coverage', '--coverage-output-format', 'cobertura', '--coverage-output', (Join-Path $using:root "artifacts/coverage-$($_.Name).xml")
     }
-    & $exe.FullName @arguments
-    if ($LASTEXITCODE -ne 0) { $failed = $LASTEXITCODE }
+    $output = & $exe.FullName @arguments 2>&1 | Out-String
+    [pscustomobject]@{ Output = $output; Code = $LASTEXITCODE }
 }
-exit $failed
+$results.Output
+$failed = @($results | Where-Object Code -ne 0)
+exit ($failed.Count -eq 0 ? 0 : $failed[0].Code)

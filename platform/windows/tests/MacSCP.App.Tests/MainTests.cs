@@ -145,6 +145,22 @@ public sealed class MainTests(TestServer server) : IClassFixture<TestServer>
         Assert.Equal("755", TestServer.Shell($"stat -c %a {m.Remote.Path}/renamed"));
     });
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task Nothing_changes_in_a_folder_that_was_swapped_during_the_question(bool delete) => WithAsync(async (m, _) =>
+    {
+        var root = m.Remote.Path;
+        TestServer.Shell($"cd {root} && mkdir open private && touch open/f private/f && chmod 644 private/f");
+        await m.Remote.GoAsync(root + "/open");
+        void Swap() => TestServer.Shell($"cd {root} && mv open old && ln -s private open");
+        _dialogs.OnConfirm = _ => { Swap(); return true; };
+        _dialogs.OnProperties = _ => { Swap(); return Convert.ToInt32("777", 8); };
+        await (delete ? m.DeleteAsync(m.Remote, [Row(m.Remote, "f")]) : m.PropertiesAsync(m.Remote, [Row(m.Remote, "f")]));
+        Assert.Equal("644", TestServer.Shell($"stat -c %a {root}/private/f"));
+        Assert.Contains("no longer the one the list shows", Assert.Single(_dialogs.Errors));
+    });
+
     [Fact]
     public Task Rights_are_not_changed_through_a_link_that_took_the_place_of_a_file() => WithAsync(async (m, _) =>
     {
