@@ -114,6 +114,9 @@ public sealed partial class MainTests(TestServer server) : IClassFixture<TestSer
         Directory.CreateDirectory(L("drop")); File.WriteAllText(L(@"drop\d1"), "1"); File.WriteAllText(L(@"drop\d2"), "2");
         TestServer.Shell($"mkdir {m.Remote.Path}/into");
         Assert.True(m.Upload([L(@"drop\d1"), L("drop")]));
+        Assert.False(m.Upload([L(@"drop\d2")], m.Remote.Path + "/into"));   // Not in the list, so nobody can have dropped it there.
+        Assert.Contains("not in the list", m.Remote.Error);
+        await m.Remote.RefreshAsync();
         Assert.True(m.Upload([L(@"drop\d2")], m.Remote.Path + "/into"));
         Assert.False(m.Upload([@"C:\"]));   // A whole drive has no name to give.
         await IdleAsync(m);

@@ -197,7 +197,7 @@ public sealed class MainModel : Observable
         var to = Other(from);
         rows = [.. rows.Where(r => !r.IsParent)];
         if (rows.Count == 0 || !from.IsInFolder || !to.IsInFolder || Transfers.Queue is not { } queue) return false;
-        var listedTo = Listed(to, folder);
+        if (!IsListed(to, folder, out var listedTo)) return false;
         folder ??= to.Path;
         // A question may follow, and a folder that is still loading can show up behind it. So everything is read now.
         var (source, target, here, listed) = (from.Source!, to.Source!, from.Path, from.ListedFolder);
@@ -218,16 +218,27 @@ public sealed class MainModel : Observable
         return true;
     }
 
-    /// <summary>Files dropped from Explorer.</summary>
-    // Where a folder really was when the list was read. A link in the list may lead anywhere, and the user sees that it is one.
-    private static string? Listed(PaneModel to, string? folder) =>
-        folder is null ? to.ListedFolder
-        : to.ListedFolder is { } listed && to.Rows.FirstOrDefault(r => !r.IsParent && !r.IsLink && to.Source!.Join(to.Path, r.Name) == folder) is { } row ? to.Source!.Join(listed, row.Name) : null;
+    /// <summary>Whether a pane shows a folder that something is dropped on, and where it really was when the list was read.</summary>
+    /// <param name="listed">Null when it is not known, and for a link: that may lead anywhere, and the user sees that it is one.</param>
+    private static bool IsListed(PaneModel to, string? folder, out string? listed)
+    {
+        listed = to.ListedFolder;
+        if (folder is null) return true;
+        var row = to.Rows.FirstOrDefault(r => (r.IsParent ? to.Source!.Parent(to.Path) : to.Source!.Join(to.Path, r.Name)) == folder);
+        if (row is null || folder == LocalSource.Drives)
+        {
+            to.Error = row is null ? "Nothing was copied, because the folder it was dropped on is not in the list any more." : "Nothing was copied. Open a drive first.";
+            return false;
+        }
+        listed = row.IsParent ? to.ListedParent : row.IsLink || listed is null ? null : to.Source!.Join(listed, row.Name);
+        return true;
+    }
 
+    /// <summary>Files dropped from Explorer.</summary>
     public bool Upload(IEnumerable<string> paths, string? folder = null)
     {
         if (Transfers.Queue is not { } queue || !Remote.IsInFolder) return false;
-        var listedTo = Listed(Remote, folder);
+        if (!IsListed(Remote, folder, out var listedTo)) return false;
         var requests = paths.Select(p => new TransferRequest(TransferDirection.Upload, p, PosixPath.Join(folder ?? Remote.Path, Local.Source!.LastComponent(p)), System.IO.Directory.Exists(p), TargetFolder: listedTo))
                             .Where(r => PosixPath.IsSafeName(PosixPath.LastComponent(r.RemotePath)) && !r.RemotePath.EndsWith(":\\")).ToList();
         return requests.Count > 0 && queue.Enqueue(requests).Count > 0;

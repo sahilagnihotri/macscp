@@ -229,6 +229,46 @@ public sealed partial class MainTests
         Assert.Equal("a.conf sub precious", TestServer.Shell($"cd {top}/victim; echo $(ls) $(ls -A sub) $(cat a.conf)"));
     });
 
+    [Theory]
+    [InlineData("work")]
+    [InlineData("door")]   // A link that leads there.
+    public Task A_drop_on_a_link_or_the_way_up_goes_where_that_folder_was(string way) => WithAsync(async (m, _) =>
+    {
+        TestServer.Shell($"cd {m.Remote.Path}; mkdir -p work/sub victim/sub; ln -s work door");
+        File.WriteAllText(Path.Combine(m.Local.Path, "up"), "1"); File.WriteAllText(Path.Combine(m.Local.Path, "in"), "2"); await m.Local.RefreshAsync();
+        var top = m.Remote.Path;
+        await m.Remote.RefreshAsync();
+        m.Transfer(m.Local, [Row(m.Local, "in")], folder: $"{top}/{way}");
+        await m.Remote.GoAsync($"{top}/{way}/sub");
+        m.Transfer(m.Local, [Row(m.Local, "up")], folder: $"{top}/{way}");
+        await IdleAsync(m);
+        Assert.Equal("2 1", TestServer.Shell($"cd {top}/work; echo $(cat in) $(cat up)"));
+        TestServer.Shell($"cd {top}; mv {way} moved; ln -s victim {way}");
+        m.Transfer(m.Local, [Row(m.Local, "up")], folder: $"{top}/{way}");
+        m.Upload([Path.Combine(m.Local.Path, "up")], $"{top}/{way}");
+        await Ui.UntilAsync(() => m.Transfers.Rows.Count == 4 && m.Transfers.Rows.All(r => !r.Job.State.IsActive()), "all to end");
+        Assert.Equal(2, m.Transfers.Rows.Count(r => r.Job.State == TransferState.Failed && r.State.Contains("replaced")));
+        Assert.Equal("sub", TestServer.Shell($"ls {top}/victim"));
+    });
+
+    [Fact]
+    public Task A_drop_on_the_way_up_of_this_PC_goes_where_that_folder_was() => WithAsync(async (m, _) =>
+    {
+        TestServer.Shell($"printf 1 > {m.Remote.Path}/down"); await m.Remote.RefreshAsync();
+        string top = m.Local.Path, work = Path.Combine(top, "work"), victim = Path.Combine(top, "victim");
+        Directory.CreateDirectory(Path.Combine(work, "sub")); Directory.CreateDirectory(Path.Combine(victim, "sub"));
+        await m.Local.GoAsync(Path.Combine(work, "sub"));
+        Directory.Move(work, Path.Combine(top, "moved")); Junction.Create(work, victim);
+        m.Transfer(m.Remote, [Row(m.Remote, "down")], folder: work);
+        await Ui.UntilAsync(() => m.Transfers.Rows.Count == 1 && !m.Transfers.Rows[0].Job.State.IsActive(), "the end");
+        Assert.Contains("replaced", m.Transfers.Rows[0].State);
+        Assert.Equal([Path.Combine(victim, "sub")], Directory.GetFileSystemEntries(victim));
+        // The list of drives is no folder.
+        await m.Local.GoAsync(Path.GetPathRoot(top)!);
+        Assert.False(m.Transfer(m.Remote, [Row(m.Remote, "down")], folder: LocalSource.Drives));
+        Assert.Contains("drive", m.Local.Error);
+    });
+
     [Fact]
     public Task Compare_marks_what_differs_on_both_sides() => WithAsync(async (m, _) =>
     {

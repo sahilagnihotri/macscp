@@ -1,11 +1,11 @@
 """Puts one deliberate defect at a time into a copy of the sources and reports whether the tests notice it.
 
 Usage: python scripts/falsify.py [part of a defect name ...]
-Needs the test container (scripts/test.ps1 starts it). Works in four copies under artifacts/falsify, which are kept
-so the next run builds faster.
+Needs the test container (scripts/test.ps1 starts it). Works in five copies under artifacts/falsify, which are kept
+so the next run builds faster. Which test noticed a defect is remembered there too, and that test is asked first the next time.
 A failure only counts when it happens twice: with several builds at once, a test can also fail because the PC is slow. The real sources are never touched. Exit code 1 when a defect goes unnoticed.
 """
-import os, queue, shutil, subprocess, sys, re
+import json, msvcrt, os, queue, subprocess, sys, re
 from concurrent.futures import ThreadPoolExecutor
 here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 repo, work = os.path.dirname(os.path.dirname(here)), os.path.join(here, 'artifacts', 'falsify')
@@ -155,10 +155,14 @@ M=[
         progress?""","""        progress?""",'*TransferTests'),
 ('target: rights given before the look',T,"""        await EnsureFolderAsync().ConfigureAwait(false);
         // Some""","""        // Some""",'*TransferTests'),
-('target: folder in the list not guarded','App/Models/MainModel.cs','to.Source!.Join(listed, row.Name) : null;','null : null;','*MainTests'),
-('target: link in the list refused','App/Models/MainModel.cs','!r.IsParent && !r.IsLink && to.Source','!r.IsParent && to.Source','*MainTests'),
+('target: folder in the list not guarded','App/Models/MainModel.cs','listed is null ? null : to.Source!.Join(listed, row.Name);','listed is null ? null : null;','*MainTests'),
+('target: link in the list refused','App/Models/MainModel.cs','row.IsLink || listed is null','listed is null','*MainTests'),
+('target: way up not guarded','App/Models/MainModel.cs','row.IsParent ? to.ListedParent','row.IsParent ? null','*MainTests'),
+('target: way up through a link not known','App/Models/PaneModel.cs','parent : await WhereAsync(parent)','parent : null','*MainTests'),
+('target: way up behind a link refused','App/Models/PaneModel.cs','source is RemoteSource && real == path ? parent','source is RemoteSource ? parent','*MainTests'),
+('target: dropped on a folder that is gone','App/Models/MainModel.cs','if (row is null || folder == LocalSource.Drives)','if (row is not null && folder == LocalSource.Drives)','*MainTests'),
 ('target: children not guarded',R,'TargetFolder: into is null ? null : target.Join(into, target.LastComponent(to))','TargetFolder: null','*SyncTests'),
-('target: pane does not say its folder','App/Models/MainModel.cs','var listedTo = Listed(to, folder);','string? listedTo = null;','*MainTests'),
+('target: pane does not say its folder','App/Models/MainModel.cs','if (!IsListed(to, folder, out var listedTo)) return false;','if (!IsListed(to, folder, out var listedTo)) return false; listedTo = null;','*MainTests'),
 ('tabs: question stays behind','App/Views/SessionView.xaml.cs','new Dialogs(host, () => host.Show(this))','new Dialogs(host, () => { })','*ServerWindowTests'),
 ('tabs: closed one stays connected','App/Views/MainWindow.xaml.cs','var ending = view.EndAsync();','var ending = Task.CompletedTask;','*ServerWindowTests'),
 ('tabs: closing does not ask','App/Views/MainWindow.xaml.cs','if (!view.Model.ConfirmLeaving(last ? "Disconnect" : "Close tab") || ','if (','*ServerWindowTests'),
@@ -215,8 +219,13 @@ def copy(a, b):
     data = open(a, 'rb').read()
     if not os.path.exists(b) or open(b, 'rb').read() != data: open(b, 'wb').write(data)
 def failures(tests):
-    r = subprocess.run(tests, capture_output=True, text=True, encoding='utf-8', errors='replace')
-    return set(re.findall(r'^failed MacSCP\.(?:Core|App)\.Tests\.(\S+?)(?:\(| \()', r.stdout, re.M)), r.returncode
+    p = subprocess.Popen(tests, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace')
+    try: out = p.communicate(timeout=120)[0]
+    except subprocess.TimeoutExpired:   # A window that waits for an answer can outlive the time limit of the test program.
+        subprocess.run(['taskkill', '/T', '/F', '/PID', str(p.pid)], capture_output=True)
+        p.communicate()
+        return {'the tests hang'}, -1
+    return set(re.findall(r'^failed MacSCP\.(?:Core|App)\.Tests\.(\S+?)(?:\(| \()', out, re.M)), p.returncode
 def run(m):
     name, file, old, new, flt = m
     slot = slots.get()
@@ -230,18 +239,29 @@ def run(m):
             t = os.path.join(root, 'tests', suite)
             b = subprocess.run(['dotnet', 'build', t, '-v', 'quiet', '-nologo', '-p:TreatWarningsAsErrors=false', '--disable-build-servers'], capture_output=True, text=True)
             if b.returncode: return f'DOES NOT BUILD {name}: ' + ' '.join(re.findall(r'error [^\[]*', b.stdout)[:1])
-            tests = [os.path.join(t, 'bin', 'Debug', 'net11.0-windows', *(['win-x64'] if app else []), suite + '.exe'), '--timeout', '90s', '--progress', 'off', '--parallel', 'all', '--filter-class', flt]
-            failed, code = failures(tests)
-            if failed: failed &= failures(tests)[0]
+            exe = [os.path.join(t, 'bin', 'Debug', 'net11.0-windows', *(['win-x64'] if app else []), suite + '.exe'), '--timeout', '90s', '--progress', 'off', '--parallel', 'all']
+            failed = set()
+            for tests in ([['--filter-method', '*.' + known[name]]] if name in known else []) + [['--filter-class', flt]]:
+                failed, code = failures(exe + ['--stop-on-fail', 'on'] + tests)
+                if failed: failed &= failures(exe + (tests if 'the tests hang' in failed else ['--filter-method', *('*.' + x for x in failed)]))[0]
+                if failed: break
+            if failed and 'the tests hang' not in failed: known[name] = sorted(failed)[0]
         finally: open(p, 'wb').write(original)
         return f'noticed   {name}: {len(failed)} ({", ".join(sorted(failed)[:3])})' if failed else f'NOT NOTICED {name} (exit {code})'
     finally: slots.put(slot)
+os.makedirs(work, exist_ok=True)
+lock = open(os.path.join(work, 'lock'), 'w')
+try: msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+except OSError: sys.exit('Another run is at work in the same copies.')
 only = sys.argv[1:]
+memory = os.path.join(work, 'noticed.json')
+known = json.load(open(memory, encoding='utf-8')) if os.path.exists(memory) else {}
 todo = [m for m in M if not only or any(o in m[0] for o in only)]
 bad = 0
-with ThreadPoolExecutor(4) as ex:
-    list(ex.map(prepare, range(4)))
+with ThreadPoolExecutor(5) as ex:
+    list(ex.map(prepare, range(5)))
     for line in ex.map(run, todo):
         bad += not line.startswith('noticed'); print(line, flush=True)
+with open(memory, 'w', encoding='utf-8') as f: json.dump(known, f, indent=0)
 print(f'{len(todo) - bad} of {len(todo)} defects noticed')
 sys.exit(bad > 0)
