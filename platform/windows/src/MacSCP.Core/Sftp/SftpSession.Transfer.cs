@@ -17,15 +17,16 @@ public sealed partial class SftpSession
     /// interrupted download never looks finished. With <paramref name="resume"/> an existing part file is
     /// continued. A cancelled or failed transfer keeps the part file.
     /// </summary>
+    /// <param name="partId">Goes into the name of the part file. Transfers with another id never continue it.</param>
     /// <param name="overwrite">Without it a file that is there, or appears meanwhile, is left alone and the transfer fails.</param>
-    public async Task DownloadAsync(string remote, string local, bool resume = false, bool overwrite = false, Action<long, long>? progress = null, CancellationToken ct = default)
+    public async Task DownloadAsync(string remote, string local, bool resume = false, bool overwrite = false, string? partId = null, Action<long, long>? progress = null, CancellationToken ct = default)
     {
         WindowsNames.CheckDownload(remote, local);
         var info = await StatAsync(remote, ct).ConfigureAwait(false);
         if (info.Kind != FileKind.File) throw MacScpException.Local($"{remote} is not a regular file");
         if (Directory.Exists(local) || !overwrite && File.Exists(local)) throw MacScpException.AlreadyExists(local);
         long total = info.Size;
-        var part = local + PartSuffix;
+        var part = PartPath(local, partId);
 
         using var source = await RunAsync(remote, async (c, t) => await c.OpenFileAsync(remote, FileAccess.Read, null, t.Token).ConfigureAwait(false), ct).ConfigureAwait(false)
             ?? throw MacScpException.NoSuchFile(remote);
@@ -63,7 +64,7 @@ public sealed partial class SftpSession
     /// replaced only after the whole file arrived. SFTP v3 cannot rename over a file, so it is removed first and
     /// there is a short moment without it.
     /// </summary>
-    public async Task UploadAsync(string local, string remote, bool resume = false, bool overwrite = false, Action<long, long>? progress = null, CancellationToken ct = default)
+    public async Task UploadAsync(string local, string remote, bool resume = false, bool overwrite = false, string? partId = null, Action<long, long>? progress = null, CancellationToken ct = default)
     {
         SafeFileHandle input;
         try { input = File.OpenHandle(local, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, FileOptions.Asynchronous | FileOptions.SequentialScan); }
@@ -72,7 +73,7 @@ public sealed partial class SftpSession
         using var _ = input;
         long total = RandomAccess.GetLength(input);
         var modified = new DateTimeOffset(File.GetLastWriteTimeUtc(input));
-        var part = remote + PartSuffix;
+        var part = PartPath(remote, partId);
 
         // Windows has no mode bits: keep the mode of the file being replaced, otherwise the usual 0644.
         var mode = DefaultMode;

@@ -15,7 +15,22 @@ public sealed class RemoteSource(SftpSession session, string displayName, Func<s
 
     /// <summary>Names that are not one safe path component are left out, so they can never be joined onto a path.</summary>
     public async Task<IReadOnlyList<FileEntry>> ListAsync(string path, CancellationToken ct = default) =>
-        [.. (await Session.ListAsync(path, ct).ConfigureAwait(false)).Where(e => PosixPath.IsSafeName(e.Name))];
+        (await ListCountingAsync(path, ct).ConfigureAwait(false)).Entries;
+
+    public async Task<(IReadOnlyList<FileEntry> Entries, int Hidden)> ListCountingAsync(string path, CancellationToken ct = default)
+    {
+        var all = await Session.ListAsync(path, ct).ConfigureAwait(false);
+        List<FileEntry> safe = [.. all.Where(e => PosixPath.IsSafeName(e.Name))];
+        return (safe, all.Count - safe.Count);
+    }
+
+    public async Task<bool> IsFolderAsync(string path, CancellationToken ct = default)
+    {
+        try { return (await Session.StatAsync(path, ct).ConfigureAwait(false)).IsDirectory; }
+        catch (MacScpException e) when (e.Kind is ErrorKind.NoSuchFile) { return false; }
+    }
+
+    public Task RemoveEmptyFolderAsync(string path, CancellationToken ct = default) => Session.RemoveDirectoryAsync(path, ct);
 
     public Task<FileEntry?> FindAsync(string path, CancellationToken ct = default) => Session.FindAsync(path, ct);
     public Task MakeDirectoryAsync(string path, CancellationToken ct = default) => Session.MakeDirectoryAsync(path, ct);

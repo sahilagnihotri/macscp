@@ -16,6 +16,7 @@ public sealed class TransferQueue : IAsyncDisposable
         public CancellationTokenSource? Stop;
         public TransferState StopAs;          // Paused or Cancelled, once a stop was asked for.
         public DateTime NotBefore;
+        public bool Finishing;               // Its work is done, only the bookkeeping is left.
         public string? Claim;                // The destination file, while the job runs.
     }
 
@@ -24,7 +25,9 @@ public sealed class TransferQueue : IAsyncDisposable
     private readonly IConflictResolver? _resolver;
     private readonly int _maxRetries;
     private readonly TimeSpan _retryDelay;
+    private readonly LocalSource _local;
     private readonly List<Entry> _entries = [];
+    private readonly List<TransferJob> _movedFolders = [];   // Source folders to remove once they are empty.
     private readonly SemaphoreSlim _prompt = new(1, 1);
     private readonly CancellationTokenSource _shutdown = new();
     private readonly List<Task> _workers = [];
@@ -36,9 +39,11 @@ public sealed class TransferQueue : IAsyncDisposable
     /// <summary>State changes the state machine refused. Always zero unless there is a bug.</summary>
     public int RefusedTransitions { get; private set; }
 
+    /// <param name="remover">Deletes local originals after a move.</param>
     public TransferQueue(SessionFactory connect, IConflictResolver? resolver = null, ConflictPolicy policy = ConflictPolicy.Ask,
-                         int maxConcurrent = 2, int maxRetries = 2, TimeSpan? retryDelay = null)
+                         int maxConcurrent = 2, int maxRetries = 2, TimeSpan? retryDelay = null, ILocalRemover? remover = null)
     {
+        _local = new(remover ?? new TransferRunner.NoRemover());
         (_connect, _resolver, _policy, _maxRetries) = (connect, resolver, policy, maxRetries);
         _maxConcurrent = Math.Max(1, maxConcurrent);
         _retryDelay = retryDelay ?? TimeSpan.FromSeconds(2);
@@ -203,13 +208,33 @@ public sealed class TransferQueue : IAsyncDisposable
             try
             {
                 session ??= await _connect(token).ConfigureAwait(false);
-                outcome = await TransferRunner.RunAsync(entry.Job, session, new Hooks(this, entry), token).ConfigureAwait(false);
+                outcome = await TransferRunner.RunAsync(entry.Job, session, _local, new Hooks(this, entry), token).ConfigureAwait(false);
             }
             catch (Exception e) { error = e; }
+            if (outcome is not null && entry.Job.Request.Move) await FinishMoveAsync(entry, outcome, session!).ConfigureAwait(false);
             if (error is not null && session is not null && !token.IsCancellationRequested) { await session.DisposeAsync().ConfigureAwait(false); session = null; }
             Finish(entry, outcome, error);
         }
         if (session is not null) await session.DisposeAsync().ConfigureAwait(false);
+    }
+
+    // The last job of a moved folder removes the folders that are empty now.
+    private async Task FinishMoveAsync(Entry entry, Outcome outcome, SftpSession session)
+    {
+        List<TransferJob> folders;
+        lock (_lock)
+        {
+            entry.Finishing = true;
+            if (outcome is Outcome.Expanded x)
+            {
+                if (!_movedFolders.Exists(f => f.Id == entry.Job.Id)) _movedFolders.Add(entry.Job);
+                if (x.Children.Any(c => c.SkipReason is null)) return;
+            }
+            if (_entries.Exists(e => e.Job.Root == entry.Job.Root && e.Job.State.IsActive() && !e.Finishing)) return;
+            folders = [.. _movedFolders.Where(f => f.Root == entry.Job.Root)];
+        }
+        var gone = await TransferRunner.RemoveEmptiedAsync(folders, session, _local).ConfigureAwait(false);
+        lock (_lock) _movedFolders.RemoveAll(f => gone.Exists(g => g.Id == f.Id));
     }
 
     private void Finish(Entry entry, Outcome? outcome, Exception? error)
@@ -220,14 +245,15 @@ public sealed class TransferQueue : IAsyncDisposable
             entry.Stop.Dispose();
             entry.Stop = null;
             entry.Claim = null;
+            entry.Finishing = false;
             switch (outcome)
             {
-                case Outcome.Done: Move(entry, TransferState.Done, j => j with { BytesDone = j.TotalBytes, BytesPerSecond = 0, Remaining = null }); break;
+                case Outcome.Done d: Move(entry, TransferState.Done, j => j with { Reason = d.Remark, BytesDone = j.TotalBytes, BytesPerSecond = 0, Remaining = null }); break;
                 case Outcome.Skipped s: Move(entry, TransferState.Skipped, j => j with { Reason = s.Reason }); break;
                 case Outcome.CancelledByUser: Move(entry, TransferState.Cancelled); break;
                 case Outcome.Expanded x:
                     foreach (var child in x.Children)
-                        Add(new TransferJob(Guid.NewGuid(), child.Request) { State = child.SkipReason is null ? TransferState.Queued : TransferState.Skipped, Reason = child.SkipReason });
+                        Add(new TransferJob(Guid.NewGuid(), child.Request) { Root = entry.Job.Root, State = child.SkipReason is null ? TransferState.Queued : TransferState.Skipped, Reason = child.SkipReason });
                     Move(entry, TransferState.Done);
                     break;
                 default:

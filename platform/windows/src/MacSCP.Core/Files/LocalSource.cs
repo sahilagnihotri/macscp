@@ -28,7 +28,8 @@ public sealed class LocalSource(ILocalRemover remover, string? home = null) : IF
     public Task<IReadOnlyList<FileEntry>> ListAsync(string path, CancellationToken ct = default) => RunAsync<IReadOnlyList<FileEntry>>(path, () =>
     {
         if (path == Drives)
-            return [.. DriveInfo.GetDrives().Where(d => d.IsReady).Select(d => new FileEntry(d.Name, FileKind.Directory, 0, DateTimeOffset.MinValue))];
+            // Asking a network drive whether it is ready can take half a minute when its server is away. Opening it will tell.
+            return [.. DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Network || d.IsReady).Select(d => new FileEntry(d.Name, FileKind.Directory, 0, DateTimeOffset.MinValue))];
         var result = new List<FileEntry>();
         var options = new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false, ReturnSpecialDirectories = false };
         foreach (var item in new DirectoryInfo(path).EnumerateFileSystemInfos("*", options))
@@ -44,6 +45,14 @@ public sealed class LocalSource(ILocalRemover remover, string? home = null) : IF
         var file = new FileInfo(Checked(path));
         if ((int)file.Attributes == -1) return null;
         return file.Attributes.HasFlag(FileAttributes.Directory) ? Entry(new DirectoryInfo(path)) : Entry(file);
+    }, ct);
+
+    public Task<bool> IsFolderAsync(string path, CancellationToken ct = default) => RunAsync(path, () => path == Drives || Directory.Exists(path), ct);
+
+    public Task RemoveEmptyFolderAsync(string path, CancellationToken ct = default) => RunAsync(path, () =>
+    {
+        Directory.Delete(Checked(path), recursive: false);
+        return true;
     }, ct);
 
     private static FileEntry Entry(FileSystemInfo item)

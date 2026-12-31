@@ -12,10 +12,16 @@ public interface IFileSource
     string LastComponent(string path);
     Task<string> HomeDirectoryAsync(CancellationToken ct = default);
     Task<IReadOnlyList<FileEntry>> ListAsync(string path, CancellationToken ct = default);
+    /// <summary>Like <see cref="ListAsync"/>, and how many entries were left out because their names cannot be used safely.</summary>
+    async Task<(IReadOnlyList<FileEntry> Entries, int Hidden)> ListCountingAsync(string path, CancellationToken ct = default) => (await ListAsync(path, ct).ConfigureAwait(false), 0);
+    /// <summary>Follows links. False when nothing is there or a link leads nowhere.</summary>
+    Task<bool> IsFolderAsync(string path, CancellationToken ct = default);
     /// <summary>Never follows a final link. Null when nothing is there.</summary>
     Task<FileEntry?> FindAsync(string path, CancellationToken ct = default);
     Task MakeDirectoryAsync(string path, CancellationToken ct = default);
     Task RemoveFileAsync(string path, CancellationToken ct = default);
+    /// <summary>Fails when the folder has anything in it.</summary>
+    Task RemoveEmptyFolderAsync(string path, CancellationToken ct = default);
     /// <summary>Deletes a tree without following links. Refuses paths that the delete guard rejects.</summary>
     Task RemoveRecursiveAsync(string path, CancellationToken ct = default);
     /// <summary>Fails with AlreadyExists when the new name is taken. Never overwrites.</summary>

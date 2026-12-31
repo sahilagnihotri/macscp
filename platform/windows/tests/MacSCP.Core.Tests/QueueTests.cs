@@ -197,8 +197,8 @@ public sealed class QueueTests(TestServer server) : IClassFixture<TestServer>
         q.Pause(id);
         await Settle(q);
         Assert.Equal(TransferState.Paused, q.Find(id)!.State);
-        var part = await server.Session.FindAsync(R("big") + Part);
-        Assert.InRange(part!.Size, 4_000_000, 59_999_999);
+        var part = Assert.Single(await server.Session.ListAsync(server.Remote), e => e.Name.StartsWith($"{_id}-big.") && e.Name.EndsWith(Part));
+        Assert.InRange(part.Size, 4_000_000, 59_999_999);
         Assert.False(q.Remove(Guid.NewGuid()));
 
         q.Retry(id);   // only Resume restarts a paused job
@@ -215,16 +215,35 @@ public sealed class QueueTests(TestServer server) : IClassFixture<TestServer>
         Assert.True(q.Remove(id));
     }
 
-    [Fact]
-    public async Task Changed_source_restarts_instead_of_mixing_versions()
+    [Theory]
+    [InlineData(TransferDirection.Upload, true)]
+    [InlineData(TransferDirection.Upload, false)]
+    [InlineData(TransferDirection.Download, true)]
+    [InlineData(TransferDirection.Download, false)]
+    public async Task A_part_of_another_or_changed_file_is_never_continued(TransferDirection direction, bool sameName)
     {
-        File.WriteAllBytes(L("p"), TestServer.Bytes(1_000_000, 1));
-        TestServer.Shell($"head -c 900000 /dev/zero > {R("p")}{Part}; chmod 600 {R("p")}{Part}; touch -d '2020-01-01 00:00:00' {R("p")}{Part}");
-        await using var q = Queue();
-        q.Enqueue(Up(L("p"), R("p")));
+        bool up = direction == TransferDirection.Upload;
+        byte[] one = TestServer.Bytes(40_000_000, 1), two = TestServer.Bytes(40_000_000, 2);
+        async Task Put(string name, byte[] data)
+        {
+            File.WriteAllBytes(L(name), data);
+            if (!sameName) File.SetLastWriteTimeUtc(L(name), new(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));   // Only the path differs.
+            if (!up) { await server.Session.UploadAsync(L(name), R(name), overwrite: true); if (sameName) TestServer.Shell($"touch -d '{(data == one ? "2020-01-01" : "2019-01-01")}' {R(name)}"); }
+        }
+        TransferRequest To(string name) => up ? Up(L(name), R("t")) : Down(R(name), L("t"));
+        await Put("a", one);
+        await using var q = Queue(workers: 1);
+        bool stopped = false;
+        q.Changed += (_, j) => { if (!stopped && j.BytesDone > 4_000_000) { stopped = true; ThreadPool.QueueUserWorkItem(_ => q.Cancel(j.Id)); } };
+        var first = q.Enqueue(To("a"))[0];
         await Settle(q);
-        await server.Session.DownloadAsync(R("p"), L("p-back"));
-        Assert.Equal(File.ReadAllBytes(L("p")), File.ReadAllBytes(L("p-back")));
+        Assert.Equal(TransferState.Cancelled, q.Find(first)!.State);
+        var second = sameName ? "a" : "b";
+        await Put(second, two);
+        q.Enqueue(To(second));
+        await Settle(q);
+        if (up) await server.Session.DownloadAsync(R("t"), L("t"));
+        Assert.True(two.AsSpan().SequenceEqual(File.ReadAllBytes(L("t"))), "the file is a mix");
     }
 
     [Fact]
@@ -335,5 +354,73 @@ public sealed class QueueTests(TestServer server) : IClassFixture<TestServer>
         Assert.Equal("small", File.ReadAllText(L("n (3).txt")));
         Assert.Equal(40_000_000, new FileInfo(L("n (2).txt")).Length);
         Assert.Equal("old", File.ReadAllText(L("n.txt")));
+    }
+
+    /// <summary>Really deletes, but only inside the folder of this test run.</summary>
+    private sealed class OnlyInside(string folder) : ILocalRemover
+    {
+        public void RemoveFile(string path) { Assert.StartsWith(folder + "\\", path); File.Delete(path); }
+        public void RemoveTree(string path) => Assert.Fail("A move must not delete a tree: " + path);
+    }
+
+    private TransferQueue Mover(IConflictResolver? resolver = null) => new(_ => server.ConnectAsync(), resolver, retryDelay: TimeSpan.FromMilliseconds(100), remover: new OnlyInside(server.Local));
+
+    [Theory]
+    [InlineData(TransferDirection.Upload)]
+    [InlineData(TransferDirection.Download)]
+    public async Task Move_deletes_what_arrived_and_the_empty_folders_and_nothing_else(TransferDirection direction)
+    {
+        bool up = direction == TransferDirection.Upload;
+        void Make(string name)
+        {
+            if (up) { Directory.CreateDirectory(L(name) + @"\sub\deep"); foreach (var f in new[] { "1", @"sub\2", @"sub\deep\3" }) File.WriteAllText(Path.Combine(L(name), f), f[^1..]); }
+            else TestServer.Shell($"mkdir -p {R(name)}/sub/deep && cd {R(name)} && printf 1 > 1 && printf 2 > sub/2 && printf 3 > sub/deep/3");
+        }
+        string Left(string name) => up ? !Directory.Exists(L(name)) ? "gone" : string.Join(' ', Directory.EnumerateFileSystemEntries(L(name), "*", SearchOption.AllDirectories).Select(p => Path.GetRelativePath(L(name), p).Replace('\\', '/')).Order(StringComparer.Ordinal))
+            : TestServer.Shell($"[ -d {R(name)} ] && cd {R(name)} && find . -mindepth 1 | sed 's|^./||' | LC_ALL=C sort | xargs || echo gone");
+        TransferRequest Req(string from, string to) => up ? new(direction, L(from), R(to), true, Move: true) : new(direction, L(to), R(from), true, Move: true);
+
+        Make("m");
+        await using var q = Mover();   // Nobody to ask, so a name that is taken is skipped.
+        q.Enqueue(Req("m", "all"));
+        await Settle(q);
+        Assert.Equal("gone", Left("m"));
+        Assert.All(q.Snapshot(), j => Assert.Equal((TransferState.Done, (string?)null), (j.State, j.Reason)));
+        Assert.Equal("3", up ? TestServer.Shell($"cat {R("all")}/sub/deep/3") : File.ReadAllText(L(@"all\sub\deep\3")));
+
+        Make("m");
+        if (up) TestServer.Shell($"rm {R("all")}/1 {R("all")}/sub/deep/3"); else { File.Delete(L(@"all\1")); File.Delete(L(@"all\sub\deep\3")); }
+        q.Enqueue(Req("m", "all"));
+        await Settle(q);
+        Assert.Equal("sub sub/2", Left("m"));   // Skipped, so it and its folder stay. "deep" became empty.
+    }
+
+    [Fact]
+    public async Task Move_keeps_an_original_that_changed_during_the_copy()
+    {
+        File.WriteAllBytes(L("mv"), TestServer.Bytes(20_000_000));
+        await using var q = Mover();
+        bool touched = false;
+        q.Changed += (_, j) => { if (!touched && j.BytesDone > 0) { touched = true; File.SetLastWriteTimeUtc(L("mv"), new(2021, 1, 1, 0, 0, 0, DateTimeKind.Utc)); } };
+        var id = q.Enqueue(new TransferRequest(TransferDirection.Upload, L("mv"), R("mv"), Move: true))[0];
+        await Settle(q);
+        Assert.Equal(TransferState.Done, q.Find(id)!.State);
+        Assert.Contains("original kept", q.Find(id)!.Reason);
+        Assert.True(File.Exists(L("mv")));
+    }
+
+    [Fact]
+    public async Task Hidden_names_are_counted_and_links_to_folders_are_known()
+    {
+        var d = R("h");
+        TestServer.Shell($"mkdir -p {d}/real && cd {d} && ln -s real to-folder && ln -s /nowhere dangling && touch ok \"$(printf 'a\\nb')\"");
+        var source = new RemoteSource(server.Session, "");
+        var (entries, hidden) = await source.ListCountingAsync(d);
+        Assert.Equal((4, 1), (entries.Count, hidden));
+        Assert.True(await source.IsFolderAsync(d + "/to-folder"));
+        Assert.False(await source.IsFolderAsync(d + "/dangling"));
+        Assert.False(await source.IsFolderAsync(d + "/ok"));
+        Assert.Equal((0, true), ((await ((IFileSource)new LocalSource(new PermanentRemover())).ListCountingAsync(server.Local)).Hidden, await new LocalSource(new PermanentRemover()).IsFolderAsync(server.Local)));
+        await Assert.ThrowsAsync<MacScpException>(() => new LocalSource(new PermanentRemover()).RemoveEmptyFolderAsync(L("not-there")));
     }
 }

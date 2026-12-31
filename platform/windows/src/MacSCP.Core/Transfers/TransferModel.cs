@@ -33,13 +33,16 @@ public static class TransferStates
     public static bool IsActive(this TransferState s) => s is TransferState.Queued or TransferState.Running or TransferState.WaitingForDecision;
 }
 
-public sealed record TransferRequest(TransferDirection Direction, string LocalPath, string RemotePath, bool IsDirectory = false);
+/// <param name="Move">Delete the original once it has arrived. An original that was skipped, failed or changed meanwhile is kept.</param>
+public sealed record TransferRequest(TransferDirection Direction, string LocalPath, string RemotePath, bool IsDirectory = false, bool Move = false);
 
 /// <summary>An unchanging picture of one job. The queue publishes a new one for every change.</summary>
 public sealed record TransferJob(Guid Id, TransferRequest Request)
 {
     public TransferState State { get; init; }
-    /// <summary>Why the job was skipped or failed.</summary>
+    /// <summary>The job the user asked for. Everything found inside a folder has the same one.</summary>
+    public Guid Root { get; init; } = Id;
+    /// <summary>Why the job was skipped or failed, or a remark about a finished one.</summary>
     public string? Reason { get; init; }
     public long TotalBytes { get; init; }
     public long BytesDone { get; init; }

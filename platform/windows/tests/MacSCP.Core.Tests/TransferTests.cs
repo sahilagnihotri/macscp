@@ -247,6 +247,7 @@ public sealed partial class TransferTests(TestServer server) : IClassFixture<Tes
         await using var s = new SftpSession(server.Settings() with { Port = proxy.Port, OperationTimeout = TimeSpan.FromSeconds(1) });
         await s.ConnectAsync();
         string remote = R(), local = L(); var data = TestServer.Bytes(20_000_000);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         void Break(long done, long _) { if (done > 1_000_000) { if (freeze) proxy.Freeze(); else proxy.Cut(); } }
         if (upload)
         {
@@ -263,6 +264,22 @@ public sealed partial class TransferTests(TestServer server) : IClassFixture<Tes
             Assert.False(File.Exists(local));
         }
         await Expect.Error(ErrorKind.Ssh, () => s.ListAsync("/"));
+        // The time limit of one request, not the keepalive of the library, which needs 40 seconds.
+        Assert.InRange(clock.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(20));
+    }
+
+    /// <summary>A socket file is a reparse point that anyone may create, unlike a symbolic link.</summary>
+    [Fact]
+    public void A_part_that_is_a_reparse_point_is_not_opened()
+    {
+        var path = Path.Combine(server.Local, Guid.NewGuid().ToString("N")[..6]);
+        File.WriteAllText(path, "x");
+        using (var plain = NativeFile.OpenPart(path)) Assert.NotNull(plain);
+        File.Delete(path);
+        using var socket = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.Unix, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Unspecified);
+        socket.Bind(new System.Net.Sockets.UnixDomainSocketEndPoint(path));
+        Assert.True(new FileInfo(path).Attributes.HasFlag(FileAttributes.ReparsePoint));
+        Assert.Null(NativeFile.OpenPart(path));
     }
 
     [Theory]
@@ -273,12 +290,12 @@ public sealed partial class TransferTests(TestServer server) : IClassFixture<Tes
         string remote = R(), local = L(), source = server.LocalFile("src-" + Guid.NewGuid().ToString("N"), TestServer.Bytes(100_000));
         await PutAsync(remote, [1]);
         if (before) File.WriteAllText(local, "theirs");
-        await Expect.Error(ErrorKind.AlreadyExists, () => server.Session.DownloadAsync(remote, local, progress: (_, _) => { if (!before) File.WriteAllText(local, "theirs"); }));
+        await Expect.Error(ErrorKind.AlreadyExists, () => server.Session.DownloadAsync(remote, local, progress: (_, _) => { Assert.False(before, "bytes were sent for nothing"); File.WriteAllText(local, "theirs"); }));
         Assert.Equal("theirs", File.ReadAllText(local));
 
         var target = R();
         if (before) TestServer.Shell($"printf theirs > {target}");
-        await Expect.Error(ErrorKind.AlreadyExists, () => server.Session.UploadAsync(source, target, progress: (d, _) => { if (!before && d == 0) TestServer.Shell($"printf theirs > {target}"); }));
+        await Expect.Error(ErrorKind.AlreadyExists, () => server.Session.UploadAsync(source, target, progress: (d, _) => { Assert.False(before, "bytes were sent for nothing"); if (d == 0) TestServer.Shell($"printf theirs > {target}"); }));
         Assert.Equal("theirs", TestServer.Shell($"cat {target}"));
     }
 }

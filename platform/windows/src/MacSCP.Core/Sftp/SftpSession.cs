@@ -7,6 +7,8 @@ namespace MacSCP.Core.Sftp;
 public sealed partial class SftpSession(ConnectionSettings settings) : IAsyncDisposable
 {
     public const string PartSuffix = ".macscp-part";
+    /// <summary>Where a transfer to <paramref name="destination"/> collects its bytes.</summary>
+    public static string PartPath(string destination, string? partId = null) => destination + (partId is null ? "" : "." + partId) + PartSuffix;
 
     private SftpClient? _client;
     private string? _acceptedKey;
