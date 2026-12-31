@@ -31,7 +31,8 @@ internal static class Ui
     /// <summary>Runs a whole test on the UI thread, awaits included.</summary>
     public static Task RunAsync(Func<Task> test) => Thread.Value.InvokeAsync(test).Task.Unwrap();
 
-    public static async Task UntilAsync(Func<bool> done, string what, int seconds = 15)
+    /// <summary>The limit is only for a real hang. A PC that is busy with other work can need many times the usual time.</summary>
+    public static async Task UntilAsync(Func<bool> done, string what, int seconds = 60)
     {
         for (var end = DateTime.UtcNow.AddSeconds(seconds); !done(); await Task.Delay(20))
             if (DateTime.UtcNow > end) Assert.Fail("Waited in vain for: " + what);

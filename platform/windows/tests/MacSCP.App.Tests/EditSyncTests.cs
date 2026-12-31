@@ -173,7 +173,7 @@ public sealed class EditSyncTests(TestServer server) : EditTestBase(server), ICl
         m.Transfers.Pause([m.Transfers.Rows[^1]]);
         await ShowsAsync(e, "Not opened: paused");
         m.Transfers.Continue([m.Transfers.Rows[^1]]);
-        await Ui.UntilAsync(() => _started.Count == 2, "the editor", 30);
+        await Ui.UntilAsync(() => _started.Count == 2, "the editor");
         await ShowsAsync(e, "Open.");
         Assert.Equal(300 << 20, new FileInfo(e.LocalPath).Length);
     });
@@ -537,7 +537,7 @@ public sealed class OfflineEditTests(TestServer server) : EditTestBase(server), 
             proxy.Dispose();
             Save(a, "two"); Save(b, "two");
             // The one that was tried fails, and the other one waits.
-            await Ui.UntilAsync(() => a.State.StartsWith("Not saved to the server: ") && b.State.StartsWith("Not saved to the server: "), "both to end", 40);
+            await Ui.UntilAsync(() => a.State.StartsWith("Not saved to the server: ") && b.State.StartsWith("Not saved to the server: "), "both to end", 90);
             Assert.True(a.CanSend && b.CanSend);
             var waits = Assert.Single(m.Edits.Rows, r => r.State.StartsWith("Not saved to the server: paused, "));
             // The next save is a new try, and one save is one try.
@@ -545,7 +545,7 @@ public sealed class OfflineEditTests(TestServer server) : EditTestBase(server), 
             Save(waits, "three!");
             await Ui.UntilAsync(() => job.Job.State.IsActive(), "another try");
             Assert.Equal("Saving to the server", waits.State);
-            await Ui.UntilAsync(() => waits.IsProblem, "the end of that try", 40);
+            await Ui.UntilAsync(() => waits.IsProblem, "the end of that try", 90);
             // The question about leaving counts them as not saved.
             _dialogs.OnConfirm = _ => false;
             Assert.False(m.ConfirmLeaving("Quit"));

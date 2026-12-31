@@ -4,9 +4,6 @@
 | ID | Goal | Owned paths | Status | TODO |
 |----|------|-------------|--------|------|
 | W1 | Folder split | platform/osx/, shared/ | awaiting-verification (needs a Mac run) | W1-mac-verify |
-| D1a | Developer guide for Windows: architecture, files, build system (worker "docs-windows") | platform/windows/ARCHITECTURE.md | in-progress | |
-| D1b | Guides for the repo and the Mac (worker "docs-mac") | docs/ARCHITECTURE.md, platform/osx/ARCHITECTURE.md | in-progress | |
-| W17 | Final gates: open defects, one test that failed once, release run, coverage, installer test (lead) | platform/windows/ except ARCHITECTURE.md | in-progress | |
 
 ## 2026-12-13
 | ID | Goal | Owned paths | Status | TODO |

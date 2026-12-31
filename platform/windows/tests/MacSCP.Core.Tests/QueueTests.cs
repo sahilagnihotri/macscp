@@ -34,13 +34,23 @@ public abstract class QueueTestBase(TestServer server)
 
     protected static async Task Settle(TransferQueue q)
     {
-        await q.WaitUntilIdleAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        // Fails when nothing moves any more, not after a fixed time: on a busy PC a transfer can need minutes.
+        var idle = q.WaitUntilIdleAsync();
+        string last = "";
+        for (var end = DateTime.UtcNow.AddMinutes(8); !idle.IsCompleted;)
+        {
+            string state = string.Join(", ", q.Snapshot().GroupBy(j => j.State).Select(g => $"{g.Key}: {g.Count()}")) + $", {q.Snapshot().Sum(j => j.BytesDone):N0} bytes";
+            Assert.True(state != last && DateTime.UtcNow < end, "The queue does not end. " + state);
+            last = state;
+            await Task.WhenAny(idle, Task.Delay(TimeSpan.FromSeconds(45)));
+        }
+        await idle;
         Assert.Equal(0, q.RefusedTransitions);
     }
 
     protected static async Task Until(Func<bool> condition)
     {
-        for (int i = 0; i < 1000 && !condition(); i++) await Task.Delay(10);
+        for (int i = 0; i < 5000 && !condition(); i++) await Task.Delay(10);
         Assert.True(condition(), "condition not reached");
     }
 
@@ -196,7 +206,7 @@ public sealed class QueueTests(TestServer server) : QueueTestBase(server), IClas
             if (j.State == TransferState.Running && paused.Task.IsCompleted) starts.Enqueue(j.BytesDone);
         };
         id = q.Enqueue(Up(L("big"), R("big")))[0];
-        await paused.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        await paused.Task.WaitAsync(TimeSpan.FromSeconds(90));
         q.Pause(id);
         await Settle(q);
         Assert.Equal(TransferState.Paused, q.Find(id)!.State);
@@ -302,7 +312,7 @@ public sealed class QueueTests(TestServer server) : QueueTestBase(server), IClas
         await Until(() => q.Find(ids[0])!.BytesDone > 0);
         var waiting = q.WaitUntilIdleAsync();
         await q.DisposeAsync();
-        await waiting.WaitAsync(TimeSpan.FromSeconds(5));
+        await waiting.WaitAsync(TimeSpan.FromSeconds(30));
         Assert.Equal(TransferState.Paused, q.Find(ids[0])!.State);
         Assert.Equal(TransferState.Queued, q.Find(ids[1])!.State);
         Assert.Empty(q.Enqueue(Up(L("s"), R("s3"))));

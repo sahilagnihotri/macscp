@@ -186,7 +186,7 @@ internal sealed partial class Driver : IDisposable
 
     public async Task UntilAsync(Func<Task<bool>> done, string what)
     {
-        for (var end = DateTime.UtcNow.AddSeconds(20); ; await Task.Delay(60))
+        for (var end = DateTime.UtcNow.AddSeconds(60); ; await Task.Delay(60))
         {
             try { if (await done()) return; } catch (ElementNotAvailableException) { }   // It was redrawn meanwhile.
             if (_process.HasExited) Assert.Fail($"The app ended ({_process.ExitCode}) while waiting for {what}: {_errors.Result}");
@@ -242,7 +242,7 @@ internal sealed partial class Driver : IDisposable
     public async Task<int> QuitAsync()
     {
         await ClickAsync("KeyQuit");
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         await _process.WaitForExitAsync(limit.Token);
         Assert.Equal("", await _errors);
         return _process.ExitCode;

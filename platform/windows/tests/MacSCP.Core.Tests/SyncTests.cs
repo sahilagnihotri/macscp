@@ -32,7 +32,7 @@ public sealed class SyncTests(TestServer server) : IClassFixture<TestServer>
     {
         await using var q = new TransferQueue(_ => server.ConnectAsync(), null, ConflictPolicy.Ask, 2);
         q.Enqueue(FolderSync.Transfers(items));
-        await q.WaitUntilIdleAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        await q.WaitUntilIdleAsync().WaitAsync(TimeSpan.FromSeconds(90));
         Assert.All(q.Snapshot(), j => Assert.True(j.State == TransferState.Done, $"{j.Name}: {j.State} {j.Reason}"));
     }
 
@@ -71,7 +71,7 @@ public sealed class SyncTests(TestServer server) : IClassFixture<TestServer>
         Here(@"up\deep\x", "x"); Server(There("down/deep/y", "y"));
         await using var q = new TransferQueue(_ => server.ConnectAsync(), null, ConflictPolicy.Ask, 2);
         q.Enqueue(FolderSync.Transfers(await Compare(SyncDirection.Both)));
-        await q.WaitUntilIdleAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        await q.WaitUntilIdleAsync().WaitAsync(TimeSpan.FromSeconds(90));
         string? Around(string name, string top) => q.Snapshot().Single(j => j.Name == name && j.Request.RemotePath.StartsWith($"{R}/{top}", StringComparison.Ordinal)).Request.TargetFolder;
         var here = await Local.RealFolderAsync(L, default);
         Assert.Equal([R, R + "/up", R + "/up/deep"], new[] { "up", "up/deep", "x" }.Select(n => Around(n.Split('/')[^1], "up")));
@@ -90,7 +90,7 @@ public sealed class SyncTests(TestServer server) : IClassFixture<TestServer>
         else { Directory.Move(Path.Combine(L, "in"), Path.Combine(L, "was")); Junction.Create(Path.Combine(L, "in"), Directory.CreateDirectory(Path.Combine(L, "other")).FullName); }
         await using var q = new TransferQueue(_ => server.ConnectAsync(), null, ConflictPolicy.Overwrite, 2);
         q.Enqueue(FolderSync.Transfers(items));
-        await q.WaitUntilIdleAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        await q.WaitUntilIdleAsync().WaitAsync(TimeSpan.FromSeconds(90));
         Assert.All(q.Snapshot(), j => Assert.True(j.State == TransferState.Failed && j.Reason!.Contains("replaced"), $"{j.Name}: {j.State} {j.Reason}"));
         if (direction == SyncDirection.ToServer) Assert.Equal("", TestServer.Shell($"ls -A {R}/other"));
         else Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(L, "other")));
@@ -104,7 +104,7 @@ public sealed class SyncTests(TestServer server) : IClassFixture<TestServer>
         Server(There("f", "changed", 6));
         await using var q = new TransferQueue(_ => server.ConnectAsync(), null, ConflictPolicy.Ask, 2);
         q.Enqueue(FolderSync.Transfers(items));
-        await q.WaitUntilIdleAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        await q.WaitUntilIdleAsync().WaitAsync(TimeSpan.FromSeconds(90));
         Assert.Equal(TransferState.Skipped, Assert.Single(q.Snapshot()).State);
         Assert.Equal("changed", TestServer.Shell($"cat {R}/f"));
     }

@@ -315,8 +315,8 @@ public sealed partial class TransferTests(TestServer server) : IClassFixture<Tes
         await using var s = new SftpSession(server.Settings() with { Port = proxy.Port, OperationTimeout = TimeSpan.FromSeconds(1) });
         await s.ConnectAsync();
         string remote = R(), local = L(); var data = TestServer.Bytes(20_000_000);
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        void Break(long done, long _) { if (done > 1_000_000) { if (freeze) proxy.Freeze(); else proxy.Cut(); } }
+        var clock = new System.Diagnostics.Stopwatch();   // From the break on. How long the preparation takes says nothing.
+        void Break(long done, long _) { if (done > 1_000_000) { clock.Start(); if (freeze) proxy.Freeze(); else proxy.Cut(); } }
         if (upload)
         {
             File.WriteAllBytes(local, data);
@@ -333,7 +333,7 @@ public sealed partial class TransferTests(TestServer server) : IClassFixture<Tes
         }
         await Expect.Error(ErrorKind.Ssh, () => s.ListAsync("/"));
         // The time limit of one request, not the keepalive of the library, which needs 40 seconds.
-        Assert.InRange(clock.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(20));
+        Assert.InRange(clock.Elapsed, TimeSpan.FromTicks(1), TimeSpan.FromSeconds(20));
     }
 
     /// <summary>A socket file is a reparse point that anyone may create, unlike a symbolic link.</summary>

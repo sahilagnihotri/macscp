@@ -863,9 +863,9 @@ What each test class covers is in [section 2](#testsmacscpcoretests). How the te
 
 * `TestServer` gives each test class its own folder on the server and on this PC, and removes both. `Shell` runs a command inside the container, for example to change a file behind the back of the app.
 * `CuttableProxy` cuts, freezes or slows down a connection.
-* App tests run inside `Ui.RunAsync`, on one UI thread with the real resources. `Ui.UntilAsync` waits for something to become true. Do not use a fixed delay.
+* App tests run inside `Ui.RunAsync`, on one UI thread with the real resources. `Ui.UntilAsync` waits for something to become true. Do not use a fixed delay. Make limits wide: a PC that is busy with other work needs many times the usual time.
 * The app tests run on a desktop nobody sees, so they do not take the focus. Set `MACSCP_VISIBLE=1` to see the windows.
-* The end to end tests start the real program. `MACSCP_EXE` names another one to test, and `MACSCP_PICTURES` a folder for pictures of the windows. `MACSCP_TEST_PORT` sets another port for the server.
+* The end to end tests start the real program. `MACSCP_EXE` names another one to test, and `MACSCP_PICTURES` a folder for pictures of the windows. Set `MACSCP_VISIBLE=1` too, or the pictures show empty windows. `MACSCP_TEST_PORT` sets another port for the server.
 * A test that uses a dangerous path must use `RecordingRemover` or `OnlyInside`, never the real remover.
 
 ### Checking that the tests notice defects
