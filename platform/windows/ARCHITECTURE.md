@@ -78,7 +78,7 @@ What may depend on what:
 
 ## 2. Files and classes
 
-The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 10 in the app tests, 15 in the Core tests, 1 beside the installer.
+The source has 115 C# files and 10 XAML files: 37 and 10 in the app, 34 in Core, 23 in the app tests, 20 in the Core tests, 1 beside the installer.
 
 ### Project files
 
@@ -164,6 +164,7 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 |---|---|---|
 | `App.xaml` | | The app resources: a colour dictionary and the styles |
 | `App.xaml.cs` | `App` | Start, command line, colours, and the last resort for unexpected errors |
+| `App.Ending.cs` | `App` | Windows or a setup wants to end the app: refuses while something is unfinished, and asks the user |
 
 ### `src/MacSCP.App/Models`
 
@@ -172,6 +173,7 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 | `MainModel.cs` | `MainModel` | One tab: connect, transfer, edit, compare, rename, delete, properties. The class goes on in the files below |
 | `MainModel.Commands.cs` | `MainModel` | New file, move to another folder, select by name, size of folders, bookmarks |
 | `MainModel.Connecting.cs` | `MainModel` | Stops an attempt to connect |
+| `MainModel.Ending.cs` | `MainModel` | Whether the user must be asked before Windows may end the app |
 | `MainModel.Files.cs` | `MainModel` | Copies files from Explorer to the folder of this PC |
 | `MainModel.DragOut.cs` | `MainModel` | Offers chosen files of the server to the program they are dragged to |
 | `Bookmarks.cs` | `Bookmarks` | The remembered folders, one list for each server and user, and one for this PC |
@@ -270,6 +272,8 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 | `DragOutTests.cs` | `DragOutTests`, `DragOutLoginTests` | Dragging from the server: the COM calls of Explorer, the shell of Windows as the target, and the window |
 | `WindowTests.cs` | `WindowTests` | The real window without a server: keys, focus, screen reader, themes |
 | `ServerWindowTests.cs` | `ServerWindowTests` | The real window and dialogs with the test server |
+| `EndingTests.cs` | `EndingTests` | Windows or a setup ends the app, with and without something unfinished |
+| `SlowLink.cs` | `SlowLink` | A slow line to the test server, so that a transfer lasts long enough. The installer test uses it too |
 | `EndToEndTests.cs` | `EndToEndTests`, `EditingEndToEndTests` | The real program, worked from outside |
 
 ### `scripts` and `installer`
@@ -286,6 +290,7 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 | `scripts/icon.ps1` | Draws the icon |
 | `installer/MacSCP.iss` | The Inno Setup script |
 | `installer/HiddenDesktop.cs` | Starts a program on a desktop nobody sees. Used by the installer test |
+| `installer/drive.ps1` | Works the window of an installed MacSCP. Used by the installer test |
 | `installer/README.md` | How a user checks the signature and installs |
 
 ## 3. How the main things work
@@ -522,6 +527,8 @@ flowchart TD
     wait --> order["For each: pause the queue, end the edits, close the session"]
     order --> done["Close"]
 ```
+
+Windows can end the app too: when the user signs out, or when a setup wants to replace the program. `App.OnSessionEnding` then asks `MainModel.MustAsk`. If a transfer is unfinished or a file is open in an editor, it refuses and shows the question of the flow above, so the setup waits and nothing is cut off. It must refuse there and not in `Closing`: once one window has agreed, WPF closes them all and ignores a `Closing` that was cancelled.
 
 * `MainModel.CloseAsync` fixes the order: detach the queue and the list from the window, wait for `TransferQueue.DisposeAsync`, then `EditsModel.End`, then close the session. The edits come after the queue because an upload may still read a copy.
 * `MainWindow.CloseTabAsync` asks the same question for one tab. The last tab is not removed, it only disconnects.
@@ -812,7 +819,7 @@ They find their files by their own place, so you can start them from any folder.
 | `publish.ps1` | The lock files | Deletes the last published folder, publishes, and returns the new folder. `-NoReadyToRun` to compare |
 | `certificate.ps1` | | Returns the thumbprint. Creates a certificate if there is none. `-Export FILE` writes the public part |
 | `installer.ps1` | Inno Setup, Windows SDK | Calls the two above. Empties `artifacts/installer` and fills it again. `-Timestamp` contacts a public service |
-| `test-installer.ps1` | The test server, a debug build of the app tests, Inno Setup | Installs and removes the app. Calls `installer.ps1` when the setup file is missing or older than the sources. `-Setup FILE`, `-SkipEndToEnd`, `-Falsify` |
+| `test-installer.ps1` | The test server, a debug build of the app tests, Inno Setup | Installs and removes the app. Calls `installer.ps1` when the setup file is missing or older than the sources. `-Setup FILE`, `-SkipEndToEnd`, `-Transfer`, `-Falsify`. `MACSCP_TEST_CONTAINER` and `MACSCP_TEST_PORT` name another test server for the upgrade during a transfer |
 | `icon.ps1` | | Draws the icon into the file named with `-Out`. Only when the icon changes: `scripts/icon.ps1 -Out src/MacSCP.App/MacSCP.ico` |
 
 The order for a release is `test.ps1`, `falsify.py`, `installer.ps1`, `test-installer.ps1`. See [Making a release](#making-a-release).
@@ -824,6 +831,7 @@ The order for a release is `test.ps1`, `falsify.py`, `installer.ps1`, `test-inst
 | Part | What it does |
 |---|---|
 | `[Setup]` | Name, `AppId`, target folder, no administrator rights, `x64` only, compression, signing of setup and uninstaller |
+| `[Messages]` | Two texts of our own: the app is still open and may be asking something, and what stays after the removal |
 | `[Tasks]`, `[Icons]` | The start menu entry, and a desktop icon if the user wants one |
 | `[Files]` | `MacSCP.exe` first, then all the rest. If the program still runs, the installation stops before anything old is replaced |
 | `[Run]` | Offers to start the app at the end, but not in a silent installation |
@@ -834,7 +842,7 @@ The order for a release is `test.ps1`, `falsify.py`, `installer.ps1`, `test-inst
 
 **Never change `AppId`.** Windows would treat the next version as another program and not replace the old one.
 
-`test-installer.ps1` installs into a temporary folder and stops when MacSCP is already installed on the PC. It checks the checksums, the signatures, the list of files, the upgrade from an older version and the removal, and runs the two end to end tests against the installed program. With `-Falsify` it builds ten installers, nine of them broken, and checks that each is judged correctly. That needs the files `installer.ps1` left.
+`test-installer.ps1` installs into a temporary folder and stops when MacSCP is already installed on the PC. It checks the checksums, the signatures, the list of files, the upgrade from an older version, the upgrade during a transfer and the removal, and runs the two end to end tests against the installed program. With `-Falsify` it builds eleven installers, ten of them broken, and checks that each is judged correctly. That needs the files `installer.ps1` left.
 
 What the installer does for the user is in [installer/README.md](installer/README.md).
 

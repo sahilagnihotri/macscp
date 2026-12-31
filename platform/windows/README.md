@@ -189,7 +189,8 @@ Two switches:
 ## Installer
 
 `MacSCP-<version>-setup.exe` installs for one user into `%LOCALAPPDATA%\Programs\MacSCP`, without administrator rights and
-with .NET included. Uninstalling keeps your sites, settings and saved passwords.
+with .NET included. Uninstalling keeps your sites, settings and saved passwords. An upgrade during a transfer does not cut it off:
+MacSCP asks you first.
 
 It is signed with a self-signed certificate, so Windows does not know the publisher and SmartScreen can warn about a
 downloaded copy. Choose "More info" and then "Run anyway", after comparing the file with `SHA256SUMS.txt`. The installer
