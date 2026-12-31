@@ -3,6 +3,7 @@
 ## 2026-12-31 Windows version, second round
 - W-remote-move and W-missing: move to another folder on the same side (Shift+F6), new empty file (Shift+F7), select, deselect and invert by name, the size of folders and the rights of everything inside them in the properties, bookmarks for each server (Ctrl+B). Rights never follow a link, and a folder that its owner can no longer open comes after what is in it.
 - Rights for everything inside a folder, found by a security review of f16dde8 (b897c72): files no longer get the special bits of the folder (octal 7000), folders inside keep their own, only the owner can write to a folder while its contents change and the final rights come last, and the app also asks when a chosen folder itself is open to others.
+- W-otp, logins that ask for more than a password (34c5fc7, bc495d7): one time codes, a key followed by a code, several questions. The list and the queue share the connection after such a login, so the user answers once. A test server with PAM is in `shared/test-server/otp`.
 - `scripts/falsify.py` runs the tests that noticed something once more without a defect. Before, a broken test server made every defect look noticed. That happened when a defect followed a link out of its test and changed the rights of the home folder of the test server. The tests wait up to four minutes now, because the PC can be very busy.
 - Files from Explorer can be dropped on the pane of this PC, and Windows copies them with its own window (20075b0).
 - Connecting can be stopped with Esc or a button (20075b0).

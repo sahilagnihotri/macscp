@@ -31,7 +31,10 @@ Design: docs/superpowers/specs/2026-12-31-windows-version-design.md. Plan: docum
 - [ ] W-queue-speed DEFER(W-queue-speed): the work per transfer grows with the length of the queue. Measured: 20,000 transfers cost 7.3 s in total beside the copying. Look up entries by id and keep the finished ones apart.
 - [ ] W-link-target DEFER(W-link-target): overwriting a link on the server replaces the link with a file. Writing to its target would let whoever made the link choose the file, so this stays, but the question should say it.
 - [ ] W-drag-out DEFER(W-drag-out): files of the server cannot be dragged to Explorer. Needs a virtual file data object.
-- [ ] W-otp DEFER(W-otp): servers that ask for a one time code (keyboard interactive with more than a password) cannot be used.
+- [ ] W-otp-info DEFER(W-otp-info): text that a server sends without a question is shown only together with its next question, because Tmds.Ssh wants an answer at once. A login through a web address that the server sends does not work.
+- [ ] W-otp-saved DEFER(W-otp-saved): when a server says only after the code that the password was wrong, and the user types the right one in the question of the server, "save" keeps the first, wrong one. Read in the code, not tested. In progress (login).
+- [ ] W-otp-sessions DEFER(W-otp-sessions): after a login with questions, the list and the queue share one connection. A server with `MaxSessions 1` should then refuse the transfers. Not tested. In progress (login).
+- [ ] W-otp-real DEFER(W-otp-real): logins with one time codes were tried only against the PAM container in shared/test-server/otp, not with a real Duo, Google Authenticator or Windows OpenSSH server.
 - [ ] W-queue-kept DEFER(W-queue-kept): the queue is not kept between runs. Part files stay and are continued when the same transfer is started again.
 - [ ] W-part-orphans DEFER(W-part-orphans): when the source changed, its old part file is not used and not removed.
 - [ ] W-motw DEFER(W-motw): downloads do not get the mark of the web, so SmartScreen does not check programs that were downloaded over SFTP.
