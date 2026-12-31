@@ -58,7 +58,7 @@ public sealed class EditedFile
         _seen = now;
         if (!still || _sending is not null || (now == Sent || now == _failed) && !_again) return null;
         (_sending, _failed, _again) = (now, null, false);
-        return new(TransferDirection.Upload, LocalPath, RemotePath, Replaces: Server);
+        return new(TransferDirection.Upload, LocalPath, RemotePath, Replaces: Server, TargetFolder: PosixPath.Parent(RemotePath));
     }
 
     /// <summary>The upload arrived.</summary>

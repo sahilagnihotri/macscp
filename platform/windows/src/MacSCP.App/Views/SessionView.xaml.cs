@@ -94,7 +94,7 @@ public partial class SessionView : UserControl
         foreach (var group in new Command[][] { [login, disconnect], [refresh], [upload, download], [edit, folder, rename, properties, delete], [compare, synchronise], [hidden] })
         {
             if (Toolbar.Children.Count > 0) Toolbar.Children.Add(new Separator { Style = (Style)FindResource("Gap") });
-            foreach (var c in group) Toolbar.Children.Add(Button(c, c.Label, c.Glyph, "Tool"));
+            foreach (var c in group) Toolbar.Children.Add(Button(c, c == hidden ? null : c.Label, c.Glyph, "Tool"));   // The eye says enough, and so all of them fit in one row.
         }
         foreach (var c in new[] { pause, resume, cancel, clear }) QueueButtons.Children.Add(Button(c, c.Label, c.Glyph, "Queue", new Thickness(7, 3, 7, 3)));
         foreach (var c in new[] { rename, edit, copy, move, folder, delete, properties, quit }) Keys.Children.Add(Button(c, $"{c.Shortcut} {c.Label}", null, "Key", new Thickness(4, 3, 4, 3)));
@@ -131,7 +131,7 @@ public partial class SessionView : UserControl
 
     // ---- commands
 
-    private Button Button(Command c, string text, string? glyph, string place, Thickness? padding = null)
+    private Button Button(Command c, string? text, string? glyph, string place, Thickness? padding = null)
     {
         var b = new Button { Content = text, Tag = glyph, Style = (Style)FindResource("Flat"), ToolTip = c.Shortcut.Length > 0 ? $"{c.Label} ({c.Shortcut})" : c.Label, Focusable = false };
         if (padding is { } p) b.Padding = p;

@@ -133,7 +133,7 @@ public static class FolderSync
         bool up = i.Action == SyncAction.Upload;
         var old = up ? i.There : i.Here;
         // The real local folder comes as "\\?\C:\...". The queue wants plain paths.
-        return (new TransferRequest(up ? TransferDirection.Upload : TransferDirection.Download, Plain(i.LocalPath), i.RemotePath, i.IsDirectory, Replaces: old is { Kind: FileKind.File } ? FileStamp.Of(old) : null), (string?)(up ? i.LocalFolder : i.RemoteFolder));
+        return (new TransferRequest(up ? TransferDirection.Upload : TransferDirection.Download, Plain(i.LocalPath), i.RemotePath, i.IsDirectory, Replaces: old is { Kind: FileKind.File } ? FileStamp.Of(old) : null, TargetFolder: up ? i.RemoteFolder : i.LocalFolder), (string?)(up ? i.LocalFolder : i.RemoteFolder));
     });
 
     private static string Plain(string path) => path.StartsWith(@"\\?\UNC\", StringComparison.Ordinal) ? @"\\" + path[8..] : path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path[4..] : path;

@@ -61,6 +61,8 @@ internal static class TransferRunner
         if (around is null && NeedsRealFolder(job)) hooks.SetSourceFolder(around = await source.RealFolderAsync(source.Parent(from), ct).ConfigureAwait(false));
         var src = await FindSourceFileAsync(source, from, around, ct).ConfigureAwait(false);
 
+        var into = job.Request.TargetFolder;
+        if (!await IsStillInAsync(target, to, into).ConfigureAwait(false)) throw Replaced(to);
         bool overwrite = false;
         if (await target.FindAsync(to, ct).ConfigureAwait(false) is { } existing)
         {
@@ -82,6 +84,7 @@ internal static class TransferRunner
                     break;
             }
             // The question may have been open for hours.
+            if (!await IsStillInAsync(target, to, into).ConfigureAwait(false)) throw Replaced(to);
             src = await FindSourceFileAsync(source, from, around, ct).ConfigureAwait(false);
         }
 
@@ -105,7 +108,7 @@ internal static class TransferRunner
             hooks.Progress(done, total, meter.BytesPerSecond(now), meter.Remaining(Math.Max(0, total - done), now));
         }
         string? remark = null;
-        if (job.Request.Direction == TransferDirection.Upload) remark = await session.UploadAsync(from, to, resume, overwrite, id, Report, around, ct).ConfigureAwait(false);
+        if (job.Request.Direction == TransferDirection.Upload) remark = await session.UploadAsync(from, to, resume, overwrite, id, Report, around, into, ct).ConfigureAwait(false);
         else await session.DownloadAsync(from, to, resume, overwrite, id, Report, ct).ConfigureAwait(false);
         var kept = job.Request.Move ? await RemoveOriginalAsync(source, from, src, around).ConfigureAwait(false) : null;
         return new Outcome.Done(remark is null || kept is null ? remark ?? kept : $"{remark}; {kept}");
@@ -173,6 +176,8 @@ internal static class TransferRunner
             if (await source.FindAsync(from, ct).ConfigureAwait(false) is not { IsDirectory: true }) throw Replaced(from);
         }
 
+        var into = job.Request.TargetFolder;
+        if (!await IsStillInAsync(target, to, into).ConfigureAwait(false)) throw Replaced(to);
         if (await target.FindAsync(to, ct).ConfigureAwait(false) is { } existing)
         {
             if (!existing.IsDirectory) throw MacScpException.AlreadyExists(to);
@@ -187,7 +192,7 @@ internal static class TransferRunner
         foreach (var child in found.OrderBy(c => c.Name, StringComparer.Ordinal))
         {
             string s = source.Join(from, child.Name), d = target.Join(to, child.Name);
-            var request = new TransferRequest(job.Request.Direction, upload ? s : d, upload ? d : s, child.IsDirectory, job.Request.Move);
+            var request = new TransferRequest(job.Request.Direction, upload ? s : d, upload ? d : s, child.IsDirectory, job.Request.Move, TargetFolder: into is null ? null : target.Join(into, target.LastComponent(to)));
             children.Add(new(request, child.Kind switch
             {
                 FileKind.Symlink => "link, not followed",

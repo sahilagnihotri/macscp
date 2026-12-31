@@ -66,6 +66,37 @@ public sealed class SyncTests(TestServer server) : IClassFixture<TestServer>
     }
 
     [Fact]
+    public async Task What_is_inside_a_copied_folder_stays_inside_it()
+    {
+        Here(@"up\deep\x", "x"); Server(There("down/deep/y", "y"));
+        await using var q = new TransferQueue(_ => server.ConnectAsync(), null, ConflictPolicy.Ask, 2);
+        q.Enqueue(FolderSync.Transfers(await Compare(SyncDirection.Both)));
+        await q.WaitUntilIdleAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        string? Around(string name, string top) => q.Snapshot().Single(j => j.Name == name && j.Request.RemotePath.StartsWith($"{R}/{top}", StringComparison.Ordinal)).Request.TargetFolder;
+        var here = await Local.RealFolderAsync(L, default);
+        Assert.Equal([R, R + "/up", R + "/up/deep"], new[] { "up", "up/deep", "x" }.Select(n => Around(n.Split('/')[^1], "up")));
+        Assert.Equal([here, here + @"\down", here + @"\down\deep"], new[] { "down", "deep", "y" }.Select(n => Around(n, "down")));
+    }
+
+    [Theory]
+    [InlineData(SyncDirection.ToServer)]
+    [InlineData(SyncDirection.ToThisPc)]
+    public async Task Nothing_is_written_when_the_folder_became_a_link_since_the_comparison(SyncDirection direction)
+    {
+        Here(@"in\f", "mine", 5); Here(@"in\folder\x", "x"); Server(There("in/f", "yours", 9), There("in/tree/x", "x"));
+        var items = await Compare(direction);
+        Assert.Equal(2, items.Count(i => i.Action != SyncAction.Nothing));
+        if (direction == SyncDirection.ToServer) Server("mv in was", "mkdir other", "ln -s other in");
+        else { Directory.Move(Path.Combine(L, "in"), Path.Combine(L, "was")); Junction.Create(Path.Combine(L, "in"), Directory.CreateDirectory(Path.Combine(L, "other")).FullName); }
+        await using var q = new TransferQueue(_ => server.ConnectAsync(), null, ConflictPolicy.Overwrite, 2);
+        q.Enqueue(FolderSync.Transfers(items));
+        await q.WaitUntilIdleAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.All(q.Snapshot(), j => Assert.True(j.State == TransferState.Failed && j.Reason!.Contains("replaced"), $"{j.Name}: {j.State} {j.Reason}"));
+        if (direction == SyncDirection.ToServer) Assert.Equal("", TestServer.Shell($"ls -A {R}/other"));
+        else Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(L, "other")));
+    }
+
+    [Fact]
     public async Task A_file_changed_since_the_comparison_is_not_replaced()
     {
         Here("f", "mine", 5); Server(There("f", "a"));

@@ -56,7 +56,7 @@ public sealed class EditFolderTests : IDisposable
         Assert.Null(f.Check());
         Save(f, "two and more");   // The editor was still writing.
         Assert.Null(f.Check());
-        Assert.Equal(new TransferRequest(TransferDirection.Upload, f.LocalPath, "/srv/a.txt", Replaces: FileStamp.Of(_entry)), f.Check());
+        Assert.Equal(new TransferRequest(TransferDirection.Upload, f.LocalPath, "/srv/a.txt", Replaces: FileStamp.Of(_entry), TargetFolder: "/srv"), f.Check());
         Assert.True(f.IsSending);
         Assert.Null(f.Check());
         var there = new FileStamp(12, DateTimeOffset.UnixEpoch);

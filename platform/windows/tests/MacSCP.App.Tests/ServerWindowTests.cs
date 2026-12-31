@@ -35,7 +35,10 @@ public sealed class ServerWindowTests(TestServer server) : IClassFixture<TestSer
         throw new TimeoutException("Held up by: " + said);
     }
 
-    private static void Click(Window w, string id) => WindowTests.All<Button>(w).Single(b => AutomationProperties.GetAutomationId(b) == id).RaiseEvent(new(ButtonBase.ClickEvent));
+    /// <summary>An event that is raised does not close a dialog through its Cancel button, so that one closes the window, which is the same.</summary>
+    private static void Click(Window w, string id) { if (id == "AnswerCancel") w.Close(); else Press(w, id); }
+
+    private static void Press(Window w, string id) => WindowTests.All<Button>(w).Single(b => AutomationProperties.GetAutomationId(b) == id).RaiseEvent(new(ButtonBase.ClickEvent));
 
     [Fact]
     public Task Asks_for_a_missing_password_and_takes_files_that_are_dropped() => WindowTests.WithAsync(New("profile"), async (w, list, _) =>
@@ -84,14 +87,7 @@ public sealed class ServerWindowTests(TestServer server) : IClassFixture<TestSer
 
         // A second server gets a second tab, and the first one stays connected.
         Assert.Equal(Visibility.Collapsed, w.Tabs.Visibility);
-        var pressing = w.Dispatcher.InvokeAsync(() => w.Current.Press(Key.N, ModifierKeys.Control));
-        LoginWindow? login = null;
-        await Ui.UntilAsync(() => (login = Application.Current.Windows.OfType<LoginWindow>().SingleOrDefault(l => l.IsLoaded)) is not null, "the login window");
-        var model = (LoginModel)login!.DataContext;
-        (model.Host, model.Port, model.Username, model.RemoteDirectory) = (TestServer.Host, TestServer.Port.ToString(), TestServer.User, server.Remote);
-        WindowTests.All<PasswordBox>(login).Single().Password = TestServer.Password;
-        Click(login, "Login");
-        Assert.True(await EndAsync(pressing.Task));
+        Assert.True(await EndAsync(await LoginAsync(w, TestServer.Port)));
         var first = w.Sessions[0];
         var second = w.Sessions[1];   // The key was trusted once, so nobody asks again.
         await Ui.UntilAsync(() => second.Model.Remote.Rows.Any(r => r.Name == "into"), "the second session");
@@ -106,7 +102,6 @@ public sealed class ServerWindowTests(TestServer server) : IClassFixture<TestSer
         m.Transfer(m.Local, [m.Local.Rows.Single(r => r.Name == "behind.txt")]);
         var conflict = await DialogAsync("is already there");
         Assert.Equal(first, w.Current);
-        // Closing a tab with work left asks first.
         conflict.Close();
         await Ui.UntilAsync(() => !m.Transfers.IsUnfinished, "the end of the question");
 
@@ -160,6 +155,164 @@ public sealed class ServerWindowTests(TestServer server) : IClassFixture<TestSer
         // A selection counts more than the cursor.
         list.SelectedItem = pane.Rows.Single(r => r.Name == "b.txt");
         Assert.Equal(["b.txt"], w.Current.LocalView.Chosen.Select(r => r.Name));
+    });
+
+    private async Task ConnectAsync(MainWindow w, string files)
+    {
+        var connecting = w.Dispatcher.InvokeAsync(() => w.Current.Model.ConnectAsync(Site(files), TestServer.Password, false)).Task.Unwrap();
+        Click(await DialogAsync("SHA256:"), "AnswerTrustonce");
+        Assert.True(await EndAsync(connecting));
+        await Ui.UntilAsync(() => w.Current.Model.Remote.IsInFolder && w.Current.Model.Local.Path == files, "both folders");
+    }
+
+    /// <summary>Fills in the login window that Ctrl+N opens.</summary>
+    private async Task<Task<bool>> LoginAsync(MainWindow w, int port)
+    {
+        var pressing = w.Dispatcher.InvokeAsync(() => w.Current.Press(Key.N, ModifierKeys.Control));
+        LoginWindow? login = null;
+        await Ui.UntilAsync(() => (login = Application.Current.Windows.OfType<LoginWindow>().SingleOrDefault(l => l.IsLoaded)) is not null, "the login window");
+        var model = (LoginModel)login!.DataContext;
+        (model.Host, model.Port, model.Username, model.RemoteDirectory) = (TestServer.Host, port.ToString(), TestServer.User, server.Remote);
+        WindowTests.All<PasswordBox>(login).Single().Password = TestServer.Password;
+        Click(login, "Login");
+        return pressing.Task;
+    }
+
+    [Fact]
+    public Task Closing_a_tab_or_the_window_with_work_left_asks_first() => WindowTests.WithAsync(New("leaving"), async (w, _, _) =>
+    {
+        var files = New("leaving-files");
+        using (var big = File.Create(Path.Combine(files, "big.bin"))) big.SetLength(300 << 20);
+        await ConnectAsync(w, files);
+        var first = w.Current;
+        var m = first.Model;
+        Assert.True(await EndAsync(await LoginAsync(w, TestServer.Port)));
+        await Ui.UntilAsync(() => w.Sessions.Count == 2 && w.Current != first && w.Current.Model.Remote.IsInFolder, "the second tab");
+        await Ui.UntilAsync(() => m.Local.Rows.Any(r => r.Name == "big.bin"), "the big file");
+        Assert.True(m.Transfer(m.Local, [m.Local.Rows.Single(r => r.Name == "big.bin")]));
+        await Ui.UntilAsync(() => m.Transfers.Rows.Count == 1, "the transfer");
+        m.Transfers.Pause(m.Transfers.Rows);
+        await Ui.UntilAsync(() => m.Transfers.Rows.Single().Job.State == Core.Transfers.TransferState.Paused, "the pause");
+
+        async Task AskedAsync(Action close, string button)
+        {
+            var closing = w.Dispatcher.InvokeAsync(() => { close(); return true; });
+            Click(await DialogAsync("Transfers are not finished"), button);
+            Assert.True(await EndAsync(closing.Task));
+        }
+        // From the other tab: the question is about the whole window.
+        await AskedAsync(w.Close, "AnswerCancel");
+        Assert.True(w.IsVisible);
+        Assert.Equal(2, w.Sessions.Count);
+        w.Current.Press(Key.Tab, ModifierKeys.Control);
+        Assert.Equal(first, w.Current);
+        await AskedAsync(() => w.Current.Press(Key.W, ModifierKeys.Control), "AnswerCancel");
+        Assert.Equal(2, w.Sessions.Count);
+        Assert.True(m.IsConnected);
+        await AskedAsync(() => w.Current.Press(Key.W, ModifierKeys.Control), "AnswerClosetab");
+        await Ui.UntilAsync(() => !m.IsConnected, "the closed session to end");
+        Assert.Single(w.Sessions);
+        Assert.True(w.Current.Model.IsConnected);
+    });
+
+    [Fact]
+    public Task A_login_that_fails_leaves_no_tab_behind() => WindowTests.WithAsync(New("failing"), async (w, _, _) =>
+    {
+        await ConnectAsync(w, New("failing-files"));
+        var first = w.Current;
+        var pressing = await LoginAsync(w, 1);   // Nobody listens there.
+        await Ui.UntilAsync(() => w.Sessions.Count == 2, "the new tab");
+        await Ui.UntilAsync(() => Application.Current.Windows.OfType<Window>().Any(x => x is not MainWindow && x.IsLoaded), "the message");
+        Application.Current.Windows.OfType<Window>().Single(x => x is not MainWindow && x.IsLoaded).Close();
+        await EndAsync(pressing);
+        await Ui.UntilAsync(() => w.Sessions.Count == 1, "the new tab to go");
+        Assert.Equal((first, Visibility.Visible, Visibility.Collapsed), (w.Current, first.Visibility, w.Tabs.Visibility));
+        Assert.True(first.Model.IsConnected);
+    });
+
+    [Fact]
+    public Task Asks_for_the_editor_and_for_the_end_of_an_edit() => WindowTests.WithAsync(New("editor"), async (w, _, _) =>
+    {
+        TestServer.Shell($"echo b > {server.Remote}/edit-me.txt");
+        await ConnectAsync(w, New("editor-files"));
+        var m = w.Current.Model;
+        await Ui.UntilAsync(() => m.Remote.Rows.Any(r => r.Name == "edit-me.txt"), "the file");
+        var there = (ListView)w.Current.RemoteView.FindName("List");
+        there.SelectedItem = m.Remote.Rows.Single(r => r.Name == "edit-me.txt");
+        w.Current.RemoteView.FocusList();
+        // Sorts the file and ends. It stands in for an editor.
+        var program = Path.Combine(Environment.SystemDirectory, "sort.exe");
+        var profile = new Profile(Path.Combine(server.Local, "editor"));
+        profile.SaveState(profile.LoadState() with { Editor = program });
+
+        async Task<Window> AskedAsync(Action<ListBox, CheckBox> answer, string button)
+        {
+            var pressing = w.Dispatcher.InvokeAsync(() => w.Current.Press(Key.F4, ModifierKeys.Shift));
+            var ask = await DialogAsync("Which editor for \"edit-me.txt\"?");
+            answer(WindowTests.All<ListBox>(ask).Single(), WindowTests.All<CheckBox>(ask).Single());
+            Click(ask, button);
+            Assert.True(await EndAsync(pressing.Task));
+            return ask;
+        }
+        await AskedAsync((list, _) =>
+        {
+            Assert.Equal(program, ((ListBoxItem)list.SelectedItem).Tag);   // The usual one is offered first.
+            Assert.Contains(list.Items.Cast<ListBoxItem>(), i => ((string)i.Tag).EndsWith("notepad.exe", StringComparison.OrdinalIgnoreCase));
+        }, "AnswerCancel");
+        Assert.Empty(m.Edits.Rows);
+        await AskedAsync((_, _) => { }, "AnswerEdit");
+        await Ui.UntilAsync(() => m.Edits.Rows.Count == 1 && m.Edits.Rows[0].IsHere, "the copy");
+        Assert.Equal(program, profile.LoadState().Editor);
+
+        var closing = w.Dispatcher.InvokeAsync(() => w.Current.Press(Key.W, ModifierKeys.Control));
+        Click(await DialogAsync("\"edit-me.txt\" is open in an editor"), "AnswerCancel");
+        Assert.True(await EndAsync(closing.Task));
+        Assert.True(m.IsConnected);
+        m.Edits.Stop(m.Edits.Rows[0]);
+        Assert.Empty(m.Edits.Rows);
+    });
+
+    [Fact]
+    public Task Ticks_rows_in_the_window_that_synchronises() => WindowTests.WithAsync(New("sync"), async (w, _, _) =>
+    {
+        var files = New("sync-files");
+        TestServer.Shell($"mkdir {server.Remote}/sync");
+        foreach (var n in new[] { "1.txt", "2.txt", "3.txt" }) File.WriteAllText(Path.Combine(files, n), n);
+        await ConnectAsync(w, files);
+        var m = w.Current.Model;
+        Assert.True(await m.Remote.GoAsync(server.Remote + "/sync"));
+        var pressing = w.Dispatcher.InvokeAsync(() => w.Current.Press(Key.S, ModifierKeys.Control));
+        SyncWindow? sync = null;
+        await Ui.UntilAsync(() => (sync = Application.Current.Windows.OfType<SyncWindow>().SingleOrDefault(x => x.IsLoaded)) is not null, "the window");
+        var model = (SyncModel)sync!.DataContext;
+        Click(sync, "SyncCompare");
+        await Ui.UntilAsync(() => model.IsCompared && !model.IsBusy, "the list");
+        var list = (ListView)sync.FindName("List");
+        var all = (CheckBox)sync.FindName("AllBox");
+        Assert.Equal(3, list.Items.Count);
+        Assert.True(all.IsChecked);
+
+        void Space() => list.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(list)!, 0, Key.Space) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+        string Ticks() => string.Concat(model.Rows.Select(r => r.IsTicked ? "x" : "."));
+        list.SelectedItems.Clear(); list.SelectedItems.Add(model.Rows[0]); list.SelectedItems.Add(model.Rows[1]);
+        Space();
+        Assert.Equal("..x", Ticks());
+        Assert.Null(all.IsChecked);
+        list.SelectedItems.Clear(); list.SelectedItems.Add(model.Rows[1]); list.SelectedItems.Add(model.Rows[2]);
+        Space();   // Mixed rows are all ticked first.
+        Assert.Equal(".xx", Ticks());
+        all.RaiseEvent(new(ButtonBase.ClickEvent));
+        Assert.Equal("xxx", Ticks());
+        Assert.True(all.IsChecked);
+        all.RaiseEvent(new(ButtonBase.ClickEvent));
+        Assert.Equal("...", Ticks());
+        Assert.False(((Button)sync.FindName("RunButton")).IsEnabled);
+        list.SelectedItems.Clear(); list.SelectedItems.Add(model.Rows[2]);
+        Space();
+        Click(sync, "SyncRun");
+        Assert.True(await EndAsync(pressing.Task));   // It closes by itself.
+        await Ui.UntilAsync(() => m.Transfers.Rows.Count == 1 && m.Transfers.Rows[0].Job.State == Core.Transfers.TransferState.Done, "the upload");
+        Assert.Equal("3.txt", TestServer.Shell($"ls {server.Remote}/sync"));
     });
 
     /// <summary>Real mouse drags need the mouse of the PC, so the events are raised here. WPF keeps their constructor to itself.</summary>

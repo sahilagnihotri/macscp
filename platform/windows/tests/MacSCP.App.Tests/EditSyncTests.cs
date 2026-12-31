@@ -49,7 +49,7 @@ public sealed partial class MainTests
         Assert.Equal((Notepad, e.LocalPath), _started[0]);
         Assert.Equal("one", File.ReadAllText(e.LocalPath));
         Assert.StartsWith(m.Profile.EditRoot, e.LocalPath);
-        await ShowsAsync(e, "Open");
+        await ShowsAsync(e, "Open.");
 
         // No question about the file that is already there, not even for the second save.
         Save(e, "two and more");
@@ -206,6 +206,28 @@ public sealed partial class MainTests
     });
 
     [Fact]
+    public Task Nothing_is_written_into_a_folder_that_was_swapped_for_a_link() => WithAsync(async (m, _) =>
+    {
+        TestServer.Shell($"cd {m.Remote.Path}; mkdir work victim; printf one > work/a.conf; printf precious > victim/a.conf");
+        File.WriteAllText(Path.Combine(m.Local.Path, "up"), "1"); File.WriteAllText(Path.Combine(m.Local.Path, "synced"), "1");
+        var top = m.Remote.Path;
+        await m.Local.RefreshAsync(); await m.Remote.GoAsync(top + "/work");
+        var e = await OpenAsync(m, "a.conf");
+        var s = Sync(m);
+        await s.CompareAsync();
+        TestServer.Shell($"cd {top}; mv work moved; ln -s victim work");
+        Save(e, "two");
+        await ShowsAsync(e, "Not saved to the server");
+        Assert.Contains("replaced", e.State);
+        m.Transfer(m.Local, [Row(m.Local, "up")]);
+        m.Upload([Path.Combine(m.Local.Path, "up")]);
+        Assert.True(await s.RunAsync());
+        await Ui.UntilAsync(() => m.Transfers.Rows.Count == 6 && m.Transfers.Rows.All(r => !r.Job.State.IsActive()), "all six to end");
+        Assert.Equal(5, m.Transfers.Rows.Count(r => r.Job.State == TransferState.Failed && r.State.Contains("replaced")));
+        Assert.Equal("a.conf precious", TestServer.Shell($"cd {top}/victim; echo $(ls) $(cat a.conf)"));
+    });
+
+    [Fact]
     public Task Compare_marks_what_differs_on_both_sides() => WithAsync(async (m, _) =>
     {
         foreach (var n in new[] { "same", "mine", "size" }) File.WriteAllText(Path.Combine(m.Local.Path, n), n);
@@ -264,8 +286,11 @@ public sealed partial class MainTests
         Assert.False(await s.RunAsync());
         Assert.Empty(m.Transfers.Rows);
         Assert.Equal("gone link old sub", TestServer.Shell($"echo $(ls {m.Remote.Path})"));
+        Assert.DoesNotContain("Other users", _dialogs.Said.Last());
+        TestServer.Shell($"chmod 777 {m.Remote.Path}");
         _dialogs.OnConfirm = _ => true;
         Assert.True(await s.RunAsync());
+        Assert.Contains("Other users of the server can write to this folder", _dialogs.Said.Last());
         await IdleAsync(m);
         Assert.Equal("gone link new sub newer", TestServer.Shell($"echo $(ls {m.Remote.Path}) $(cat {m.Remote.Path}/sub/newer)"));
         Assert.Contains("cannot be undone", _dialogs.Said.Last());

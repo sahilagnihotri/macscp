@@ -37,6 +37,20 @@ public sealed partial class TransferTests(TestServer server) : IClassFixture<Tes
         Assert.Equal(real, TestServer.Shell($"cat {remote}"));
     }
 
+    [Fact]
+    public async Task Upload_replaces_nothing_when_its_folder_became_a_link_meanwhile()
+    {
+        string r = R(), local = L("new");
+        File.WriteAllText(local, "new");
+        TestServer.Shell($"mkdir -p {r}/real {r}/other && echo mine > {r}/other/f && ln -s other {r}/link");
+        // The path was {r}/link when the user looked, and a real folder then.
+        var e = await Assert.ThrowsAsync<MacScpException>(() => server.Session.UploadAsync(local, $"{r}/link/f", overwrite: true, targetFolder: $"{r}/link"));
+        Assert.Contains("was replaced", e.Message);
+        Assert.Equal("mine", TestServer.Shell($"cat {r}/other/f"));
+        await server.Session.UploadAsync(local, $"{r}/link/f", overwrite: true, targetFolder: $"{r}/other");   // A link the user knew of is fine.
+        Assert.Equal("new", TestServer.Shell($"cat {r}/other/f"));
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(1)]

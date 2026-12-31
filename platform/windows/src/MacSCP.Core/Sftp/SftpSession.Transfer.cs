@@ -70,7 +70,7 @@ public sealed partial class SftpSession
     /// there is a short moment without it. Cancelling does not interrupt that moment.
     /// </summary>
     /// <returns>What the server did not accept although the file arrived, or null.</returns>
-    public async Task<string?> UploadAsync(string local, string remote, bool resume = false, bool overwrite = false, string? partId = null, Action<long, long>? progress = null, string? folder = null, CancellationToken ct = default)
+    public async Task<string?> UploadAsync(string local, string remote, bool resume = false, bool overwrite = false, string? partId = null, Action<long, long>? progress = null, string? folder = null, string? targetFolder = null, CancellationToken ct = default)
     {
         SafeFileHandle input;
         try { input = File.OpenHandle(local, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, FileOptions.Asynchronous | FileOptions.SequentialScan); }
@@ -145,6 +145,9 @@ public sealed partial class SftpSession
             catch (MacScpException e) when (e.Kind is ErrorKind.PermissionDenied or ErrorKind.Sftp) { return false; }
         }
         await RunAsync(part, (_, t) => output.CloseAsync(t), ct).ConfigureAwait(false);
+        // The upload may have taken hours. If the folder was swapped for a link meanwhile, the old file that is deleted now would be another one.
+        if (targetFolder is not null && await RealPathAsync(PosixPath.Parent(remote), ct).ConfigureAwait(false) != targetFolder)
+            throw MacScpException.Local($"{remote} is no longer where it was, because a folder on the way was replaced");
         if (await FindAsync(remote, ct).ConfigureAwait(false) is not null)
         {
             if (!overwrite) throw MacScpException.AlreadyExists(remote);

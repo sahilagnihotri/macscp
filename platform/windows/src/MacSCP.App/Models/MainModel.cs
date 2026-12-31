@@ -197,6 +197,7 @@ public sealed class MainModel : Observable
         var to = Other(from);
         rows = [.. rows.Where(r => !r.IsParent)];
         if (rows.Count == 0 || !from.IsInFolder || !to.IsInFolder || Transfers.Queue is not { } queue) return false;
+        var listedTo = folder is null ? to.ListedFolder : null;   // Another folder may be a link, and that is fine.
         folder ??= to.Path;
         // A question may follow, and a folder that is still loading can show up behind it. So everything is read now.
         var (source, target, here, listed) = (from.Source!, to.Source!, from.Path, from.ListedFolder);
@@ -211,8 +212,8 @@ public sealed class MainModel : Observable
         queue.Enqueue(rows.Select(r =>
         {
             string original = source.Join(here, r.Name), copy = target.Join(folder, r.Name);
-            return from.Side == Side.Local ? new TransferRequest(TransferDirection.Upload, original, copy, r.Entry.IsDirectory, move)
-                                           : new TransferRequest(TransferDirection.Download, copy, original, r.Entry.IsDirectory, move);
+            return from.Side == Side.Local ? new TransferRequest(TransferDirection.Upload, original, copy, r.Entry.IsDirectory, move, TargetFolder: listedTo)
+                                           : new TransferRequest(TransferDirection.Download, copy, original, r.Entry.IsDirectory, move, TargetFolder: listedTo);
         }), move || from.Side == Side.Local ? listed : null);   // What is deleted or sent out must come from the folder the list shows.
         return true;
     }
@@ -221,7 +222,7 @@ public sealed class MainModel : Observable
     public bool Upload(IEnumerable<string> paths, string? folder = null)
     {
         if (Transfers.Queue is not { } queue || !Remote.IsInFolder) return false;
-        var requests = paths.Select(p => new TransferRequest(TransferDirection.Upload, p, PosixPath.Join(folder ?? Remote.Path, Local.Source!.LastComponent(p)), System.IO.Directory.Exists(p)))
+        var requests = paths.Select(p => new TransferRequest(TransferDirection.Upload, p, PosixPath.Join(folder ?? Remote.Path, Local.Source!.LastComponent(p)), System.IO.Directory.Exists(p), TargetFolder: folder is null ? Remote.ListedFolder : null))
                             .Where(r => PosixPath.IsSafeName(PosixPath.LastComponent(r.RemotePath)) && !r.RemotePath.EndsWith(":\\")).ToList();
         return requests.Count > 0 && queue.Enqueue(requests).Count > 0;
     }
@@ -310,8 +311,7 @@ public sealed class MainModel : Observable
         bool folders = rows.Any(r => r.Entry.IsDirectory);
         var text = (folders ? "Folders are deleted with everything in them. " : "") + (pane.Side == Side.Local ? "Files go to the Recycle Bin." : "The server has no recycle bin, so this cannot be undone.");
         // While a folder is emptied, someone who can write next to it could swap it for a link. DEFER(M1-rmrf-race)
-        if (folders && source is RemoteSource && await IsSharedAsync(source, folder))
-            text += "\n\nOther users of the server can write to this folder. If one of them replaces files while the delete runs, it can reach files elsewhere.";
+        if (folders && source is RemoteSource && await IsSharedAsync(source, folder)) text += SharedWarning;
         if (!_dialogs.Confirm(Ask("Delete", rows), text, "Delete", danger: true)) return;
 
         var failed = new List<string>();
@@ -335,7 +335,9 @@ public sealed class MainModel : Observable
         if (source is RemoteSource && await source.RealFolderAsync(path) != folder) throw MacScpException.Local("The folder is no longer the one the list shows. Refresh and look again.");
     }
 
-    private static async Task<bool> IsSharedAsync(IFileSource source, string path)
+    internal const string SharedWarning = "\n\nOther users of the server can write to this folder. If one of them replaces files while the delete runs, it can reach files elsewhere.";
+
+    internal static async Task<bool> IsSharedAsync(IFileSource source, string path)
     {
         try { return await source.FindAsync(path) is { Permissions: var p } && (p & 0x12) != 0; }   // octal 022
         catch (MacScpException) { return false; }

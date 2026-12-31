@@ -100,9 +100,12 @@ public sealed class SyncModel(MainModel main, IDialogs dialogs, LocalSource loca
         var deletes = ticked.Where(i => i.Action is SyncAction.DeleteHere or SyncAction.DeleteOnServer).ToList();
         if (deletes.Count > 0)
         {
+            // The same warning as for a plain delete. DEFER(M1-rmrf-race)
+            bool shared = false;
+            foreach (var folder in deletes.Where(i => i.Action == SyncAction.DeleteOnServer && i.IsDirectory).Select(i => i.RemoteFolder).Distinct()) shared = shared || await MainModel.IsSharedAsync(remote, folder);
             bool there = deletes.Exists(i => i.Action == SyncAction.DeleteOnServer), folders = deletes.Exists(i => i.IsDirectory);
             if (!dialogs.Confirm(deletes.Count == 1 ? $"Delete \"{deletes[0].Path}\"?" : $"Delete {deletes.Count:N0} items?",
-                (folders ? "Folders are deleted with everything in them. " : "") + (there ? $"They are deleted from {RemoteFolder} on the server, which has no recycle bin. This cannot be undone." : $"They go from {LocalFolder} to the Recycle Bin."), "Delete and synchronise", danger: true)) return false;
+                (folders ? "Folders are deleted with everything in them. " : "") + (there ? $"They are deleted from {RemoteFolder} on the server, which has no recycle bin. This cannot be undone." : $"They go from {LocalFolder} to the Recycle Bin.") + (shared ? MainModel.SharedWarning : ""), "Delete and synchronise", danger: true)) return false;
         }
         if (main.Transfers.Queue != queue) return false;
         queue.Enqueue(FolderSync.Transfers(ticked));

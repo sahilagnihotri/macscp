@@ -62,6 +62,15 @@ public sealed class WindowTests : IDisposable
     }
 
     [Fact]
+    public Task All_buttons_fit_in_one_row() => WithAsync((w, _, _) =>
+    {
+        w.Width = new AppState().Width;
+        w.UpdateLayout();
+        Assert.Single(w.Current.Toolbar.Children.OfType<Button>().Select(b => Math.Round(b.TranslatePoint(default, w).Y + b.ActualHeight / 2)).Distinct());
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public Task Marks_with_Ins_and_selects_all_but_the_way_up() => WithAsync((w, list, pane) =>
     {
         Assert.Equal("..", Cursor);
