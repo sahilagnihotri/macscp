@@ -43,7 +43,6 @@ Design: docs/superpowers/specs/2026-12-31-windows-version-design.md. Plan: docum
 - [ ] W-inno-licence DEFER(W-inno-licence): Inno Setup asks for a paid licence when it is used commercially (https://jrsoftware.org/isorder.php). Decide before MacSCP is used or sold commercially.
 - [ ] W-recheck-test DEFER(W-recheck-test): the second check of a picked folder after its list was read (TransferRunner.cs) has no test, because the swap cannot be timed reliably.
 - [ ] W-falsify-hang DEFER(W-falsify-hang): `scripts/falsify.py` counts "the tests hang" as noticed. That proves little for `EditSyncTests`, whose 300 MB test can reach the time limit on a busy PC. Names such results in its output, so look for a named test.
-- [ ] W-offline-test DEFER(W-offline-test): on a PC at 100% CPU the test `A_save_without_a_connection_says_so_and_goes_on_later` failed once in a full run: after the server was back, the file still said "Not saved to the server: Cannot connect". It passed 3 of 3 alone. Cause unknown: either the test, or "send again" is lost when it comes at the end of a failed try.
 
 ## 2026-12-12 Project start
 Design approved (docs/superpowers/specs/2026-12-12-macscp-design.md). Plan: documentation/plans/2026-12-12-macscp-v1.md.

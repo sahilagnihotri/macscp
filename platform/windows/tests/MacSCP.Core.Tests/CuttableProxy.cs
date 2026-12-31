@@ -31,7 +31,8 @@ public sealed class CuttableProxy : IDisposable
             {
                 var a = await _listener.AcceptTcpClientAsync();
                 var b = new TcpClient();
-                await b.ConnectAsync(TestServer.Host, TestServer.Port);
+                try { await b.ConnectAsync(TestServer.Host, TestServer.Port); }
+                catch (SocketException) { a.Close(); b.Close(); continue; }   // This one is refused, the next one gets its chance.
                 lock (_clients) { _clients.Add(a); _clients.Add(b); Connections++; }
                 _ = PumpAsync(a, b, _delay); _ = PumpAsync(b, a, 0);
             }
