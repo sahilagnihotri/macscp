@@ -3,6 +3,8 @@ namespace MacSCP.Core;
 public enum ErrorKind
 {
     ConnectionFailed, HandshakeFailed, HostKeyRejected, HostKeyChanged, AuthenticationFailed,
+    /// <summary>The user was asked for something and would rather not. No reason to show an error.</summary>
+    LoginCancelled,
     NotConnected, AlreadyConnected, NoSuchFile, PermissionDenied, AlreadyExists,
     /// <summary>The server refused with another SFTP status.</summary>
     Sftp,

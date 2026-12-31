@@ -22,62 +22,110 @@ public sealed partial class SftpSession(ConnectionSettings settings) : IAsyncDis
         return destination[..end] + suffix;
     }
 
+    // After this many the server has given up as well. It gives time to confirm the login on a phone.
+    private static readonly TimeSpan AfterAnAnswer = TimeSpan.FromMinutes(2);
+
     private SftpClient? _client;
+    private Link? _link;
     private string? _acceptedKey;
     private MacScpException? _hostKeyError;
 
     public ConnectionSettings Settings { get; } = settings;
     public bool IsConnected => _client is not null;
+    /// <summary>The server wanted something from the user, so the same login cannot be repeated without them.</summary>
+    public bool AskedUser { get; private set; }
+    internal bool IsRepeated { get; init; }
+    internal Link? Shared => _link;
 
     public async Task ConnectAsync(CancellationToken ct = default)
     {
         if (_client is not null) throw new MacScpException(ErrorKind.AlreadyConnected, "Already connected");
         _hostKeyError = null;
         var known = KnownHostsFiles();
-        var client = new SftpClient(new SshClientSettings
+        // Not the limit of the library, which goes on where it stopped: after an answer the server may need longer than before it.
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var talk = new LoginConversation(Settings, (Settings.Authentication as Authentication.Password)?.Value, IsRepeated, waiting =>
+            limit.CancelAfter(waiting ? Timeout.InfiniteTimeSpan : Settings.ConnectTimeout > AfterAnAnswer ? Settings.ConnectTimeout : AfterAnAnswer));
+        var ssh = new SshClient(new SshClientSettings
         {
             HostName = Settings.Host,
             Port = Settings.Port,
             UserName = Settings.Username,
-            Credentials = Credentials(Settings.Authentication),
-            ConnectTimeout = Settings.ConnectTimeout,
+            Credentials = Credentials(Settings.Authentication, talk),
+            ConnectTimeout = TimeSpan.FromDays(1),
             KeepAliveInterval = TimeSpan.FromSeconds(10),
             KeepAliveCountMax = 3,
             AutoReconnect = false,
             UserKnownHostsFilePaths = [known[0]],
             GlobalKnownHostsFilePaths = [.. known.Skip(1)],
             UpdateKnownHostsFileAfterAuthentication = false,
-            HostAuthentication = CheckHostKeyAsync,
+            HostAuthentication = (context, t) => CheckHostKeyAsync(context, limit, t),
             SetNonInteractiveWhenConsoleIsRedirected = false,
             BannerHandler = null,
-        });
+        }, talk);
+        limit.CancelAfter(Settings.ConnectTimeout);
         try
         {
-            await client.ConnectAsync(ct).ConfigureAwait(false);
-            _client = client;
+            await ssh.ConnectAsync(limit.Token).ConfigureAwait(false);
+            _client = await ssh.OpenSftpClientAsync(limit.Token).ConfigureAwait(false);
+            _link = new(ssh);
         }
         catch (Exception e)
         {
-            client.Dispose();
+            ssh.Dispose();
             if (_hostKeyError is { } hostKeyError) throw hostKeyError;
-            if (e is OperationCanceledException) throw;
-            throw MapConnect(e);
+            ct.ThrowIfCancellationRequested();
+            if (talk.Cancelled) throw new MacScpException(ErrorKind.LoginCancelled, $"The login on {Where} was cancelled.");
+            if (limit.IsCancellationRequested) throw new MacScpException(ErrorKind.ConnectionFailed, $"{Where} did not answer in time.", e);
+            throw MapConnect(e, talk);
         }
+        finally { AskedUser = talk.Asked; }
+    }
+
+    /// <summary>A session of its own over a connection that is logged in. Takes over the share of the caller, also when it fails.</summary>
+    internal static async Task<SftpSession> OverAsync(ConnectionSettings settings, Link link, CancellationToken ct)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(settings.ConnectTimeout);
+        var session = new SftpSession(settings) { AskedUser = true };
+        try { session._client = await link.Client.OpenSftpClientAsync(limit.Token).ConfigureAwait(false); }
+        catch (Exception e)
+        {
+            link.Release();
+            ct.ThrowIfCancellationRequested();
+            throw new MacScpException(ErrorKind.ConnectionFailed, e is OperationCanceledException ? $"{session.Where} did not answer in time." : $"{session.Where} opens no further session: {e.Message}", e);
+        }
+        session._link = link;
+        return session;
+    }
+
+    /// <summary>One SSH connection and how many use it. The last one closes it.</summary>
+    internal sealed class Link(SshClient client)
+    {
+        private readonly Lock _lock = new();
+        private int _users = 1;
+        public SshClient Client => client;
+        public bool IsAlive { get { lock (_lock) return _users > 0 && !client.Disconnected.IsCancellationRequested; } }
+        public bool TryShare() { lock (_lock) { if (_users == 0) return false; _users++; return true; } }
+        public void Release() { lock (_lock) if (--_users > 0) return; client.Dispose(); }
     }
 
     public ValueTask DisposeAsync()
     {
         var client = Interlocked.Exchange(ref _client, null);
         client?.Dispose();
+        Interlocked.Exchange(ref _link, null)?.Release();
         return ValueTask.CompletedTask;
     }
+
+    private string Where => $"{Settings.Host}:{Settings.Port}";
 
     private string[] KnownHostsFiles() =>
         Settings.SystemKnownHostsPath is { } system ? [Settings.KnownHostsPath, system] : [Settings.KnownHostsPath];
 
     // The library calls this for every key it did not find in the files itself. Its own answer ("unknown" or
     // "changed") is not used, because it ignores unreadable files and lines it cannot parse.
-    private async ValueTask<bool> CheckHostKeyAsync(HostAuthenticationContext context, CancellationToken ct)
+    private async ValueTask<bool> CheckHostKeyAsync(HostAuthenticationContext context, CancellationTokenSource limit, CancellationToken ct)
     {
         var key = context.ConnectionInfo.ServerKey.Key;
         var text = key.ToString();
@@ -96,10 +144,10 @@ public sealed partial class SftpSession(ConnectionSettings settings) : IAsyncDis
                 case HostKeyStatus.Revoked:
                     throw new MacScpException(ErrorKind.HostKeyRejected, $"The key of {info.Host} is marked as revoked in known_hosts.");
                 default:
-                    context.SuspendConnectTimeout();   // The user may take a while to compare a fingerprint.
+                    limit.CancelAfter(Timeout.InfiniteTimeSpan);   // The user may take a while to compare a fingerprint.
                     var decision = Settings.Prompter is null ? HostKeyDecision.Reject
                                                              : await Settings.Prompter.DecideAsync(info, ct).ConfigureAwait(false);
-                    context.ResumeConnectTimeout();
+                    limit.CancelAfter(Settings.ConnectTimeout);
                     if (decision == HostKeyDecision.Reject)
                         throw new MacScpException(ErrorKind.HostKeyRejected, $"The key of {info.Host} was not trusted ({info.KeyType} {info.Fingerprint}).");
                     if (decision == HostKeyDecision.TrustAndSave)
@@ -112,35 +160,44 @@ public sealed partial class SftpSession(ConnectionSettings settings) : IAsyncDis
         catch (MacScpException e) { _hostKeyError = e; return false; }
     }
 
-    private static List<Credential> Credentials(Authentication authentication)
+    private static List<Credential> Credentials(Authentication authentication, LoginConversation talk)
     {
+        // Many servers only take the password in a conversation, and there they can ask for more. So that comes first, as in ssh.
+        Credential[] asked =
+        [
+            new KeyboardInteractiveCredential((c, ct) => talk.AnswerAsync(c.Title, c.Instruction, [.. c.Prompts.Select(p => new LoginPrompt(p.Text, p.IsSecret))], c.Attempt, ct)),
+            new PasswordCredential((c, ct) => talk.PasswordAsync(c.Attempt, ct)),
+        ];
         switch (authentication)
         {
-            case Authentication.Password p:
-                // Many servers only take the password through keyboard-interactive. Answer a single hidden
-                // question once. Anything else (a one time code) is not something a saved password can answer.
-                return [new PasswordCredential(p.Value), new KeyboardInteractiveCredential((c, _) => ValueTask.FromResult<IReadOnlyList<string>?>(
-                    c.Attempt > 1 ? null : c.Prompts.Count == 0 ? [] : c.Prompts.Count == 1 && c.Prompts[0].IsSecret && c.Round == 1 ? [p.Value] : null))];
+            case Authentication.Password:
+                return [new NoCredential(), .. asked];   // The server answers the first one with what it takes, so that a kind of login it does not know is no failed try.
             case Authentication.KeyFile k:
                 string head;
                 try { using var reader = new StreamReader(k.Path); head = reader.ReadLine() ?? ""; }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw MacScpException.Local($"Cannot read the key {k.Path}: {e.Message}", e); }
                 if (head.StartsWith("PuTTY-User-Key-File", StringComparison.Ordinal))
                     throw MacScpException.Local($"{k.Path} is a PuTTY key. Convert it first: in PuTTYgen, open it and choose Conversions, Export OpenSSH key.");
-                return [new PrivateKeyCredential(k.Path, k.Passphrase)];
+                return [new PrivateKeyCredential(k.Path, k.Passphrase), .. asked];
             default:
-                return [new SshAgentCredentials()];
+                return [new SshAgentCredentials(), .. asked];
         }
     }
 
-    private MacScpException MapConnect(Exception e)
+    private MacScpException MapConnect(Exception e, LoginConversation talk)
     {
-        var where = $"{Settings.Host}:{Settings.Port}";
+        var where = Where;
         if (e is SshConnectFailedException f)
         {
             var detail = f.InnerException?.Message ?? f.Message;
             switch (f.Reason)
             {
+                case ConnectFailedReason.AuthenticationFailed when talk.Asked:
+                    return new(ErrorKind.AuthenticationFailed, $"{where} did not accept the login. The password or one of your answers was wrong, or a code was too old or used before.", e);
+                case ConnectFailedReason.AuthenticationFailed when talk.Unanswered:
+                    return new(ErrorKind.AuthenticationFailed, $"{where} asks for more than a password or a key, for example a one time code, and nobody was there to answer.", e);
+                case ConnectFailedReason.AuthenticationFailed when talk.Partial:
+                    return new(ErrorKind.AuthenticationFailed, $"{where} accepted the first step of the login, and then wants another kind of login that MacSCP cannot give.", e);
                 case ConnectFailedReason.AuthenticationFailed:
                     return new(ErrorKind.AuthenticationFailed, Settings.Authentication switch
                     {

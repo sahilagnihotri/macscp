@@ -24,6 +24,8 @@ public sealed record ConnectionSettings(string Host, int Port, string Username, 
     /// <summary>Read, never written.</summary>
     public string? SystemKnownHostsPath { get; init; } = KnownHosts.SystemPath;
     public IHostKeyPrompter? Prompter { get; init; }
+    /// <summary>Without it a server that wants more than a password or a key refuses the login.</summary>
+    public ILoginPrompter? LoginPrompter { get; init; }
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(10);
     /// <summary>How long one request may go unanswered.</summary>
     public TimeSpan OperationTimeout { get; init; } = TimeSpan.FromSeconds(30);

@@ -1,7 +1,7 @@
 #requires -Version 7
 <#
 .SYNOPSIS
-  Builds and runs the Windows tests. Starts the disposable SFTP container when it is not up.
+  Builds and runs the Windows tests. Starts the disposable SFTP containers when they are not up.
 .EXAMPLE
   scripts/test.ps1                        debug build, all tests
   scripts/test.ps1 -Release               optimised build (native calls can behave differently there)
@@ -15,13 +15,16 @@ $repo = Split-Path (Split-Path $root)
 $configuration = $Release ? 'Release' : 'Debug'
 
 $up = docker ps --filter 'name=^macscp-test-sftp$' --format '{{.Names}}'
-if ($LASTEXITCODE -ne 0) { throw 'Docker does not answer. Start Docker Desktop: the tests need the disposable SFTP container.' }
+if ($LASTEXITCODE -ne 0) { throw 'Docker does not answer. Start Docker Desktop: the tests need the disposable SFTP containers.' }
+# Git's own bash, because "bash" on PATH may be WSL.
+$bash = Join-Path (Split-Path (Split-Path (Get-Command git).Source)) 'bin/bash.exe'
 if (-not $up) {
-    # Git's own bash, because "bash" on PATH may be WSL.
-    $bash = Join-Path (Split-Path (Split-Path (Get-Command git).Source)) 'bin/bash.exe'
     & $bash (Join-Path $repo 'shared/test-server/sftp-server.sh') start
     if ($LASTEXITCODE -ne 0) { throw 'The test server did not start.' }
 }
+# The server that asks for one time codes. The first start builds its image.
+& $bash (Join-Path $repo 'shared/test-server/otp-server.sh') ensure
+if ($LASTEXITCODE -ne 0) { throw 'The test server for one time codes did not start.' }
 
 dotnet build (Join-Path $root 'MacSCP.slnx') -c $configuration -v quiet -nologo
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

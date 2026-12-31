@@ -1,0 +1,18 @@
+UsePAM yes
+PasswordAuthentication yes
+KbdInteractiveAuthentication yes
+AuthorizedKeysFile /etc/ssh/test_keys
+StrictModes no
+MaxStartups 200
+Subsystem sftp internal-sftp
+# The password and then a code, both in one conversation.
+Match User code,once*,phone,rude
+  AuthenticationMethods keyboard-interactive
+# The password of the older kind, and then a code.
+Match User pin
+  AuthenticationMethods password,keyboard-interactive
+# The key and then a code, or the key and then the password.
+Match User key
+  AuthenticationMethods publickey,keyboard-interactive
+Match User keypass
+  AuthenticationMethods publickey,password
