@@ -2,7 +2,8 @@
 
 Usage: python scripts/falsify.py [part of a defect name ...]
 Needs the test container (scripts/test.ps1 starts it). Works in four copies under artifacts/falsify, which are kept
-so the next run builds faster. The real sources are never touched. Exit code 1 when a defect goes unnoticed.
+so the next run builds faster.
+A failure only counts when it happens twice: with several builds at once, a test can also fail because the PC is slow. The real sources are never touched. Exit code 1 when a defect goes unnoticed.
 """
 import os, queue, shutil, subprocess, sys, re
 from concurrent.futures import ThreadPoolExecutor
@@ -13,7 +14,7 @@ T='Sftp/SftpSession.Transfer.cs'; F='Sftp/SftpSession.Files.cs'; S='Sftp/SftpSes
 M=[
 ('selection made during a refresh lost','App/Models/PaneModel.cs','select ?? [.. Selected.Select(r => r.Name)]','select ?? []','*PaneTests'),
 ('late folder replaces a newer one','App/Models/PaneModel.cs','if (_loading != mine) return false;','','*PaneTests'),
-('command acts in the folder on screen','App/Models/MainModel.cs','source.RenameAsync(source.Join(path, row.Name)','source.RenameAsync(source.Join(pane.Path, row.Name)','*MainTests'),
+('command acts in the folder on screen','App/Models/MainModel.cs','source.RenameAsync(source.Join(folder, row.Name)','source.RenameAsync(source.Join(pane.Path, row.Name)','*MainTests'),
 ('delete without asking','App/Models/MainModel.cs','if (!_dialogs.Confirm(Ask("Delete", rows), text, "Delete", danger: true)) return;','_dialogs.Confirm(Ask("Delete", rows), text, "Delete", danger: true);','*MainTests'),
 ('move without asking','App/Models/MainModel.cs','if (move && !_dialogs.Confirm(','if (move && _dialogs is null && !_dialogs!.Confirm(','*MainTests'),
 ('same names on Windows accepted','App/Models/MainModel.cs','if (twice.Count > 0)','if (false)','*MainTests'),
@@ -117,6 +118,9 @@ def prepare(n):
 def copy(a, b):
     data = open(a, 'rb').read()
     if not os.path.exists(b) or open(b, 'rb').read() != data: open(b, 'wb').write(data)
+def failures(tests):
+    r = subprocess.run(tests, capture_output=True, text=True, encoding='utf-8', errors='replace')
+    return set(re.findall(r'^failed MacSCP\.(?:Core|App)\.Tests\.(\S+?)(?:\(| \()', r.stdout, re.M)), r.returncode
 def run(m):
     name, file, old, new, flt = m
     slot = slots.get()
@@ -130,10 +134,11 @@ def run(m):
             t = os.path.join(root, 'tests', suite)
             b = subprocess.run(['dotnet', 'build', t, '-v', 'quiet', '-nologo', '-p:TreatWarningsAsErrors=false', '--disable-build-servers'], capture_output=True, text=True)
             if b.returncode: return f'DOES NOT BUILD {name}: ' + ' '.join(re.findall(r'error [^\[]*', b.stdout)[:1])
-            r = subprocess.run([os.path.join(t, 'bin', 'Debug', 'net11.0-windows', *(['win-x64'] if app else []), suite + '.exe'), '--timeout', '90s', '--progress', 'off', '--parallel', 'all', '--filter-class', flt], capture_output=True, text=True, encoding='utf-8', errors='replace')
+            tests = [os.path.join(t, 'bin', 'Debug', 'net11.0-windows', *(['win-x64'] if app else []), suite + '.exe'), '--timeout', '90s', '--progress', 'off', '--parallel', 'all', '--filter-class', flt]
+            failed, code = failures(tests)
+            if failed: failed &= failures(tests)[0]
         finally: open(p, 'wb').write(original)
-        failed = re.findall(r'^failed MacSCP\.(?:Core|App)\.Tests\.(\S+?)(?:\(| \()', r.stdout, re.M)
-        return f'noticed   {name}: {len(failed)} ({", ".join(sorted(set(failed))[:3])})' if failed else f'NOT NOTICED {name} (exit {r.returncode})'
+        return f'noticed   {name}: {len(failed)} ({", ".join(sorted(failed)[:3])})' if failed else f'NOT NOTICED {name} (exit {code})'
     finally: slots.put(slot)
 only = sys.argv[1:]
 todo = [m for m in M if not only or any(o in m[0] for o in only)]
