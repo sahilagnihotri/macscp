@@ -305,36 +305,165 @@ for a folder before the transfer, `download` does not. So start downloads throug
 A test with a dangerous path must never reach a real disk. Pass a recorder as `removeItem` to `LocalSource` or as `removeTree` to
 `RemoteSource`, as the `dangerousPathsNeverReachTheRemover` tests do.
 
-## 6. Build and test
+## 6. Build system
 
-You need a Mac with Xcode (Swift tools 6.0 or later), CMake, and Docker for the tests. The x86_64 tests also need Rosetta.
+SwiftPM builds the Swift code. A shell script builds the two C libraries before that, from archives in the repo. There is no
+Xcode project: open `Package.swift` in Xcode if you want to work there. The first design planned an app target made with XcodeGen,
+but that does not exist.
 
-| Script | What it does |
-|---|---|
-| `scripts/deps/build-deps.sh` | Builds OpenSSL 3.5.10 and libssh2 1.11.1 from `Vendor/archives`, without a network. Checks `SHA256SUMS`, builds each architecture into `Vendor/prefix-<arch>`, joins them in `Vendor/prefix`, and copies the headers to `Sources/CSSH/include`. Does nothing when all is there. `--force` builds again. `ARCHES=arm64` is quicker |
-| `scripts/build.sh` | `swift build`. Extra arguments go through, such as `-c release`. **It does not build the libraries** |
-| `scripts/test.sh` | All tests: builds the libraries when needed, starts the test server when it is down, then debug, release and x86_64 |
-| `scripts/test-x86.sh` | The tests as x86_64 under Rosetta. Without Rosetta it prints `SKIPPED` and still succeeds, so read its output |
-
-After a fresh clone:
-
-```bash
-scripts/deps/build-deps.sh
-scripts/build.sh
-scripts/test.sh
+```mermaid
+flowchart TB
+    subgraph deps["scripts/deps/build-deps.sh"]
+        arch["Vendor/archives: two source archives"] --> sums{"SHA256SUMS correct?"}
+        sums -->|no| stop["stops with an error"]
+        sums -->|yes| a64["arm64: OpenSSL, then libssh2"]
+        sums -->|yes| x86["x86_64: OpenSSL, then libssh2"]
+        a64 --> pa["Vendor/prefix-arm64"]
+        x86 --> px["Vendor/prefix-x86_64"]
+        pa --> lipo["lipo joins each library"]
+        px --> lipo
+        lipo --> prefix["Vendor/prefix: include and lib"]
+        prefix --> headers["Sources/CSSH/include: three headers"]
+    end
+    headers --> cssh["CSSH target"]
+    prefix -->|"-L Vendor/prefix/lib"| cssh
+    cssh --> spm["swift build or swift test"]
+    swift["Package.swift, Sources, Tests"] --> spm
+    spm --> out[".build: program and test bundles"]
 ```
 
-One group of tests, with the server up: `swift test --disable-sandbox --filter QueueResumeTests`.
+### What to install
 
-The release run matters. Mistakes at the border between Swift and C can stay hidden in a debug build.
+| Tool | Version | Needed for |
+|---|---|---|
+| macOS | 14 or later to run the result (`platforms` in `Package.swift`, `MIN_MACOS` in `build-deps.sh`) | All |
+| Xcode | With Swift 6.0 or later, because of `swift-tools-version:6.0`. The project was developed with Xcode 27.2 and Swift 6.4, as the first design says. An older version was not tried | Compiler, `make`, `lipo`, the Keychain and AppKit |
+| Xcode in `/Applications/Xcode.app` | | `test-x86.sh`, which has this path written into it |
+| CMake | 3.7 or later, asked for by libssh2 1.11.1 | libssh2 |
+| Perl | 5.10 or later, asked for by OpenSSL | The `Configure` script of OpenSSL |
+| Docker | No version is fixed | The test server |
+| Rosetta | | x86_64 tests on a Mac with Apple silicon: `softwareupdate --install-rosetta` |
 
-**Coverage.** There is no script for it. `swift test --disable-sandbox --enable-code-coverage` is the option of SwiftPM, and
+You do not need OpenSSL or libssh2 from Homebrew. The build does not download anything. The first start of the test server does,
+because Docker fetches Alpine Linux and its OpenSSH packages.
+
+### From a fresh clone
+
+Run these in `platform/osx`, in this order:
+
+```bash
+scripts/deps/build-deps.sh   # once, and with --force after a change of the libraries
+scripts/build.sh             # debug build
+scripts/test.sh              # all tests, starts the test server when it is down
+```
+
+`scripts/build.sh` alone fails on a fresh clone, because it does not call `build-deps.sh`. The two test scripts do.
+
+### Package.swift
+
+| Target | Kind | Depends on |
+|---|---|---|
+| `CSSH` | C library | The static libraries in `Vendor/prefix/lib` |
+| `SFTPKit` | Swift library, also a product | `CSSH` |
+| `FileSystemKit` | Swift library | `SFTPKit` |
+| `TransferKit` | Swift library | `FileSystemKit` |
+| `SiteStore` | Swift library | `SFTPKit` |
+| `MacSCP` | Program, also a product | The four Swift libraries |
+| `TestSupport` | Swift library in `Tests/TestSupport` | `SFTPKit` |
+| `SFTPKitTests`, `FileSystemKitTests`, `TransferKitTests`, `SiteStoreTests` | Tests | Their module and `TestSupport` |
+
+- Tools version 6.0 means the Swift 6 language mode. The compiler treats unsafe sharing between threads as an error.
+- There are no package dependencies, so there is no `Package.resolved`.
+- `unsafeFlags` carries the `-L` option. SwiftPM does not accept a package with such flags as a dependency with a version. That
+  does not matter while this is the main package.
+
+### The archives
+
+| File in `Vendor/archives` | What | Checksum |
+|---|---|---|
+| `libssh2-1.11.1.tar.gz` | libssh2 as published | Recorded when it was first fetched. The signature was not checked (S2 in `TODO.md`) |
+| `openssl-3.5.10-trimmed.tar.gz` | OpenSSL without `test/`, `fuzz/`, `demos/` and `doc/`, to save space | Of the trimmed file. The checksum of the original is in a comment in `SHA256SUMS` (S1 in `TODO.md`) |
+| `SHA256SUMS` | The checksums that `build-deps.sh` compares | |
+
+The checksums show that a file is the one that was committed. They do not prove that it came from the authors. The licences are inside the
+archives, as `COPYING` (libssh2) and `LICENSE.txt` (OpenSSL).
+
+### What build-deps.sh does
+
+1. With `--force` it deletes `Vendor/prefix`, `Vendor/build`, and `Vendor/prefix-<arch>` for each architecture in `ARCHES`.
+2. If `Vendor/prefix/lib` has all three libraries for exactly the architectures in `ARCHES`, it stops here. **It does not
+   notice that an archive or a build option has changed.**
+3. It compares the archives with `SHA256SUMS`.
+4. For each architecture without finished libraries, it unpacks both archives into `Vendor/build/<arch>`. It then builds OpenSSL
+   with `Configure` and `make`, and libssh2 with CMake against that OpenSSL. Both are static and without tests. libssh2 is
+   built without zlib. The results go to `Vendor/prefix-<arch>`.
+5. `lipo` joins `libcrypto.a`, `libssl.a` and `libssh2.a` of all architectures into universal files in `Vendor/prefix/lib`. The
+   headers of the first architecture go to `Vendor/prefix/include`.
+6. It copies `libssh2.h`, `libssh2_sftp.h` and `libssh2_publickey.h` to `Sources/CSSH/include`.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `ARCHES` | `arm64 x86_64` | `ARCHES=arm64` is quicker for local work, but `test-x86.sh` then builds the other one |
+| `MIN_MACOS` | `14.0` | Oldest macOS for the libraries. Keep it equal to `platforms` in `Package.swift` |
+
+Git ignores `Vendor/prefix`, `Vendor/prefix-*` and `Vendor/build`. The archives and the copied headers are committed.
+
+### How CSSH links
+
+- `CSSH.h` includes the three copied headers. SwiftPM makes a module of the folder `include`, so Swift code can write `import CSSH`.
+- `shim.c` is empty. It is there because a C target needs a source file.
+- The linker settings add the folder `Vendor/prefix/lib` and the libraries `ssh2`, `ssl` and `crypto`. `Package.swift` works out
+  the folder from its own place, so the repo can be anywhere.
+- That folder holds only static libraries. Their code becomes part of the program, and there is no library file to ship beside it.
+- A target that depends on `CSSH`, directly or not, gets these settings. No other target needs its own.
+
+### Every script
+
+| Script | Needs | Does, in this order | Leaves |
+|---|---|---|---|
+| `scripts/deps/build-deps.sh` | `Vendor/archives`, CMake, Perl | See above | `Vendor/prefix*`, `Vendor/build`, headers in `Sources/CSSH/include` |
+| `scripts/build.sh` | `Vendor/prefix` | `swift build --disable-sandbox` with your arguments, such as `-c release` | `.build` |
+| `scripts/test.sh` | Docker | 1. `build-deps.sh` 2. starts the test server when it is down 3. debug tests 4. release tests 5. `test-x86.sh`. Stops at the first failure | `.build`, the running test server |
+| `scripts/test-x86.sh` | The test server running, Rosetta, Xcode | 1. checks for Rosetta 2. `build-deps.sh` 3. builds the tests for x86_64 4. checks that each bundle is x86_64 and runs it | `.build` |
+| `../../shared/test-server/sftp-server.sh` | Docker | Starts and stops the test server, see [docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md) | Image, container, keys |
+
+- `--disable-sandbox` turns off SwiftPM's own sandbox. It cannot start inside another sandbox.
+- Without Rosetta, `test-x86.sh` prints `SKIPPED` and still succeeds. Read its output before you say that x86_64 was tested.
+- `scripts/build.sh` builds for the architecture of your Mac. `swift build --show-bin-path` prints where the program is.
+- The release tests matter. Mistakes at the border between Swift and C can stay hidden in a debug build.
+- One group of tests, with the server up: `swift test --disable-sandbox --filter QueueResumeTests`.
+
+**Coverage** has no script. `swift test --disable-sandbox --enable-code-coverage` is the option of SwiftPM, and
 `swift test --show-codecov-path` prints where the result is. Neither was tried for this guide. The last figures and the
 lines without a test are in `TODO.md` under M1-cov-rest and M2-cov-rest.
 
-**To replace libssh2 or OpenSSL:** put the new archive into `Vendor/archives`, update `SHA256SUMS`, change the version numbers in
-`build-deps.sh`, run it with `--force`, commit the changed headers, and run all tests. Read S1 to S3 in `TODO.md` about
-proving where an archive comes from.
+**There is no CI.** Nothing builds or tests a commit by itself, so run `scripts/test.sh` before you push.
+
+### Updating libssh2 or OpenSSL
+
+1. Download the new version from its authors, and check it with their checksum or signature.
+2. For OpenSSL, remove `test/`, `fuzz/`, `demos/` and `doc/`, and pack it again. The top folder must be called `openssl-<version>`,
+   because the script changes into it. libssh2 stays as it is.
+3. Put the archive into `Vendor/archives` and delete the old one. Update `SHA256SUMS` with its comments.
+4. Change the version in `build-deps.sh`. It is in the names of the archives and of the folders below `Vendor/build`. For libssh2,
+   change the comment in `CSSH.h` too.
+5. Run `scripts/deps/build-deps.sh --force` **without** `ARCHES`. With only one architecture, the old libraries of the other one stay
+   and are joined with the new ones later.
+6. Look at the changes in `Sources/CSSH/include`. Read the release notes for changes in `known_hosts` handling and in the error codes, because
+   `KnownHosts.swift` and `failure(_:)` depend on them.
+7. Run `scripts/test.sh`. Commit the archive, the checksums, the script and the headers together.
+8. Tell others to run `build-deps.sh --force` after they pull. Otherwise they keep the old libraries without a warning.
+
+### What a release still needs
+
+There is no way to release the Mac version yet. `swift build` makes a bare program, not an app. Missing, as M5 in `TODO.md` and in the
+[plan](../../documentation/plans/2026-12-12-macscp-v1.md) says in short:
+
+- the user interface (M4)
+- an app bundle with `Info.plist`, icon and version number, and a script that builds it for both architectures
+- signing with a Developer ID and the hardened runtime. Test the Keychain with the signed app (M3-keychain-signed)
+- notarising by Apple, and a disk image (DMG)
+- the security review, and a decision whether Intel Macs stay supported (M0.3-x86-deprec)
 
 ## 7. Common changes
 
