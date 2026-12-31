@@ -1,0 +1,199 @@
+using MacSCP.Core.Files;
+using Microsoft.Win32.SafeHandles;
+using Tmds.Ssh;
+
+namespace MacSCP.Core.Sftp;
+
+public sealed partial class SftpSession
+{
+    // 16 requests of 32 KB in flight. Measured against the test container: 133 MB/s up, against 11 with one.
+    internal const int ChunkSize = 32 * 1024, Window = 16;
+    private const UnixFilePermissions DefaultMode = UnixFilePermissions.UserRead | UnixFilePermissions.UserWrite | UnixFilePermissions.GroupRead | UnixFilePermissions.OtherRead;
+    private const UnixFilePermissions PrivateMode = UnixFilePermissions.UserRead | UnixFilePermissions.UserWrite;
+
+    /// <summary>
+    /// Downloads to <c>local.macscp-part</c> and renames it into place only when every byte has arrived, so an
+    /// interrupted download never looks finished. With <paramref name="resume"/> an existing part file is
+    /// continued. A cancelled or failed transfer keeps the part file.
+    /// </summary>
+    public async Task DownloadAsync(string remote, string local, bool resume = false, Action<long, long>? progress = null, CancellationToken ct = default)
+    {
+        local = Path.GetFullPath(CheckedLocal(local));
+        var info = await StatAsync(remote, ct).ConfigureAwait(false);
+        if (info.Kind != FileKind.File) throw MacScpException.Local($"{remote} is not a regular file");
+        if (Directory.Exists(local)) throw MacScpException.AlreadyExists(local);
+        long total = info.Size;
+        var part = local + PartSuffix;
+
+        using var source = await RunAsync(remote, async (c, t) => await c.OpenFileAsync(remote, FileAccess.Read, null, t.Token).ConfigureAwait(false), ct).ConfigureAwait(false)
+            ?? throw MacScpException.NoSuchFile(remote);
+        try
+        {
+            using (var file = OpenLocalPart(part, resume, total, out long done))
+            {
+                progress?.Invoke(done, total);
+                await PipelineAsync(remote, done, total,
+                    async (offset, buffer, t) =>
+                    {
+                        int got = 0;
+                        while (got < buffer.Length)   // A server may answer with less than was asked for.
+                        {
+                            int n = await source.ReadAtAsync(buffer[got..], offset + got, t).ConfigureAwait(false);
+                            if (n == 0) throw MacScpException.Local($"{remote} ended early: got {offset + got} of {total} bytes");
+                            got += n;
+                        }
+                    },
+                    async (offset, buffer) => { await RandomAccess.WriteAsync(file, buffer, offset, ct).ConfigureAwait(false); progress?.Invoke(offset + buffer.Length, total); },
+                    ct).ConfigureAwait(false);
+                File.SetLastWriteTimeUtc(file, info.Modified.UtcDateTime);
+            }
+            File.Move(part, local, overwrite: true);
+        }
+        catch (Exception e) when (e is not SftpException && e is IOException or UnauthorizedAccessException)
+        {
+            throw MacScpException.Local($"Cannot write {local}: {e.Message}", e);
+        }
+    }
+
+    /// <summary>
+    /// Uploads through <c>remote.macscp-part</c>, same rules as <see cref="DownloadAsync"/>. An existing file is
+    /// replaced only after the whole file arrived. SFTP v3 cannot rename over a file, so it is removed first and
+    /// there is a short moment without it.
+    /// </summary>
+    public async Task UploadAsync(string local, string remote, bool resume = false, Action<long, long>? progress = null, CancellationToken ct = default)
+    {
+        SafeFileHandle input;
+        try { input = File.OpenHandle(local, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, FileOptions.Asynchronous | FileOptions.SequentialScan); }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { throw MacScpException.NoSuchFile(local); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw MacScpException.Local($"Cannot read {local}: {e.Message}", e); }
+        using var _ = input;
+        long total = RandomAccess.GetLength(input);
+        var modified = new DateTimeOffset(File.GetLastWriteTimeUtc(input));
+        var part = remote + PartSuffix;
+
+        // Windows has no mode bits: keep the mode of the file being replaced, otherwise the usual 0644.
+        var mode = DefaultMode;
+        if (await FindAsync(remote, ct).ConfigureAwait(false) is { } existing)
+        {
+            if (existing.IsDirectory) throw MacScpException.AlreadyExists(remote);
+            if (existing.Kind == FileKind.File) mode = (UnixFilePermissions)(existing.Permissions & 0x1FF);
+        }
+
+        long offset = 0, partSize = 0;
+        var old = await FindAsync(part, ct).ConfigureAwait(false);
+        if (resume && old is { Kind: FileKind.File } && old.Size <= total)
+        {
+            // A server may apply the requests of one window in any order, so the last window can have holes.
+            partSize = old.Size;
+            offset = Math.Max(0, old.Size - (long)Window * ChunkSize);
+        }
+        if (offset == 0 && old is not null) await RemoveFileAsync(part, ct).ConfigureAwait(false);   // Removes a planted link itself.
+
+        using var output = await RunAsync(part, async (c, t) => offset == 0
+            ? await c.CreateNewFileAsync(part, FileAccess.Write, new FileOpenOptions { CreatePermissions = PrivateMode }, t.Token).ConfigureAwait(false)
+            : await c.OpenFileAsync(part, FileAccess.Write, null, t.Token).ConfigureAwait(false), ct).ConfigureAwait(false)
+            ?? throw MacScpException.NoSuchFile(part);
+        if (offset > 0)
+        {
+            // SFTP v3 cannot refuse links when opening, so check what was opened. DEFER(M1-part-race)
+            var opened = await RunAsync(part, (_, t) => output.GetAttributesAsync(t.Token).AsTask(), ct).ConfigureAwait(false);
+            if (opened.FileType != UnixFileType.RegularFile || opened.Length != partSize)
+                throw MacScpException.Local($"{part} changed while resuming. Stopped.");
+        }
+
+        progress?.Invoke(offset, total);
+        await PipelineAsync(part, offset, total,
+            async (at, buffer, t) =>
+            {
+                int got = 0;
+                while (got < buffer.Length)
+                {
+                    int n;
+                    try { n = await RandomAccess.ReadAsync(input, buffer[got..], at + got, t).ConfigureAwait(false); }
+                    catch (IOException e) { throw MacScpException.Local($"Cannot read {local}: {e.Message}", e); }
+                    if (n == 0) throw MacScpException.Local($"{local} became shorter during the upload");
+                    got += n;
+                }
+                await output.WriteAtAsync(buffer, at, t).ConfigureAwait(false);
+            },
+            (at, buffer) => { progress?.Invoke(at + buffer.Length, total); return ValueTask.CompletedTask; }, ct).ConfigureAwait(false);
+
+        // On the open handle, not by path. The file is private until this point.
+        await RunAsync(part, (_, t) => output.SetAttributesAsync(permissions: mode, times: (modified, modified), cancellationToken: t), ct).ConfigureAwait(false);
+        await RunAsync(part, (_, t) => output.CloseAsync(t), ct).ConfigureAwait(false);
+        if (await FindAsync(remote, ct).ConfigureAwait(false) is not null) await RemoveFileAsync(remote, ct).ConfigureAwait(false);
+        await RenameAsync(part, remote, ct).ConfigureAwait(false);
+    }
+
+    // Keeps up to Window chunks in flight and hands them on strictly in order, so what was reported or written
+    // is always one unbroken run from the start.
+    private async Task PipelineAsync(string path, long from, long total, Func<long, Memory<byte>, CancellationToken, Task> transfer,
+                                     Func<long, Memory<byte>, ValueTask> completed, CancellationToken ct)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var inFlight = new Queue<(Task Task, long Offset, Memory<byte> Buffer)>();
+        var free = new Stack<byte[]>();
+        try
+        {
+            long next = from;
+            while (next < total || inFlight.Count > 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (next < total && inFlight.Count < Window)
+                {
+                    var array = free.TryPop(out var used) ? used : new byte[ChunkSize];
+                    var buffer = array.AsMemory(0, (int)Math.Min(ChunkSize, total - next));
+                    inFlight.Enqueue((transfer(next, buffer, stop.Token), next, buffer));
+                    next += buffer.Length;
+                    continue;
+                }
+                var (task, offset, data) = inFlight.Peek();
+                await task.WaitAsync(Settings.OperationTimeout, ct).ConfigureAwait(false);
+                inFlight.Dequeue();
+                await completed(offset, data).ConfigureAwait(false);
+                System.Runtime.InteropServices.MemoryMarshal.TryGetArray<byte>(data, out var segment);
+                free.Push(segment.Array!);
+            }
+        }
+        catch (TimeoutException) { throw TimedOut(); }
+        catch (Exception e) when (Map(e, path) is { } mapped) { throw mapped; }
+        finally
+        {
+            // Nothing may touch the files or the buffers once this method has returned.
+            stop.Cancel();
+            foreach (var (task, _, _) in inFlight)
+                await task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
+    private static string CheckedLocal(string local)
+    {
+        if (!Path.IsPathFullyQualified(local)) throw MacScpException.Local($"{local} is not a full path");
+        // Check the text after the last separator before Windows gets to interpret it.
+        var name = local[(local.LastIndexOfAny(['\\', '/']) + 1)..];
+        return WindowsNames.Problem(name) is { } problem ? throw MacScpException.Local($"Cannot save \"{name}\": {problem}") : local;
+    }
+
+    /// <summary>
+    /// A resume continues only a plain file with one link. Everything else starts afresh: whatever is at the path
+    /// is removed (a planted link itself, never its target) and the file is created exclusively.
+    /// </summary>
+    private static SafeFileHandle OpenLocalPart(string part, bool resume, long total, out long offset)
+    {
+        offset = 0;
+        if (resume && NativeFile.OpenPart(part) is { } existing)
+        {
+            offset = RandomAccess.GetLength(existing);
+            if (offset <= total) return existing;
+            existing.Dispose();
+            offset = 0;
+        }
+        var attributes = new FileInfo(part).Attributes;
+        if ((int)attributes != -1)
+        {
+            // A folder junction is removed as a link. A real folder with content makes this fail, as it should.
+            if (attributes.HasFlag(FileAttributes.Directory)) Directory.Delete(part, recursive: false); else File.Delete(part);
+        }
+        return File.OpenHandle(part, FileMode.CreateNew, FileAccess.Write, FileShare.None, FileOptions.Asynchronous);
+    }
+}

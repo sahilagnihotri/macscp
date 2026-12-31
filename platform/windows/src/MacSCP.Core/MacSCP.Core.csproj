@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Tmds.Ssh" Version="[0.91.0]" />
+    <InternalsVisibleTo Include="MacSCP.Core.Tests" />
+  </ItemGroup>
+</Project>

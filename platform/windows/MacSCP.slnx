@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/MacSCP.Core/MacSCP.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MacSCP.Core.Tests/MacSCP.Core.Tests.csproj" />
+  </Folder>
+</Solution>

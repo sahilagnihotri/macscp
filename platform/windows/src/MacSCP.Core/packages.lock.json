@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net11.0-windows7.0": {
+      "Tmds.Ssh": {
+        "type": "Direct",
+        "requested": "[0.91.0, 0.91.0]",
+        "resolved": "0.91.0",
+        "contentHash": "v6DDHgMONxs3AASyn6uQwdHY5BLGk4uhSXYea5AwFG9qs58hn6mClCvAxp+YH/36owTkeX9p4+rcjoUWC/N8KA==",
+        "dependencies": {
+          "BouncyCastle.Cryptography": "2.7.0"
+        }
+      },
+      "BouncyCastle.Cryptography": {
+        "type": "Transitive",
+        "resolved": "2.7.0",
+        "contentHash": "U+12df8UEWHgBi04YVf/Lgi2dy3SItlIYvHjjEVa/BngCQIzDCDRBk50DDByCfDvSbe5pRNFr3b7UrVK2kMcLw=="
+      }
+    }
+  }
+}

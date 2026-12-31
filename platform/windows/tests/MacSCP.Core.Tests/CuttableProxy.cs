@@ -1,0 +1,57 @@
+using System.Net;
+using System.Net.Sockets;
+
+namespace MacSCP.Core.Tests;
+
+/// <summary>Forwards to the test server until told to cut or to freeze every connection through it.</summary>
+public sealed class CuttableProxy : IDisposable
+{
+    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly List<TcpClient> _clients = [];
+    private volatile bool _frozen;
+    public int Port { get; }
+    public int Connections { get; private set; }
+
+    public CuttableProxy()
+    {
+        _listener.Start();
+        Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+        _ = AcceptAsync();
+    }
+
+    private async Task AcceptAsync()
+    {
+        try
+        {
+            while (true)
+            {
+                var a = await _listener.AcceptTcpClientAsync();
+                var b = new TcpClient();
+                await b.ConnectAsync(TestServer.Host, TestServer.Port);
+                lock (_clients) { _clients.Add(a); _clients.Add(b); Connections++; }
+                _ = PumpAsync(a, b); _ = PumpAsync(b, a);
+            }
+        }
+        catch (Exception e) when (e is SocketException or ObjectDisposedException) { }
+    }
+
+    private async Task PumpAsync(TcpClient from, TcpClient to)
+    {
+        var buffer = new byte[65536];
+        try
+        {
+            int n;
+            while ((n = await from.GetStream().ReadAsync(buffer)) > 0)
+            {
+                while (_frozen) await Task.Delay(20);
+                await to.GetStream().WriteAsync(buffer.AsMemory(0, n));
+            }
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { }
+        from.Close(); to.Close();
+    }
+
+    public void Freeze() => _frozen = true;
+    public void Cut() { lock (_clients) { foreach (var c in _clients) c.Close(); _clients.Clear(); } }
+    public void Dispose() { _listener.Stop(); Cut(); _frozen = false; }
+}
