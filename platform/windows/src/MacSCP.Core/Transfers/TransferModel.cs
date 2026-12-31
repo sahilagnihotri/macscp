@@ -34,7 +34,14 @@ public static class TransferStates
 }
 
 /// <param name="Move">Delete the original once it has arrived. An original that was skipped, failed or changed meanwhile is kept.</param>
-public sealed record TransferRequest(TransferDirection Direction, string LocalPath, string RemotePath, bool IsDirectory = false, bool Move = false);
+/// <param name="Replaces">The file at the destination that may be replaced without a question. When it has another size or time by then, the usual question comes.</param>
+public sealed record TransferRequest(TransferDirection Direction, string LocalPath, string RemotePath, bool IsDirectory = false, bool Move = false, FileStamp? Replaces = null);
+
+/// <summary>What tells whether a file is still the one somebody looked at.</summary>
+public sealed record FileStamp(long Size, DateTimeOffset Modified)
+{
+    public static FileStamp Of(Files.FileEntry e) => new(e.Size, e.Modified);
+}
 
 /// <summary>An unchanging picture of one job. The queue publishes a new one for every change.</summary>
 public sealed record TransferJob(Guid Id, TransferRequest Request)

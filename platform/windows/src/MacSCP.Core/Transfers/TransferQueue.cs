@@ -20,7 +20,7 @@ public sealed class TransferQueue : IAsyncDisposable
         public string? Claim;                // The destination file, while the job runs.
         public int Failures;                 // Network errors in a row without a new byte in between.
         public long Furthest;
-        public ConflictInfo? Replace;        // The user said to replace this file. Holds for another try, while it is still the same file.
+        public FileStamp? Replace = job.Request.Replaces;   // The user said to replace this file. Holds for another try, while it is still the same file.
     }
 
     private readonly Lock _lock = new();
@@ -68,13 +68,16 @@ public sealed class TransferQueue : IAsyncDisposable
     public IReadOnlyList<Guid> Enqueue(params IEnumerable<TransferRequest> requests) => Enqueue(requests, null);
 
     /// <param name="sourceFolder">Where the folder around the sources really was when the user picked them. If it is elsewhere by the time a job starts, the job fails.</param>
-    public IReadOnlyList<Guid> Enqueue(IEnumerable<TransferRequest> requests, string? sourceFolder)
+    public IReadOnlyList<Guid> Enqueue(IEnumerable<TransferRequest> requests, string? sourceFolder) => Enqueue(requests.Select(r => (r, sourceFolder)));
+
+    /// <summary>For sources in several folders. All of them are one batch for "do the same for the rest".</summary>
+    public IReadOnlyList<Guid> Enqueue(IEnumerable<(TransferRequest Request, string? SourceFolder)> requests)
     {
         lock (_lock)
         {
             if (_shutdown.IsCancellationRequested) return [];
             var batch = Guid.NewGuid();
-            var added = requests.Select(r => Add(new TransferJob(Guid.NewGuid(), r) { Batch = batch, SourceFolder = sourceFolder })).ToList();
+            var added = requests.Select(r => Add(new TransferJob(Guid.NewGuid(), r.Request) { Batch = batch, SourceFolder = r.SourceFolder })).ToList();
             _workers.RemoveAll(w => w.IsCompleted);
             for (; _working < _maxConcurrent; _working++) _workers.Add(Task.Run(WorkAsync));
             Wake();
@@ -375,7 +378,7 @@ public sealed class TransferQueue : IAsyncDisposable
         public async Task<ConflictDecision> DecideAsync(ConflictInfo info, CancellationToken ct)
         {
             if (FromPolicy() is { } known) return known;
-            if (entry.Replace is { } r && r.DestinationSize == info.DestinationSize && r.DestinationModified == info.DestinationModified) return new(ConflictAction.Overwrite);
+            if (entry.Replace == new FileStamp(info.DestinationSize, info.DestinationModified)) return new(ConflictAction.Overwrite);
             if (queue._resolver is null) return new(ConflictAction.Skip);   // Nobody to ask: never overwrite on our own.
             await queue._prompt.WaitAsync(ct).ConfigureAwait(false);
             try
@@ -386,7 +389,7 @@ public sealed class TransferQueue : IAsyncDisposable
                 ConflictDecision decision;
                 try { decision = await queue._resolver.ResolveAsync(info, ct).ConfigureAwait(false); }
                 finally { lock (queue._lock) queue.Move(entry, TransferState.Running); }
-                if (decision.Action == ConflictAction.Overwrite) entry.Replace = info;
+                if (decision.Action == ConflictAction.Overwrite) entry.Replace = new(info.DestinationSize, info.DestinationModified);
                 if (decision.ApplyToAll)
                 {
                     List<Guid> rest = [];

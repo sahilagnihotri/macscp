@@ -54,7 +54,10 @@ internal static partial class NativeFile
     {
         const uint shareAll = 7, backupSemantics = 0x02000000;
         using var handle = CreateFile(Extended(path), FileReadAttributes, shareAll, 0, OpenExisting, backupSemantics, 0);
-        return handle.IsInvalid ? throw new IOException(new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError()).Message) : RealPath(handle, path);
+        if (!handle.IsInvalid) return RealPath(handle, path);
+        const int fileNotFound = 2, pathNotFound = 3, accessDenied = 5;
+        int error = Marshal.GetLastPInvokeError(); var message = new System.ComponentModel.Win32Exception(error).Message;
+        throw error switch { fileNotFound or pathNotFound => new DirectoryNotFoundException(message), accessDenied => new UnauthorizedAccessException(message), _ => new IOException(message) };
     }
 
     /// <summary>True when the open file is the one of that name in that real folder, so no link was followed to reach it.</summary>
