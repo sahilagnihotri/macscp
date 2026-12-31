@@ -6,13 +6,13 @@ using MacSCP.Core.Transfers;
 
 namespace MacSCP.App.Tests;
 
-/// <summary>Editing and synchronising, on the model and the disposable server. The editor is this test.</summary>
-public sealed class EditSyncTests(TestServer server) : MainTestBase(server), IClassFixture<TestServer>
+/// <summary>What the tests of editing share. The editor is the test itself.</summary>
+public abstract class EditTestBase(TestServer server) : MainTestBase(server)
 {
-    private static readonly string Notepad = Path.Combine(Environment.SystemDirectory, "notepad.exe");
+    protected static readonly string Notepad = Path.Combine(Environment.SystemDirectory, "notepad.exe");
 
     /// <summary>Opens a file of the server in the "editor" and gives its row.</summary>
-    private async Task<EditRow> OpenAsync(MainModel m, string name)
+    protected async Task<EditRow> OpenAsync(MainModel m, string name)
     {
         m.Edits.Pause = TimeSpan.FromMilliseconds(80);
         if (m.Profile.LoadState().Editor.Length == 0) m.Profile.SaveState(new() { Editor = Notepad });
@@ -23,11 +23,15 @@ public sealed class EditSyncTests(TestServer server) : MainTestBase(server), ICl
         return m.Edits.Rows.Single(r => r.LocalPath == _started[^1].File);
     }
 
-    private static Task ShowsAsync(EditRow e, string state) => Ui.UntilAsync(() => e.State.StartsWith(state), $"\"{state}\", not \"{e.State}\"");
+    protected static Task ShowsAsync(EditRow e, string state) => Ui.UntilAsync(() => e.State.StartsWith(state), $"\"{state}\", not \"{e.State}\"");
     // Empty when the file is not there: a save takes the old one away a moment before the new one has its name.
-    private static string Cat(string path) => TestServer.Shell($"cat '{path}' 2>/dev/null || true");
-    private static void Save(EditRow e, string text) => File.WriteAllText(e.LocalPath, text);
+    protected static string Cat(string path) => TestServer.Shell($"cat '{path}' 2>/dev/null || true");
+    protected static void Save(EditRow e, string text) => File.WriteAllText(e.LocalPath, text);
+}
 
+/// <summary>Editing and synchronising, on the model and the disposable server.</summary>
+public sealed class EditSyncTests(TestServer server) : EditTestBase(server), IClassFixture<TestServer>
+{
     [Fact]
     public Task Each_save_in_the_editor_goes_to_the_server() => WithAsync(async (m, _) =>
     {
@@ -132,55 +136,23 @@ public sealed class EditSyncTests(TestServer server) : MainTestBase(server), ICl
         Assert.EndsWith("So save and close the files in the editor first.|Quit|False", _dialogs.Said.Last());
     });
 
-    [Fact]
-    public async Task A_save_without_a_connection_says_so_and_goes_on_later()
-    {
-        var proxy = new CuttableProxy();
-        await WithAsync(async (m, _) =>
-        {
-            TestServer.Shell($"cd {m.Remote.Path}; printf 1 > a; printf 1 > b");
-            var a = await OpenAsync(m, "a"); var b = await OpenAsync(m, "b");
-            await ShowsAsync(b, "Open.");
-            int port = proxy.Port;
-            proxy.Dispose();
-            Save(a, "two"); Save(b, "two");
-            // The one that was tried fails, and the other one waits.
-            await Ui.UntilAsync(() => a.State.StartsWith("Not saved to the server: ") && b.State.StartsWith("Not saved to the server: "), "both to end", 40);
-            Assert.True(a.CanSend && b.CanSend);
-            var waits = Assert.Single(m.Edits.Rows, r => r.State.StartsWith("Not saved to the server: paused, "));
-            // The next save is a new try, and one save is one try.
-            var job = m.Transfers.Rows.Single(r => r.Job.State == TransferState.Paused);
-            Save(waits, "three!");
-            await Ui.UntilAsync(() => job.Job.State.IsActive(), "another try");
-            Assert.Equal("Saving to the server", waits.State);
-            await Ui.UntilAsync(() => waits.IsProblem, "the end of that try", 40);
-            // The question about leaving counts them as not saved.
-            _dialogs.OnConfirm = _ => false;
-            Assert.False(m.ConfirmLeaving("Quit"));
-            Assert.Contains(a.LocalPath, _dialogs.Said.Last()); Assert.Contains(b.LocalPath, _dialogs.Said.Last());
-            using var back = new CuttableProxy(port: port);
-            m.Edits.SendAgain(a); m.Edits.SendAgain(b);
-            await ShowsAsync(a, "Saved to the server at"); await ShowsAsync(b, "Saved to the server at");
-            Assert.Equal(waits == a ? "three!|two" : "two|three!", Cat(a.RemotePath) + "|" + Cat(b.RemotePath));
-            await Task.Delay(400);
-            Assert.False(a.IsProblem || b.IsProblem || EditsModel.IsUnsent(a) || EditsModel.IsUnsent(b));
-        }, s => s with { Port = proxy.Port });
-    }
-
     [Theory]
     [InlineData(true)] [InlineData(false)]
     public Task Stopping_an_opening_leaves_nothing_behind(bool inTheList) => WithAsync(async (m, _) =>
     {
         TestServer.Shell($"cd {m.Remote.Path}; dd if=/dev/zero of=big bs=1M count=300 2>/dev/null");
         await m.Remote.RefreshAsync(); m.Profile.SaveState(new() { Editor = Notepad }); _dialogs.OnConfirm = _ => true;
-        for (int i = 0; i < 12; i++)   // Often the part file is closed at once, and then nothing can go wrong.
+        int stayed = 0;
+        for (int i = 0; i < 3; i++)   // Sometimes the part file is closed at once, and then nothing can go wrong.
         {
             await m.EditAsync(m.Remote, Row(m.Remote, "big"));
             await Ui.UntilAsync(() => m.Transfers.Rows.Count == i + 1 && m.Transfers.Rows[i].Job.BytesDone > 0, "the start");
             if (inTheList) m.Transfers.Cancel([m.Transfers.Rows[i]]); else m.Edits.Stop(m.Edits.Rows[0]);
+            stayed += m.Edits.Rows.Count;   // Until the transfer has ended, or its part file would stay behind.
             await Ui.UntilAsync(() => m.Edits.Rows.Count == 0, "the row to go");
             Assert.Empty(Directory.GetFileSystemEntries(m.Profile.EditRoot));
         }
+        Assert.NotEqual(0, stayed);
         Assert.Empty(_started);
     });
 
@@ -547,4 +519,43 @@ public sealed class EditSyncTests(TestServer server) : MainTestBase(server), ICl
         m.Compare();
         Assert.Single(_dialogs.Synchronised);   // Nothing to compare with.
     });
+}
+
+/// <summary>Alone, because it waits for real attempts to connect and the others need not wait for it.</summary>
+public sealed class OfflineEditTests(TestServer server) : EditTestBase(server), IClassFixture<TestServer>
+{
+    [Fact]
+    public async Task A_save_without_a_connection_says_so_and_goes_on_later()
+    {
+        var proxy = new CuttableProxy();
+        await WithAsync(async (m, _) =>
+        {
+            TestServer.Shell($"cd {m.Remote.Path}; printf 1 > a; printf 1 > b");
+            var a = await OpenAsync(m, "a"); var b = await OpenAsync(m, "b");
+            await ShowsAsync(b, "Open.");
+            int port = proxy.Port;
+            proxy.Dispose();
+            Save(a, "two"); Save(b, "two");
+            // The one that was tried fails, and the other one waits.
+            await Ui.UntilAsync(() => a.State.StartsWith("Not saved to the server: ") && b.State.StartsWith("Not saved to the server: "), "both to end", 40);
+            Assert.True(a.CanSend && b.CanSend);
+            var waits = Assert.Single(m.Edits.Rows, r => r.State.StartsWith("Not saved to the server: paused, "));
+            // The next save is a new try, and one save is one try.
+            var job = m.Transfers.Rows.Single(r => r.Job.State == TransferState.Paused);
+            Save(waits, "three!");
+            await Ui.UntilAsync(() => job.Job.State.IsActive(), "another try");
+            Assert.Equal("Saving to the server", waits.State);
+            await Ui.UntilAsync(() => waits.IsProblem, "the end of that try", 40);
+            // The question about leaving counts them as not saved.
+            _dialogs.OnConfirm = _ => false;
+            Assert.False(m.ConfirmLeaving("Quit"));
+            Assert.Contains(a.LocalPath, _dialogs.Said.Last()); Assert.Contains(b.LocalPath, _dialogs.Said.Last());
+            using var back = new CuttableProxy(port: port);
+            m.Edits.SendAgain(a); m.Edits.SendAgain(b);
+            await ShowsAsync(a, "Saved to the server at"); await ShowsAsync(b, "Saved to the server at");
+            Assert.Equal(waits == a ? "three!|two" : "two|three!", Cat(a.RemotePath) + "|" + Cat(b.RemotePath));
+            await Task.Delay(400);
+            Assert.False(a.IsProblem || b.IsProblem || EditsModel.IsUnsent(a) || EditsModel.IsUnsent(b));
+        }, s => s with { Port = proxy.Port });
+    }
 }
