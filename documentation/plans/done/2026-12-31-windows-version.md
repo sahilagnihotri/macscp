@@ -1,5 +1,7 @@
 # MacSCP for Windows plan
 
+> **Status:** DONE (2026-12-31). Not covered: the Mac suite still has to run on a Mac (TODO.md, W1-mac-verify).
+
 Design: `docs/superpowers/specs/2026-12-31-windows-version-design.md`. One item is at least one commit on master.
 
 - W1 Folder split: `platform/osx`, `platform/windows`, `shared/test-server`. Check the Swift manifest, file

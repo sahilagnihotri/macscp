@@ -65,6 +65,25 @@ public sealed class EditFolderTests : IDisposable
         Assert.Null(f.Check());
     }
 
+    [Theory]
+    [InlineData(false)] [InlineData(true)]
+    public void An_editor_that_saves_into_a_new_file_and_swaps_it_in_is_followed(bool atOnce)
+    {
+        var f = Opened();
+        var fresh = f.LocalPath + ".tmp"; File.WriteAllText(fresh, "new text"); File.SetLastWriteTimeUtc(fresh, _time.AddSeconds(9));
+        if (atOnce) File.Replace(fresh, f.LocalPath, null);
+        else
+        {
+            File.Delete(f.LocalPath);
+            Assert.Null(f.Check()); Assert.Null(f.Check()); Assert.False(f.IsSending);   // Nothing to send while it is gone.
+            File.Move(fresh, f.LocalPath);
+        }
+        Assert.Null(f.Check());
+        Assert.NotNull(f.Check());
+        f.Saved(new(8, default));
+        Assert.False(f.HasUnsent);
+    }
+
     [Fact]
     public void A_save_during_an_upload_is_sent_after_it()
     {

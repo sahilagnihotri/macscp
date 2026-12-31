@@ -4,10 +4,6 @@
 | ID | Goal | Owned paths | Status | TODO |
 |----|------|-------------|--------|------|
 | W1 | Folder split | platform/osx/, shared/ | awaiting-verification (needs a Mac run) | W1-mac-verify |
-| W14 | Deliberate defects for tabs, edit, synchronise (lead) | platform/windows/scripts/falsify.py | in-progress | |
-| W15 | README for the new features (worker "readme") | platform/windows/README.md, README.md | in-progress | |
-| W16 | Independent review of the new features (worker "final-review") | none, works on a copy | in-progress | |
-| W17 | Final gates: release run, coverage, new installer and its test (lead) | platform/windows/ | in-progress | |
 
 ## 2026-12-13
 | ID | Goal | Owned paths | Status | TODO |

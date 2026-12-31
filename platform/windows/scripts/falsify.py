@@ -204,6 +204,7 @@ M=[
 ('final: changed folder deleted','Sync/FolderSync.cs','if (now.IsDirectory && await ContentsAsync(source, path, ct).ConfigureAwait(false) != item.Contents)','if (false)','*SyncTests'),
 ('final: hidden names not counted','Sync/FolderSync.cs','\\0{hidden}\\0','\\0','*SyncTests'),
 ('final: unreadable tree offered','Sync/FolderSync.cs','catch (MacScpException e) when (e.Kind is ErrorKind.PermissionDenied or ErrorKind.NoSuchFile or ErrorKind.Local) { Tell("cannot be read, so it is not offered for deletion: " + e.Message); }','catch (MacScpException) { Add(action, reason, suggested); }','*SyncTests'),
+('final: copy that is gone for a moment sent','Editing/EditFolder.cs','if (Sent is null || Now() is not { } now) return null;','if (Sent is null) return null; var now = Now() ?? new(0, default);','*EditFolderTests'),
 ('final: unfinished opening stays','Editing/EditFolder.cs','if (file.Sent is null) foreach','if (false) foreach','*EditFolderTests'),
 ('final: paused save says nothing','App/Models/EditsModel.cs','row.Tell((row.IsHere ? "Not saved to the server: paused"','if (!row.IsHere) row.Tell((row.IsHere ? "Not saved to the server: paused"','*EditSyncTests'),
 ('final: paused save not tried again','App/Models/EditsModel.cs','if (row.File.SavedWhileWaiting()) SendAgain(row);','','*EditSyncTests'),
