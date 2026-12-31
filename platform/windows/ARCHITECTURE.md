@@ -52,7 +52,10 @@ flowchart TD
     models --> sftp
     sync --> transfers
     sync --> files
+    sync --> sftp
     editing --> transfers
+    editing --> files
+    editing --> sftp
     transfers --> files
     transfers --> sftp
     sites --> sftp
@@ -250,3 +253,499 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 | `installer/MacSCP.iss` | The Inno Setup script |
 | `installer/HiddenDesktop.cs` | Starts a program on a desktop nobody sees. Used by the installer test |
 | `installer/README.md` | How a user checks the signature and installs |
+
+## 3. How the main things work
+
+### Connecting
+
+The user fills in the login window (`LoginWindow`, `LoginModel`). `MainWindow.LoginAsync` takes the result, opens a new tab when the current one has a server already, and calls `MainModel.ConnectAsync`.
+
+```mermaid
+sequenceDiagram
+    actor U as User
+    participant M as MainModel
+    participant S as SftpSession
+    participant K as KnownHosts
+    participant D as Dialogs
+    participant H as Server
+    U->>M: ConnectAsync
+    opt no secret typed and the site is saved
+        M->>M: read the secret from Credential Manager
+    end
+    opt password login and still no secret
+        M->>D: AskSecret
+    end
+    M->>S: ConnectAsync
+    S->>H: connect
+    H-->>S: host key
+    S->>K: Check
+    alt key is trusted
+        S->>S: go on
+    else key is unknown
+        S->>D: DecideAsync with the fingerprint
+        D-->>S: Reject, TrustOnce or TrustAndSave
+        opt TrustAndSave
+            S->>K: Add
+        end
+    else key has changed or is revoked
+        S-->>M: error, without a question
+    end
+    S->>H: log in
+    H-->>S: SFTP is ready
+    M->>M: CloseAsync ends the old session
+    M->>M: attach a new TransferQueue and the server list
+```
+
+* A login that is refused leads back to `AskSecret` with the reason. With the ssh agent there is nothing to ask, so the error is shown.
+* The question goes through `RememberingPrompter`, which remembers "trust once" until the app closes. Without it each transfer worker would ask again, because each has its own connection.
+* The time limit for connecting stands still while the question is open.
+* The file list uses one session. Each transfer worker opens another one through the `SessionFactory` that `ConnectAsync` gives to the queue. So a large transfer does not block the list.
+* When the connection of the list breaks, `PaneModel` raises `ConnectionLost` and `MainModel.IsLost` becomes true. The app offers `ReconnectAsync`, which replaces only the session of the list. The queue goes on with its own connections. The session never reconnects by itself.
+
+### A transfer, from key press to finished file
+
+```mermaid
+sequenceDiagram
+    actor U as User
+    participant V as SessionView
+    participant M as MainModel
+    participant Q as TransferQueue
+    participant R as TransferRunner
+    participant S as SftpSession
+    participant D as Dialogs
+    U->>V: F5
+    V->>M: Transfer
+    M->>Q: Enqueue
+    Q->>Q: WorkAsync takes the job, state Running
+    Q->>R: RunAsync
+    R->>R: check source and target folder
+    opt the target name is taken
+        R->>Q: DecideAsync
+        Q->>D: ResolveAsync, state WaitingForDecision
+        D-->>Q: decision, state Running
+        Q-->>R: decision
+    end
+    R->>S: DownloadAsync or UploadAsync
+    loop up to 16 blocks of 32 KB at once
+        S->>S: read and write into the part file
+        S-->>Q: progress through the runner
+    end
+    S->>R: ensureSame, is the target still what was agreed to
+    S->>S: give the part file its real name
+    R-->>Q: Outcome.Done
+    Q-->>M: news through TransfersModel, the lists refresh
+```
+
+1. **Queue.** `SessionView.Press` finds the command for the key. `MainModel.Transfer` builds one `TransferRequest` for each row and calls `TransferQueue.Enqueue`. All of them share a batch. "Do the same for all" holds for this batch and no further.
+2. **Workers.** Two workers run `TransferQueue.WorkAsync`. Each takes the first queued job that is due and whose target no other running job writes to (`IsClaimed`). A worker without work closes its session and waits.
+3. **Folders.** `TransferRunner.ExpandAsync` lists the folder, makes the target folder and returns one child for each entry. The folder job is then done and the children are queued. Links, special files and names Windows cannot hold become skipped jobs with a reason.
+4. **Files.** `TransferRunner.TransferFileAsync` finds the source without following a link, checks the target folder, and asks when the name is taken.
+5. **Part file.** The bytes go into `<name>.<id>.macscp-part` beside the target. The id is made from the user, server, port, direction, both paths, and the size and time of the source. So a part file is continued only for the same, unchanged source. When it exists, the transfer resumes. An upload goes back one window (512 KB) first, because the last blocks may have arrived out of order.
+6. **Finish.** `ensureSame` looks at the target once more. If it changed since the answer, the user is asked again, in three rounds at most. Then the part file gets the real name. SFTP version 3 cannot rename over a file, so an upload deletes the old file and then renames. That short step cannot be cancelled.
+7. **Move.** `RemoveOriginalAsync` deletes the original only when it is still the file that was copied. The last job of a moved folder removes the folders that are empty now (`FinishMoveAsync`).
+
+A paused, cancelled or failed transfer keeps its part file.
+
+### The states of a transfer
+
+The table `TransferStates.Allowed` in `TransferModel.cs` holds every step that is allowed. `TransferQueue.Move` is the only place that changes a state. It refuses any other step and counts it in `RefusedTransitions`, which tests expect to be 0.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Queued
+    [*] --> Skipped: found in a folder, cannot be copied
+    Queued --> Running: a worker takes it
+    Queued --> Paused: Pause, or no server can be reached
+    Queued --> Cancelled: Cancel
+    Running --> WaitingForDecision: the name is taken
+    Running --> Queued: network error, or the worker leaves
+    Running --> Paused: Pause, or the queue closes
+    Running --> Done
+    Running --> Skipped: answer Skip
+    Running --> Cancelled: Cancel
+    Running --> Failed
+    WaitingForDecision --> Running: answered
+    WaitingForDecision --> Skipped: allowed, not used
+    WaitingForDecision --> Cancelled: allowed, not used
+    Paused --> Queued: Continue
+    Paused --> Cancelled: Cancel
+    Failed --> Queued: Continue
+    Failed --> Cancelled: Cancel
+    Cancelled --> Queued: Continue
+    Done --> [*]
+    Skipped --> [*]
+```
+
+* After a question the job always goes back to `Running` first, and from there to its end.
+* Children of a folder can also start as `Paused` or `Cancelled`, when that was asked for while the folder was read.
+* `TransferQueue.Finish` decides what follows an error. Only `ConnectionFailed`, `HandshakeFailed` and `Ssh` are tried again (`IsRetryable`): twice, two seconds apart. New bytes set the count back to 0.
+* When a worker gets no connection but another one has it, the server probably allows no more sessions. The worker puts the job back and ends (`Leave`).
+* When nobody gets a connection and the retries are used up, the job fails and all other queued jobs are paused with the same reason. Otherwise each would try the login again, which can lock an account.
+
+### Editing a file of the server
+
+```mermaid
+sequenceDiagram
+    actor U as User
+    participant M as EditsModel
+    participant E as EditedFile
+    participant Q as TransferQueue
+    participant P as Editor program
+    U->>M: F4, EditThereAsync
+    M->>E: EditFolder.Open makes a folder for the copy
+    M->>Q: queue the download
+    Q-->>M: Ended with Done
+    M->>E: Arrived
+    M->>P: Editors.Start
+    loop WatchAsync, every second
+        M->>E: Check
+        opt saved, and unchanged for two looks
+            E-->>M: upload request
+            M->>Q: queue the upload
+            Q-->>M: Ended
+            alt arrived
+                M->>E: Saved
+            else not arrived
+                M->>E: NotSaved, the row offers Save again
+            end
+        end
+    end
+    U->>M: Stop
+    M->>E: EditFolder.Close deletes the copy when nothing is unsent
+```
+
+* The upload request carries `Replaces`, the size and time the server file had when it was last seen. If the server file is still like that, it is replaced without a question. If not, the usual question comes.
+* Only one upload of a file is under way at a time.
+* The file is always handed to a chosen `.exe` as an argument (`Editors.StartInfo`). It is never opened "as Windows would", because that would run a script.
+* A file on this PC is opened directly by `EditHere`, without a copy.
+
+### Comparing and synchronising
+
+"Compare" (`MainModel.Compare`) uses only the rows on screen: `FolderSync.Differences` returns the names to mark. "Synchronise" opens `SyncWindow` with a `SyncModel`.
+
+```mermaid
+sequenceDiagram
+    actor U as User
+    participant M as SyncModel
+    participant F as FolderSync
+    participant Q as TransferQueue
+    U->>M: Compare
+    M->>F: CompareAsync
+    F->>F: read both trees, follow no links
+    F-->>M: list of SyncItem
+    M-->>U: rows, some of them ticked
+    U->>M: Synchronise
+    opt deletes are ticked
+        M->>U: confirm
+    end
+    M->>F: Transfers
+    F-->>M: requests with stamp and target folder
+    M->>Q: Enqueue
+    loop each ticked delete
+        M->>F: DeleteAsync
+        F->>F: check again, then delete
+    end
+    opt something was to be deleted
+        M->>M: refresh both lists
+    end
+```
+
+* Two files are the same when the size is equal and the times differ by two seconds at most.
+* `DeleteAsync` deletes only when the folder is still the same one, the item is unchanged (for a folder, its whole content), and the other side still does not have it.
+* A change of an option throws the list away (`Outdate`), so the user never runs a list that belongs to other options.
+
+### Tabs and closing
+
+One tab is one `SessionView` with one `MainModel`. All views stay in the `Host` grid of `MainWindow` and only the current one is visible, so transfers in other tabs go on. The tabs share the `Profile`.
+
+```mermaid
+flowchart TD
+    close["User closes the window"] --> ask{"ConfirmLeaving: unfinished transfers or open files?"}
+    ask -->|"user says no"| stay["The window stays"]
+    ask -->|"nothing open, or user says yes"| save["Save the window position, hide the window"]
+    save --> wait["EndAsync for each tab, 8 seconds at most"]
+    wait --> order["For each: pause the queue, end the edits, close the session"]
+    order --> done["Close"]
+```
+
+* `MainModel.CloseAsync` fixes the order: detach the queue and the list from the window, wait for `TransferQueue.DisposeAsync`, then `EditsModel.End`, then close the session. The edits come after the queue because an upload may still read a copy.
+* `MainWindow.CloseTabAsync` asks the same question for one tab. The last tab is not removed, it only disconnects.
+
+## 4. Threads and locking
+
+| Where | What runs there |
+|---|---|
+| UI thread | Views, models, every change of a bound property, and all dialogs |
+| Thread pool, through `LocalSource` | Reading and changing the local disk |
+| Thread pool, one task for each worker | `TransferQueue.WorkAsync`, `TransferRunner`, uploads and downloads |
+| The SSH library | Its own network work. It calls back into `SftpSession.CheckHostKeyAsync`, so do not count on the UI thread there |
+
+**Models live on the UI thread.** Their `await` returns there, so they need no lock. After each `await` something else may have happened: the user may be in another folder, or disconnected. So the models read `Source`, `Path` and `RealPath` into local variables before they wait or ask, and compare afterwards. `PaneModel.LoadAsync` drops an answer that comes too late.
+
+**Core uses `ConfigureAwait(false)`** and must not count on the UI thread.
+
+**The queue has one lock,** `TransferQueue._lock`. It guards the list of jobs, their states and claims, the number of workers and connections, the waiting times, and the answers "for all". Rules for code under it:
+
+* Do not wait for anything: no network, no disk, no `await`, no dialog.
+* Do not cancel a `CancellationTokenSource`. Cancelling runs callbacks at once. `Stop` takes the source under the lock and cancels it after.
+* `TransferQueue.Changed` is raised under the lock. A handler may only pass the news on. It must not call the queue or wait for the UI thread. `TransfersModel` puts each piece of news into a `ConcurrentQueue` and posts one `TakeIn` to the UI thread.
+
+A `TransferJob` is an unchanging record. The queue publishes a new one for each change, so any thread may read it.
+
+**Other places that take turns:**
+
+| Lock | What for |
+|---|---|
+| `TransferQueue._prompt` | One question about a taken name at a time in each queue. After the wait the stored answers are checked again |
+| `Dialogs.OneQuestion` | One question of Core at a time in the whole app, across tabs |
+| `RememberingPrompter` | One host key question at a time, so the second worker finds the first answer |
+| Mutex `Local\MacSCP-sites-...` | Two copies of the app change `sites.json` one after the other |
+
+`Dialogs.OnUiAsync` brings a question from a worker to the UI thread, and closes the dialog when the transfer is cancelled meanwhile.
+
+## 5. Safety rules
+
+These rules protect the files and passwords of the user. Do not weaken one to make a feature easier. Each has tests, and most have a defect in `scripts/falsify.py`.
+
+| Rule | Where it is enforced |
+|---|---|
+| A changed or revoked host key is refused without a question | `SftpSession.CheckHostKeyAsync`, `KnownHosts.Check` |
+| An unknown host key needs an answer. With nobody to ask, the answer is no | `SftpSession.CheckHostKeyAsync` |
+| A `known_hosts` file that cannot be read is an error, not "unknown" | `KnownHosts` |
+| Secrets are only in Credential Manager. They are never written to a file | `SecretStore.cs`, `Site.cs` |
+| A saved secret goes only to the server, user and key it was saved for | `Site.IsSameLogin`, `LoginModel.Login`, `SiteStore.Update` |
+| A new part file on the server is private (0600) until it is complete. One that others can read or write is not continued | `SftpSession.UploadAsync` |
+| A local part file is continued only when it is a plain file with one link | `NativeFile.OpenPart` |
+| A file is never replaced without an answer or a matching `Replaces` stamp | `TransferQueue.Hooks.DecideAsync`, `TransferRunner.TransferFileAsync` |
+| A target that changed after the answer is asked about again | `EnsureSameAsync` in `TransferRunner` |
+| The target folder is checked before the transfer and after the question. An upload checks it again before data, rights and replacing. A folder swapped for a link gets nothing | `TransferRunner.IsStillInAsync`, `SftpSession.EnsureFolderAsync` |
+| The original of a move is deleted only when it is unchanged | `TransferRunner.RemoveOriginalAsync` |
+| A folder is not deleted when it is too high in the tree or a folder of the user | `LocalSource.IsDeletable`, `PosixPath.IsDeletable` |
+| Links are removed, never followed, in a delete | `SftpSession.RemoveRecursiveAsync` |
+| Local deletes go to the Recycle Bin. Wildcards and relative paths are refused | `RecycleBin.Remove` |
+| Before a rename, delete, new folder or change of rights on the server, the folder must still be the one on screen | `MainModel.EnsureSameAsync` |
+| A name from the server must be one path component | `PosixPath.IsSafeName`, `SftpSession.ListAsync`, `RemoteSource` |
+| A name Windows cannot hold is refused, never changed | `WindowsNames`, `TransferRunner.RefuseBadLocalName` |
+| A file from the server is never run | `Editors.StartInfo` |
+| Synchronising changes nothing before the list was shown, and checks each delete again | `SyncModel`, `FolderSync.DeleteAsync` |
+| A damaged `sites.json` is moved aside. One from a newer version is not changed | `SiteStore.Load`, `SiteStore.Writable` |
+
+Some gaps are known and cannot be closed with SFTP version 3. The code marks them with `DEFER(...)`, and [TODO.md](../../TODO.md) explains them: `M1-rmrf-race`, `M1-part-race`, `M2-resume-integrity`.
+
+## 6. Where data is kept
+
+The table for users is in [README.md](README.md#where-things-are-kept). This one names the code.
+
+| What | Where | Code |
+|---|---|---|
+| Sites | `%APPDATA%\MacSCP\sites.json` | `SiteStore` |
+| Settings and window position | `%APPDATA%\MacSCP\state.json` | `Profile`, `AppState` |
+| Copies for the editor | `%LOCALAPPDATA%\MacSCP\edit\<guid>\` | `EditFolder` |
+| Passwords and passphrases | Credential Manager, `MacSCP/<site id>` | `CredentialManagerStore` |
+| Host keys | `%USERPROFILE%\.ssh\known_hosts`, and `%ProgramData%\ssh\ssh_known_hosts` read only | `KnownHosts` |
+| Unfinished transfers | `<name>.<12 characters>.macscp-part` beside the target | `SftpSession.PartPath` |
+| The installed app | `%LOCALAPPDATA%\Programs\MacSCP` | `installer/MacSCP.iss` |
+| Results of the scripts | `artifacts\`, not in git | `scripts/` |
+
+With `--profile FOLDER`, `sites.json`, `state.json`, `known_hosts` and `edit\` are in that folder, the credentials start with `MacSCP <folder>`, and the `known_hosts` of the PC is not read. The queue is not saved: it ends with the app, but the part files stay.
+
+There is no log file.
+
+## 7. Common changes
+
+After each change run the tests, and check that a new test fails without your change (see [section 8](#8-tests-tools-and-releases)).
+
+### Add a command with a key and a button
+
+1. Put what it does into a method of `Models/MainModel.cs`, or `PaneModel.cs` when it concerns one list. Ask through `IDialogs`.
+2. In the constructor of `Views/SessionView.xaml.cs`, declare a `Command`: label, glyph (a character of Segoe Fluent Icons, or `null`), key, modifiers, when it is possible (`Can`), and what it runs.
+3. Add it to `_commands` for the key. For a button, add it to a group of the toolbar or to the array for the `Keys` bar. For a context menu, add it to the call of `Menu`.
+4. A key works only while a file list has the focus. If it must work elsewhere, add it to `everywhere` in `Press`. In a text box no command key works.
+5. The button gets the automation id `Tool`, `Key` or `Queue` plus the label without spaces. Use it in a test in `WindowTests.cs` or `ServerWindowTests.cs`.
+6. Add the key to the table in `README.md`.
+
+### Add a setting
+
+1. Add a property with a default to `AppState` in `Models/Profile.cs`. An older `state.json` without it then loads with the default.
+2. Read it with `Profile.LoadState()`.
+3. Write it with `SaveState(LoadState() with { ... })`, so the other settings stay. `EditsModel` does it for the editor, `MainWindow.OnClosing` for the window.
+4. Test it in `ShellTests.cs`, and add it to the table in `README.md`.
+
+Something that belongs to one server goes into `Site` instead. The Mac version reads the same format, so look at `SiteStore.cs` and the other version first.
+
+### Add a file operation on the server
+
+1. Add a method to `Sftp/SftpSession.Files.cs`. Wrap the library call in `RunAsync`, which adds the time limit and turns errors into `MacScpException`. If the operation creates a name, wrap it in `PreciselyAsync` too, so a taken name gives `AlreadyExists`.
+2. If this PC needs it as well, add it to `IFileSource`, `LocalSource` and `RemoteSource`. If not, call it through `RemoteSource.Session`, as `PropertiesAsync` does for the rights.
+3. Add a method to `MainModel.cs`. Follow `RenameAsync`: read `Source`, `Path` and `RealPath` first, then ask, then call `EnsureSameAsync` and the operation inside `RunAsync`, then refresh.
+4. If it deletes or overwrites, read [section 5](#5-safety-rules) first.
+5. Tests: `FileOperationTests.cs` for the session, `SourceTests.cs` for the sources, `MainTests.cs` for the model.
+6. Add a command for it, as above.
+
+### Add a column to the file lists
+
+1. If the data is new, add it to `FileEntry`, and fill it in `LocalSource` and in `SftpSession.Files.cs`.
+2. Add a property with the text to `Row` in `Models/PaneModel.cs`.
+3. Add a value to `SortColumn`, and a case to `PaneModel.Compare`.
+4. Add a `GridViewColumn` to `Views/PaneView.xaml`. The `Tag` of its header must be the name of the `SortColumn` value, because `PaneView` reads it with `Enum.Parse`. A wrong name fails as soon as the list is shown.
+5. If only one side has it, remove it for the other in the constructor of `PaneView`, as for `RightsColumn`.
+6. For a sort key, extend the list of `SortColumn` values in the constructor of `SessionView`. The keys count up from Ctrl+F3.
+7. Test the order in `PaneTests.cs`.
+
+A column of the transfer list is in `SessionView.xaml` and shows a property of `TransferRow`.
+
+### Add a dialog
+
+1. Add a method to `IDialogs`. It takes plain data and returns the answer, or `null` when the user cancels.
+2. Write it in `Views/Dialogs.cs` with the private class `Box`: `Say` for text, `Line` for a field, `Answer` for a button. With `danger` the button Cancel has the focus.
+3. Add it to `FakeDialogs` in `tests/MacSCP.App.Tests/Ui.cs`. A question a test did not expect must make it fail.
+4. Models call it on the UI thread. A question that comes from a worker must go through `OnUiAsync` and have a safe answer for the case that it cannot be shown.
+5. For a larger window, follow `SyncWindow.xaml` with `SyncModel`.
+
+A new colour must be in `Light.xaml`, `Dark.xaml` and `Contrast.xaml` under the same key. Use it with `DynamicResource`, or it does not change with the theme.
+
+## 8. Tests, tools and releases
+
+### What you need
+
+The .NET SDK named in `global.json`, PowerShell 7, Git for Windows, and Docker Desktop for the test server. Also Python for `falsify.py`, and Inno Setup 7 and the Windows SDK for the installer.
+
+### Running the app while you work
+
+Open `MacSCP.slnx` in Visual Studio, make `MacSCP.App` the start project, and set the command line to `--profile C:\some\empty\folder`. Then your own sites, passwords and known servers are not touched.
+
+The test server is a good server to try things on. `scripts/test.ps1` starts it if needed. It listens on `127.0.0.1` port 2222, user `tester`, password `testpass`. The user `limited` with the same password is not allowed to change rights and times. More about it is in [docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md).
+
+Good places for a breakpoint: `SessionView.Press` for a key, `MainModel.ConnectAsync` for a login, `TransferQueue.Finish` for the end of any transfer, `SftpSession.Map` for any error of the SSH library.
+
+### Running tests
+
+```powershell
+scripts/test.ps1                        # debug build, all tests
+scripts/test.ps1 -Release               # optimised build
+scripts/test.ps1 -Coverage              # writes artifacts/coverage-<test program>.xml
+scripts/test.ps1 -Filter "*QueueTests"  # only classes that match
+```
+
+Run both builds before a release. The app calls Windows functions directly, and a mistake there can show only in the optimised build.
+
+For one test, start the test program itself after a build:
+
+```powershell
+tests/MacSCP.Core.Tests/bin/Debug/net11.0-windows/MacSCP.Core.Tests.exe --filter-method "*.Name_of_the_test"
+tests/MacSCP.App.Tests/bin/Debug/net11.0-windows/win-x64/MacSCP.App.Tests.exe --filter-method "*.Name_of_the_test"
+```
+
+`test.ps1` counts a skipped test as a failure. Without the server, tests fail and do not skip.
+
+The coverage files are in the Cobertura format. Visual Studio and most coverage viewers read it.
+
+What each test class covers is in [section 2](#testsmacscpcoretests). How the tests work:
+
+* `TestServer` gives each test class its own folder on the server and on this PC, and removes both. `Shell` runs a command inside the container, for example to change a file behind the back of the app.
+* `CuttableProxy` cuts, freezes or slows down a connection.
+* App tests run inside `Ui.RunAsync`, on one UI thread with the real resources. `Ui.UntilAsync` waits for something to become true. Do not use a fixed delay.
+* The app tests run on a desktop nobody sees, so they do not take the focus. Set `MACSCP_VISIBLE=1` to see the windows.
+* The end to end tests start the real program. `MACSCP_EXE` names another one to test, and `MACSCP_PICTURES` a folder for pictures of the windows. `MACSCP_TEST_PORT` sets another port for the server.
+* A test that uses a dangerous path must use `RecordingRemover` or `OnlyInside`, never the real remover.
+
+### Checking that the tests notice defects
+
+`scripts/falsify.py` puts one defect at a time into a copy of the source, builds it, and runs the tests that should fail.
+
+```powershell
+python scripts/falsify.py               # all defects, takes long
+python scripts/falsify.py "queue:"      # only those with this text in the name
+```
+
+| Result | Meaning |
+|---|---|
+| `noticed` | A test failed, twice. This is what you want |
+| `NOT NOTICED` | No test failed. Write or repair a test |
+| `BAD MUTATION` | The text to replace is not in the file exactly once. The code has changed, so update the entry |
+| `DOES NOT BUILD` | The defect is not valid C#. Change the entry |
+
+It works in five copies below `artifacts/falsify`. Your source is never changed. `noticed.json` there remembers which test noticed each defect, and that test runs first the next time. The exit code is 1 when any defect was not noticed.
+
+To add a defect, append a line to the list `M`. This one is in it already:
+
+```python
+('two jobs write one file',Q,'if (IsClaimed(DestinationOf(e.Job), e)) continue;','','*QueueTests'),
+```
+
+The parts are: a name, the file, the text to find, the text to put there, and the test classes to run. A path that starts with `App/` is below `src/MacSCP.App`. Any other is below `src/MacSCP.Core`, and the letters at the top of the list, such as `Q`, are short names for files there. The text to find must be in the file exactly once.
+
+Never add a defect that removes a guard while a real delete can follow. For this reason the check for wildcards in `RecycleBin` is not in the list.
+
+### The installer
+
+```powershell
+scripts/installer.ps1        # publish, sign, build the installer
+scripts/test-installer.ps1   # install, test, upgrade, remove
+```
+
+`installer.ps1` calls `publish.ps1` (the app with .NET inside) and `certificate.ps1`, signs the three files of the app, and lets Inno Setup build and sign the installer. The result in `artifacts/installer` is the setup program, `MacSCP.cer` and `SHA256SUMS.txt`.
+
+`test-installer.ps1` really installs, into a temporary folder. It stops when MacSCP is installed on the PC. It needs the test server and a debug build of the app tests, so run `test.ps1` first. With `-Falsify` it builds nine broken installers and checks that each is noticed.
+
+Never change `AppId` in `installer/MacSCP.iss`. Windows would treat the next version as another program and not replace the old one.
+
+### Making a release
+
+There is no build server and no script that publishes. A release is made by hand:
+
+1. Raise `<Version>` in `Directory.Build.props`. It is the only place.
+2. Run `scripts/test.ps1` and `scripts/test.ps1 -Release`.
+3. Run `python scripts/falsify.py`.
+4. Run `scripts/installer.ps1`. With `-Timestamp` the signatures stay valid after the certificate has ended. This contacts a public service.
+5. Run `scripts/test-installer.ps1`.
+6. Commit the new version and push.
+7. Hand out all three files from `artifacts/installer`.
+
+### Replacing the certificate
+
+`certificate.ps1` uses the newest certificate `CN=MacSCP` of the current user that is valid for more than 30 days. If there is none, it creates one for five years. So a replacement happens by itself in the next `installer.ps1`.
+
+* The private key cannot be exported. On another PC the script creates another certificate.
+* A new certificate has a new thumbprint. Users who compare it must be told, so publish it. [installer/README.md](installer/README.md) explains the check to them.
+* To use a certificate from an authority, `installer.ps1` and `certificate.ps1` must be changed to find it. The checks in `test-installer.ps1` expect a self-signed one.
+
+### Updating the SSH library
+
+1. Read what changed in Tmds.Ssh.
+2. Change the version in `src/MacSCP.Core/MacSCP.Core.csproj`. Keep the brackets: `[0.91.0]` means exactly this version.
+3. Run `dotnet restore MacSCP.slnx --force-evaluate`, and look at the changes in the four `packages.lock.json`.
+4. Only `SftpSession.cs`, `SftpSession.Files.cs` and `SftpSession.Transfer.cs` should need changes.
+5. Run all tests, debug and release. `ConnectionTests`, `AgentTests`, `FileOperationTests` and `TransferTests` check the behaviour of the library the app relies on.
+
+### Updating .NET
+
+1. A newer patch or feature band of .NET 11: install the SDK. `global.json` accepts it. Refresh the lock files as above.
+2. A new main version: change `global.json`, and `TargetFramework` in `Directory.Build.props`. Then change the folder name `net11.0-windows` in `scripts/falsify.py` and `scripts/test-installer.ps1`, and in this guide.
+3. Refresh the lock files, run all tests in both builds, then build and test the installer. The installer contains .NET, so a security update of .NET needs a new release of the app.
+
+## 9. Troubleshooting
+
+| What you see | Where to look |
+|---|---|
+| "Docker does not answer" | Start Docker Desktop |
+| Many tests fail at once with a connection error | The test server is not running or stuck. In Git Bash: `../../shared/test-server/sftp-server.sh status`. If it is stuck, `reset` removes it with its keys, and `start` makes a new one |
+| A change to the `Dockerfile` of the test server has no effect | Raise the number in `IMAGE` in `sftp-server.sh`, then run its `start`. `test.ps1` does not start the server again when it is already running |
+| `publish.ps1` or `installer.ps1` fails in the restore | They accept only what the lock files say, and a package version changed. Run `dotnet restore MacSCP.slnx --force-evaluate` and commit the lock files |
+| The build stops on a warning | Warnings are errors here. Fix the cause |
+| The build cannot write `MacSCP.dll` or `MacSCP.exe` | The app is still running from the build folder |
+| App tests end with exit code 99 | They reached the limit of `OwnDesktop`. A dialog may be waiting for an answer. Run with `MACSCP_VISIBLE=1` |
+| A test says a question was not expected | `FakeDialogs` got a question the test has no answer for. Often this is the real finding |
+| "Something went wrong" in the app | An error no code expected. `App.xaml.cs` shows it and goes on. The whole error goes to the error output. Run in the debugger to see it |
+| "The key of ... is not the one recorded in ..." | `SftpSession.CheckHostKeyAsync`. Only if the server was really set up again, remove its line from `known_hosts` |
+| Login works in `ssh` but not here | `SftpSession.Credentials`. PuTTY keys and one time codes are not supported. For the agent, the Windows service must run |
+| A transfer stays in "queued" | Another job writes to the same file (`IsClaimed`), or the queue waits two seconds after a network error (`NotBefore`, `_offlineUntil`) |
+| All transfers are paused with the same reason | No connection could be made. See `TransferQueue.Finish`. After the cause is gone, choose Continue |
+| A transfer starts from 0 and does not resume | The source changed, or the part file on the server is open to others, or the target has another name. Then the id or the checks do not match |
+| "The folder is no longer the one the list shows" | The folder was replaced or is a link that leads elsewhere now. Refresh |
+| A colour is missing | A key is missing in one of the three colour files |
+| A new button is always disabled | Its `Can` returns false. `UpdateButtons` runs it after most input and after changes of the model |
+| "MacSCP is installed on this PC" from `test-installer.ps1` | Remove the installed app first. The test will not touch it |
+| "Inno Setup 7 is missing" or "signtool.exe is missing" | Install them. The message says from where, or what to choose |
+| `BAD MUTATION` from `falsify.py` | The code of that defect was changed. Update its entry |
+| "Another run is at work in the same copies" from `falsify.py` | A second run. Wait for it. `artifacts/falsify/pid` holds its process number |
