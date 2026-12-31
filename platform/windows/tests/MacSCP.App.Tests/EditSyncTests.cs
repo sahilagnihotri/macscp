@@ -7,9 +7,8 @@ using MacSCP.Core.Transfers;
 namespace MacSCP.App.Tests;
 
 /// <summary>Editing and synchronising, on the model and the disposable server. The editor is this test.</summary>
-public sealed partial class MainTests
+public sealed class EditSyncTests(TestServer server) : MainTestBase(server), IClassFixture<TestServer>
 {
-    private readonly List<(string Program, string File)> _started = [];
     private static readonly string Notepad = Path.Combine(Environment.SystemDirectory, "notepad.exe");
 
     /// <summary>Opens a file of the server in the "editor" and gives its row.</summary>

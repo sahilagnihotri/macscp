@@ -5,16 +5,18 @@ using MacSCP.Core.Transfers;
 
 namespace MacSCP.Core.Tests;
 
-public sealed class QueueTests(TestServer server) : IClassFixture<TestServer>
+/// <summary>What the tests of the queue share. There are two classes, because the tests of one class wait for each other.</summary>
+public abstract class QueueTestBase(TestServer server)
 {
-    private const string Part = SftpSession.PartSuffix;
-    private readonly string _id = Guid.NewGuid().ToString("N")[..8];
-    private string R(string n) => $"{server.Remote}/{_id}-{n}";
-    private string L(string n) => Path.Combine(server.Local, $"{_id}-{n}");
-    private static TransferRequest Up(string l, string r, bool dir = false) => new(TransferDirection.Upload, l, r, dir);
-    private static TransferRequest Down(string r, string l, bool dir = false) => new(TransferDirection.Download, l, r, dir);
+    protected readonly TestServer server = server;
+    protected const string Part = SftpSession.PartSuffix;
+    protected readonly string _id = Guid.NewGuid().ToString("N")[..8];
+    protected string R(string n) => $"{server.Remote}/{_id}-{n}";
+    protected string L(string n) => Path.Combine(server.Local, $"{_id}-{n}");
+    protected static TransferRequest Up(string l, string r, bool dir = false) => new(TransferDirection.Upload, l, r, dir);
+    protected static TransferRequest Down(string r, string l, bool dir = false) => new(TransferDirection.Download, l, r, dir);
 
-    private sealed class Resolver(Func<ConflictInfo, CancellationToken, Task<ConflictDecision>> answer) : IConflictResolver
+    protected sealed class Resolver(Func<ConflictInfo, CancellationToken, Task<ConflictDecision>> answer) : IConflictResolver
     {
         public ConcurrentQueue<ConflictInfo> Asked { get; } = new();
         public int AtOnce, MaxAtOnce;
@@ -27,23 +29,33 @@ public sealed class QueueTests(TestServer server) : IClassFixture<TestServer>
         }
     }
 
-    private TransferQueue Queue(IConflictResolver? resolver = null, SessionFactory? connect = null, ConflictPolicy policy = ConflictPolicy.Ask, int workers = 2) =>
+    protected TransferQueue Queue(IConflictResolver? resolver = null, SessionFactory? connect = null, ConflictPolicy policy = ConflictPolicy.Ask, int workers = 2) =>
         new(connect ?? (_ => server.ConnectAsync()), resolver, policy, workers, retryDelay: TimeSpan.FromMilliseconds(100));
 
-    private static async Task Settle(TransferQueue q)
+    protected static async Task Settle(TransferQueue q)
     {
         await q.WaitUntilIdleAsync().WaitAsync(TimeSpan.FromSeconds(30));
         Assert.Equal(0, q.RefusedTransitions);
     }
 
-    private static async Task Until(Func<bool> condition)
+    protected static async Task Until(Func<bool> condition)
     {
         for (int i = 0; i < 1000 && !condition(); i++) await Task.Delay(10);
         Assert.True(condition(), "condition not reached");
     }
 
-    private void Remote(string name, string text) => TestServer.Shell($"printf '{text}' > '{R(name)}'");
+    protected void Remote(string name, string text) => TestServer.Shell($"printf '{text}' > '{R(name)}'");
 
+    protected static SessionFactory Through(TestServer server, CuttableProxy proxy) => async ct =>
+    {
+        var s = new SftpSession(server.Settings() with { Port = proxy.Port, OperationTimeout = TimeSpan.FromSeconds(5) });
+        await s.ConnectAsync(ct);
+        return s;
+    };
+}
+
+public sealed class QueueTests(TestServer server) : QueueTestBase(server), IClassFixture<TestServer>
+{
     [Fact]
     public async Task Moves_files_both_ways_on_one_session_per_worker()
     {
@@ -169,13 +181,6 @@ public sealed class QueueTests(TestServer server) : IClassFixture<TestServer>
     }
 
     // Slows the server side down enough to act in the middle of a transfer.
-    private static SessionFactory Through(TestServer server, CuttableProxy proxy) => async ct =>
-    {
-        var s = new SftpSession(server.Settings() with { Port = proxy.Port, OperationTimeout = TimeSpan.FromSeconds(5) });
-        await s.ConnectAsync(ct);
-        return s;
-    };
-
     [Fact]
     public async Task Pause_keeps_the_part_resume_continues_cancel_and_retry_work()
     {
@@ -745,7 +750,11 @@ public sealed class QueueTests(TestServer server) : IClassFixture<TestServer>
         Assert.True(answered);
         Assert.Empty(late);
     }
+}
 
+/// <summary>What happens to a file that is already at the destination, or was.</summary>
+public sealed class ReplaceQueueTests(TestServer server) : QueueTestBase(server), IClassFixture<TestServer>
+{
     [Theory]
     [InlineData(TransferDirection.Upload, ConflictAction.Skip)] [InlineData(TransferDirection.Upload, ConflictAction.KeepBoth)] [InlineData(TransferDirection.Upload, ConflictAction.Overwrite)]
     [InlineData(TransferDirection.Download, ConflictAction.Skip)] [InlineData(TransferDirection.Download, ConflictAction.KeepBoth)] [InlineData(TransferDirection.Download, ConflictAction.Overwrite)]
@@ -836,6 +845,23 @@ public sealed class QueueTests(TestServer server) : IClassFixture<TestServer>
         await Settle(q);
         Assert.Equal("640 team", TestServer.Shell($"stat -c '%a %G' {R("gone")}"));
         Assert.Equal(FileStamp.Of((await server.Session.FindAsync(R("gone")))!), q.Find(id)!.Arrived);
+    }
+
+    [Theory]
+    [InlineData("600", "600", false)] [InlineData("660", "640", false)] [InlineData("777", "644", false)]
+    [InlineData("600", "600", true)] [InlineData("660", "640", true)]
+    public async Task A_copy_beside_the_old_file_is_ours_and_not_open_to_more_people(string was, string mode, bool cut)
+    {
+        var name = $"beside{was}{cut}";
+        using var proxy = new CuttableProxy();
+        File.WriteAllBytes(L(name), TestServer.Bytes(cut ? 30_000_000 : 3)); Remote(name, "old"); TestServer.Shell($"chgrp team {R(name)}; chmod {was} {R(name)}");
+        await using var q = Queue(new Resolver(ConflictAction.KeepBoth), Through(server, proxy), workers: 1);
+        bool done = !cut;
+        q.Changed += (_, j) => { if (!done && j.BytesDone > 3_000_000) { done = true; ThreadPool.QueueUserWorkItem(_ => proxy.Cut()); } };
+        var id = q.Enqueue(Up(L(name), R(name)))[0];
+        await Settle(q);
+        Assert.Equal((TransferState.Done, cut ? 2 : 1), (q.Find(id)!.State, q.Find(id)!.Attempts));
+        Assert.Equal($"{was} team|{mode} tester", TestServer.Shell($"stat -c '%a %G' {R(name)}; stat -c '%a %G' '{R(name)} (2)'").Replace('\n', '|'));
     }
 
     [Fact]

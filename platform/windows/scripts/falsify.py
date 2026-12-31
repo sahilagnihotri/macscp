@@ -5,7 +5,7 @@ Needs the test container (scripts/test.ps1 starts it). Works in five copies unde
 so the next run builds faster. Which test noticed a defect is remembered there too, and that test is asked first the next time.
 A failure only counts when it happens twice: with several builds at once, a test can also fail because the PC is slow. The real sources are never touched. Exit code 1 when a defect goes unnoticed.
 """
-import json, msvcrt, os, queue, subprocess, sys, re
+import json, msvcrt, os, queue, re, subprocess, sys, threading
 from concurrent.futures import ThreadPoolExecutor
 here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 repo, work = os.path.dirname(os.path.dirname(here)), os.path.join(here, 'artifacts', 'falsify')
@@ -155,14 +155,14 @@ M=[
         progress?""","""        progress?""",'*TransferTests'),
 ('target: rights given before the look',T,"""        await EnsureFolderAsync().ConfigureAwait(false);
         if (overwrite""","""        if (overwrite""",'*TransferTests'),
-('target: folder in the list not guarded','App/Models/MainModel.cs','listed is null ? null : to.Source!.Join(listed, row.Name);','listed is null ? null : null;','*MainTests'),
-('target: link in the list refused','App/Models/MainModel.cs','row.IsLink || listed is null','listed is null','*MainTests'),
-('target: way up not guarded','App/Models/MainModel.cs','row.IsParent ? to.ListedParent','row.IsParent ? null','*MainTests'),
-('target: way up through a link not known','App/Models/PaneModel.cs','parent : await WhereAsync(parent)','parent : null','*MainTests'),
-('target: way up behind a link refused','App/Models/PaneModel.cs','source is RemoteSource && real == path ? parent','source is RemoteSource ? parent','*MainTests'),
-('target: dropped on a folder that is gone','App/Models/MainModel.cs','if (row is null || folder == LocalSource.Drives)','if (row is not null && folder == LocalSource.Drives)','*MainTests'),
+('target: folder in the list not guarded','App/Models/MainModel.cs','listed is null ? null : to.Source!.Join(listed, row.Name);','listed is null ? null : null;','*EditSyncTests'),
+('target: link in the list refused','App/Models/MainModel.cs','row.IsLink || listed is null','listed is null','*EditSyncTests'),
+('target: way up not guarded','App/Models/MainModel.cs','row.IsParent ? to.ListedParent','row.IsParent ? null','*EditSyncTests'),
+('target: way up through a link not known','App/Models/PaneModel.cs','parent : await WhereAsync(parent)','parent : null','*EditSyncTests'),
+('target: way up behind a link refused','App/Models/PaneModel.cs','source is RemoteSource && real == path ? parent','source is RemoteSource ? parent','*EditSyncTests'),
+('target: dropped on a folder that is gone','App/Models/MainModel.cs','if (row is null || folder == LocalSource.Drives)','if (row is not null && folder == LocalSource.Drives)','*EditSyncTests'),
 ('target: children not guarded',R,'TargetFolder: inside','TargetFolder: null','*SyncTests'),
-('target: pane does not say its folder','App/Models/MainModel.cs','if (!IsListed(to, folder, out var listedTo)) return false;','if (!IsListed(to, folder, out var listedTo)) return false; listedTo = null;','*MainTests'),
+('target: pane does not say its folder','App/Models/MainModel.cs','if (!IsListed(to, folder, out var listedTo)) return false;','if (!IsListed(to, folder, out var listedTo)) return false; listedTo = null;','*EditSyncTests'),
 ('tabs: question stays behind','App/Views/SessionView.xaml.cs','new Dialogs(host, () => host.Show(this))','new Dialogs(host, () => { })','*ServerWindowTests'),
 ('tabs: closed one stays connected','App/Views/MainWindow.xaml.cs','var ending = view.EndAsync();','var ending = Task.CompletedTask;','*ServerWindowTests'),
 ('tabs: closing does not ask','App/Views/MainWindow.xaml.cs','if (!view.Model.ConfirmLeaving(Tabs.Items.Count == 1 ? "Disconnect" : "Close tab") || ','if (','*ServerWindowTests'),
@@ -171,45 +171,48 @@ M=[
 ('tabs: failed login leaves a tab','App/Views/MainWindow.xaml.cs','            Remove(view);\n            await view.EndAsync();','            await view.EndAsync();','*ServerWindowTests'),
 ('tabs: all sessions on screen','App/Views/MainWindow.xaml.cs','v == Current ? Visibility.Visible : Visibility.Collapsed;','Visibility.Visible;','*ServerWindowTests'),
 ('tabs: buttons in two rows','App/Views/SessionView.xaml.cs','c == hidden ? null : c.Label','c.Label','*WindowTests'),
-('edit: link replaced by a file','App/Models/EditsModel.cs','if (row.IsLink) path = await source.Session.RealPathAsync(path);','','*MainTests'),
-('edit: large file without a question','App/Models/EditsModel.cs','entry.Size > Large &&','false &&','*MainTests'),
-('edit: failed save looks saved','App/Models/EditsModel.cs','            row.File.NotSaved();\n','','*MainTests'),
-('edit: kept both taken for the original','App/Models/EditsModel.cs','name != row.Name ? name : null','false ? name : null','*MainTests'),
+('edit: link replaced by a file','App/Models/EditsModel.cs','if (row.IsLink) path = await source.Session.RealPathAsync(path);','','*EditSyncTests'),
+('edit: large file without a question','App/Models/EditsModel.cs','entry.Size > Large &&','false &&','*EditSyncTests'),
+('edit: failed save looks saved','App/Models/EditsModel.cs','            row.File.NotSaved();\n','','*EditSyncTests'),
+('edit: kept both taken for the original','App/Models/EditsModel.cs','name != row.Name ? name : null','false ? name : null','*EditSyncTests'),
 ('edit: leaving does not warn','App/Models/EditsModel.cs','if (rows.Count == 0) return null;','return null;','*ServerWindowTests'),
-('edit: remembers what it should not','App/Models/EditsModel.cs','if (answer.Remember)','if (true)','*MainTests'),
-('edit: asks every time','App/Models/EditsModel.cs','if (!choose && usual','if (false && usual','*MainTests'),
-('sync: deletes without a question','App/Models/SyncModel.cs','if (deletes.Count > 0)\n','if (false)\n','*MainTests'),
-('sync: no warning for a shared folder','App/Models/SyncModel.cs','(shared ? MainModel.SharedWarning : "")','""','*MainTests'),
-('sync: old list after a new choice','App/Models/SyncModel.cs','if (Set(ref field, value && CanDelete)) Outdate();','Set(ref field, value && CanDelete);','*MainTests'),
-('sync: stopped comparison offers its rows','App/Models/SyncModel.cs','            mine.Token.ThrowIfCancellationRequested();\n','','*MainTests'),
+('edit: remembers what it should not','App/Models/EditsModel.cs','if (answer.Remember)','if (true)','*EditSyncTests'),
+('edit: asks every time','App/Models/EditsModel.cs','if (!choose && usual','if (false && usual','*EditSyncTests'),
+('sync: deletes without a question','App/Models/SyncModel.cs','if (deletes.Count > 0)\n','if (false)\n','*EditSyncTests'),
+('sync: no warning for a shared folder','App/Models/SyncModel.cs','(shared ? MainModel.SharedWarning : "")','""','*EditSyncTests'),
+('sync: old list after a new choice','App/Models/SyncModel.cs','if (Set(ref field, value && CanDelete)) Outdate();','Set(ref field, value && CanDelete);','*EditSyncTests'),
+('sync: stopped comparison offers its rows','App/Models/SyncModel.cs','            mine.Token.ThrowIfCancellationRequested();\n','','*EditSyncTests'),
 ('sync: space does nothing','App/Views/SyncWindow.xaml.cs','if (e.Key != Key.Space) return;','if (e.Key != Key.F24) return;','*ServerWindowTests'),
 ('sync: box for all not updated','App/Models/SyncModel.cs','Raise(nameof(CanRun)); Raise(nameof(AllTicked));\n    }','Raise(nameof(CanRun));\n    }','*ServerWindowTests'),
 ('sync: unusable name ticked for deletion','Sync/FolderSync.cs','WindowsNames.Problem(b.Name) is null, remote,','true, remote,','*SyncTests'),
-('final: target changed on the way',R,'&& FileStamp.Of(now) != agreed) throw','&& false) throw','*QueueTests'),
-('final: arrived part stays',R,'if (arrived is not null && decision.Action != ConflictAction.Overwrite)','if (false)','*QueueTests'),
-('final: never stops asking',R,'if (round == Rounds)','if (round == 9)','*QueueTests'),
-('final: answer for the rest hits what was agreed',Q,'policy?.Action != ConflictAction.Cancel && entry.Replace ==','policy is null && entry.Replace ==','*QueueTests'),
-('final: folder in another case refused',R,'inside = await target.RealFolderAsync(to, ct).ConfigureAwait(false);','inside = target.Join(into, target.LastComponent(to));','*QueueTests'),
+('final: target changed on the way',R,'&& FileStamp.Of(now) != agreed) throw','&& false) throw','*ReplaceQueueTests'),
+('final: arrived part stays',R,'if (arrived is not null && decision.Action != ConflictAction.Overwrite)','if (false)','*ReplaceQueueTests'),
+('final: never stops asking',R,'if (round == Rounds)','if (round == 9)','*ReplaceQueueTests'),
+('final: answer for the rest hits what was agreed',Q,'policy?.Action != ConflictAction.Cancel && entry.Replace ==','policy is null && entry.Replace ==','*ReplaceQueueTests'),
+('final: copy beside takes the owner',R,'like with { Owner = null, Permissions','like with { Permissions','*ReplaceQueueTests'),
+('final: copy beside open to more people',R,'like.Permissions & 0x1A4','like.Permissions','*ReplaceQueueTests'),
+('final: rights of a lost group given to ours',T,'mode = less;','','*TransferTests'),
+('final: folder in another case refused',R,'inside = await target.RealFolderAsync(to, ct).ConfigureAwait(false);','inside = target.Join(into, target.LastComponent(to));','*ReplaceQueueTests'),
 ('final: owner lost',T,'if (owner is { } was)','if (owner is { } was && was.Uid < -1)','*TransferTests'),
 ('final: refused owner not told',T,'if (ours.Uid != was.Uid) refused.Add("owner");','','*TransferTests'),
 ('final: group alone not tried',T,'(ours.Uid == was.Uid || !await','(true || !await','*TransferTests'),
-('final: rights of a file that has gone lost',T,'like is null ? DefaultMode : like.Kind','like is null || like.Size > -1 ? DefaultMode : like.Kind','*QueueTests'),
-('final: second try forgets the rights',R,'hooks.SetReplaced(like = existing);','like = existing;','*QueueTests'),
+('final: rights of a file that has gone lost',T,'like is null ? DefaultMode : like.Kind','like is null || like.Size > -1 ? DefaultMode : like.Kind','*ReplaceQueueTests'),
+('final: second try forgets the rights',R,'hooks.SetReplaced(like = existing);','like = existing;','*ReplaceQueueTests'),
 ('final: edit does not say which rights','Editing/EditFolder.cs',', Like: _opened)',')','*EditFolderTests'),
-('final: save does not know what arrived',R,'is { Kind: FileKind.File } now && now.Size == src.Size','is { Kind: FileKind.Other } now && now.Size == src.Size','*QueueTests'),
+('final: save does not know what arrived',R,'is { Kind: FileKind.File } now && now.Size == src.Size','is { Kind: FileKind.Other } now && now.Size == src.Size','*ReplaceQueueTests'),
 ('final: changed folder deleted','Sync/FolderSync.cs','if (now.IsDirectory && await ContentsAsync(source, path, ct).ConfigureAwait(false) != item.Contents)','if (false)','*SyncTests'),
 ('final: hidden names not counted','Sync/FolderSync.cs','\\0{hidden}\\0','\\0','*SyncTests'),
 ('final: unreadable tree offered','Sync/FolderSync.cs','catch (MacScpException e) when (e.Kind is ErrorKind.PermissionDenied or ErrorKind.NoSuchFile or ErrorKind.Local) { Tell("cannot be read, so it is not offered for deletion: " + e.Message); }','catch (MacScpException) { Add(action, reason, suggested); }','*SyncTests'),
 ('final: unfinished opening stays','Editing/EditFolder.cs','if (file.Sent is null) foreach','if (false) foreach','*EditFolderTests'),
-('final: paused save says nothing','App/Models/EditsModel.cs','row.Tell((row.IsHere ? "Not saved to the server: paused"','if (!row.IsHere) row.Tell((row.IsHere ? "Not saved to the server: paused"','*MainTests'),
-('final: paused save not tried again','App/Models/EditsModel.cs','if (row.File.SavedWhileWaiting()) SendAgain(row);','','*MainTests'),
-('final: paused save cannot go on','App/Models/EditsModel.cs','_transfers.Queue?.Resume(job); }','}','*MainTests'),
-('final: stopped opening forgotten at once','App/Models/EditsModel.cs','if (!row.IsHere && queue.Snapshot()','if (false && queue.Snapshot()','*MainTests'),
-('final: failed opening cannot be tried again','App/Models/EditsModel.cs','if (!open.IsProblem || open.IsHere) return;','return;','*MainTests'),
-('final: old session ends the new edits','App/Models/MainModel.cs','Edits.End(edits);','Edits.End([.. Edits.Rows]);','*MainTests'),
-('final: warning does not say what is lost','App/Models/EditsModel.cs','So save and close the files in the editor first.','','*MainTests'),
-('final: synchronise twice at once','App/Models/SyncModel.cs','IsBusy = true;   // From here on','// From here on','*MainTests'),
-('final: stop before the question ignored','App/Models/SyncModel.cs','if (mine.IsCancellationRequested) return false;','','*MainTests'),
+('final: paused save says nothing','App/Models/EditsModel.cs','row.Tell((row.IsHere ? "Not saved to the server: paused"','if (!row.IsHere) row.Tell((row.IsHere ? "Not saved to the server: paused"','*EditSyncTests'),
+('final: paused save not tried again','App/Models/EditsModel.cs','if (row.File.SavedWhileWaiting()) SendAgain(row);','','*EditSyncTests'),
+('final: paused save cannot go on','App/Models/EditsModel.cs','_transfers.Queue?.Resume(job); }','}','*EditSyncTests'),
+('final: stopped opening forgotten at once','App/Models/EditsModel.cs','if (!row.IsHere && queue.Snapshot()','if (false && queue.Snapshot()','*EditSyncTests'),
+('final: failed opening cannot be tried again','App/Models/EditsModel.cs','if (!open.IsProblem || open.IsHere) return;','return;','*EditSyncTests'),
+('final: old session ends the new edits','App/Models/MainModel.cs','Edits.End(edits);','Edits.End([.. Edits.Rows]);','*EditSyncTests'),
+('final: warning does not say what is lost','App/Models/EditsModel.cs','So save and close the files in the editor first.','','*EditSyncTests'),
+('final: synchronise twice at once','App/Models/SyncModel.cs','IsBusy = true;   // From here on','// From here on','*EditSyncTests'),
+('final: stop before the question ignored','App/Models/SyncModel.cs','if (mine.IsCancellationRequested) return false;','','*EditSyncTests'),
 ('final: last tab goes','App/Views/MainWindow.xaml.cs','if (Tabs.Items.Count == 1) { await view.Model.DisconnectAsync(); return; }','','*ServerWindowTests'),
 ('final: two questions at once','App/Views/Dialogs.cs','OneQuestion = new(1);','OneQuestion = new(9);','*ServerWindowTests'),
 ('window: reason for a refused name not read out','App/Views/Dialogs.cs','if (why.Text != before) why.Announce();','','*WindowTests'),
@@ -234,7 +237,7 @@ M=[
 ('window: reason of a pause not shown','App/Models/TransfersModel.cs',' + (Job.Reason is { } why ? ": " + why : "")','','*WindowTests'),
 ('window: pause for a reason is no problem','App/Models/TransfersModel.cs','TransferState.Done or TransferState.Paused, Reason','TransferState.Done, Reason','*WindowTests'),
 ]
-slots = queue.Queue()
+slots = queue.Queue(); writing = threading.Lock()
 def prepare(n):
     slot = os.path.join(work, f'slot{n}')
     for part in ('platform/windows', 'shared'):
@@ -253,6 +256,7 @@ def failures(tests):
         subprocess.run(['taskkill', '/T', '/F', '/PID', str(p.pid)], capture_output=True)
         p.communicate()
         return {'the tests hang'}, -1
+    if p.returncode == 3: return {'the tests hang'}, 3   # They reached their own time limit.
     return set(re.findall(r'^failed MacSCP\.(?:Core|App)\.Tests\.(\S+?)(?:\(| \()', out, re.M)), p.returncode
 def run(m):
     name, file, old, new, flt = m
@@ -273,7 +277,10 @@ def run(m):
                 failed, code = failures(exe + ['--stop-on-fail', 'on'] + tests)
                 if failed: failed &= failures(exe + (tests if 'the tests hang' in failed else ['--filter-method', *('*.' + x for x in failed)]))[0]
                 if failed: break
-            if failed and 'the tests hang' not in failed: known[name] = sorted(failed)[0]
+            if failed and 'the tests hang' not in failed:
+                with writing:   # At once, so that a run that is stopped was not for nothing.
+                    known[name] = sorted(failed)[0]
+                    with open(memory, 'w', encoding='utf-8') as f: json.dump(known, f, indent=0)
         finally: open(p, 'wb').write(original)
         return f'noticed   {name}: {len(failed)} ({", ".join(sorted(failed)[:3])})' if failed else f'NOT NOTICED {name} (exit {code})'
     finally: slots.put(slot)
@@ -281,6 +288,7 @@ os.makedirs(work, exist_ok=True)
 lock = open(os.path.join(work, 'lock'), 'w')
 try: msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
 except OSError: sys.exit('Another run is at work in the same copies.')
+with open(os.path.join(work, 'pid'), 'w') as f: f.write(str(os.getpid()))   # To stop this run and no other.
 only = sys.argv[1:]
 memory = os.path.join(work, 'noticed.json')
 known = json.load(open(memory, encoding='utf-8')) if os.path.exists(memory) else {}
@@ -290,6 +298,5 @@ with ThreadPoolExecutor(5) as ex:
     list(ex.map(prepare, range(5)))
     for line in ex.map(run, todo):
         bad += not line.startswith('noticed'); print(line, flush=True)
-with open(memory, 'w', encoding='utf-8') as f: json.dump(known, f, indent=0)
 print(f'{len(todo) - bad} of {len(todo)} defects noticed')
 sys.exit(bad > 0)

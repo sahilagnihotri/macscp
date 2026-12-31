@@ -104,19 +104,20 @@ public sealed partial class TransferTests(TestServer server) : IClassFixture<Tes
     [Theory]
     [InlineData("tester", "team", true, null)]
     [InlineData("guest", "team", false, "owner")]    // Only root gives files away.
-    [InlineData("guest", "nobody", false, "owner and group")]
-    [InlineData("tester", "nobody", false, "group")]
-    [InlineData("guest", "nobody", true, null, true)]
-    public async Task Replacing_a_file_keeps_its_owner_and_group_or_says_so(string owner, string group, bool kept, string? told, bool asRoot = false)
+    [InlineData("guest", "nobody", false, "owner, group, rights", "664", "644")]   // Our group must not get what theirs had.
+    [InlineData("tester", "nobody", true, "group and rights", "640", "600")]
+    [InlineData("tester", "nobody", true, "group", "644", "644")]
+    [InlineData("guest", "nobody", true, null, "664", "664", true)]
+    public async Task Replacing_a_file_keeps_its_owner_and_group_or_says_so(string owner, string group, bool kept, string? told, string was = "664", string mode = "664", bool asRoot = false)
     {
         var remote = R();
-        TestServer.Shell($"echo old > {remote}; chown {owner}:{group} {remote}; chmod 664 {remote}", "root");
+        TestServer.Shell($"echo old > {remote}; chown {owner}:{group} {remote}; chmod {was} {remote}", "root");
         var local = server.LocalFile(Path.GetRandomFileName(), [1, 2, 3]);
         await using var session = asRoot ? await server.ConnectAsRootAsync() : await server.ConnectAsync();
         var remark = await session.UploadAsync(local, remote, overwrite: true);
         Assert.Equal(told is null ? null : $"the server did not take over its {told}", remark);
         var now = TestServer.Shell($"stat -c '%U %G %a %s' {remote}").Split(' ');
-        Assert.Equal((kept ? owner : "tester", told?.Contains("group") == true ? "tester" : group, "664", "3"), (now[0], now[1], now[2], now[3]));
+        Assert.Equal((kept ? owner : "tester", told?.Contains("group") == true ? "tester" : group, mode, "3"), (now[0], now[1], now[2], now[3]));
     }
 
     [Fact]

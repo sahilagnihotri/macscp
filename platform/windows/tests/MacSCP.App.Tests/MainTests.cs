@@ -6,13 +6,16 @@ using MacSCP.Core.Transfers;
 
 namespace MacSCP.App.Tests;
 
-public sealed partial class MainTests(TestServer server) : IClassFixture<TestServer>
+/// <summary>What the tests of the window model share. There are two classes, because the tests of one class wait for each other.</summary>
+public abstract class MainTestBase(TestServer server)
 {
-    private readonly FakeDialogs _dialogs = new();
-    private string L(string name) => Path.Combine(server.Local, name);
+    protected readonly TestServer server = server;
+    private protected readonly List<(string Program, string File)> _started = [];
+    private protected readonly FakeDialogs _dialogs = new();
+    protected string L(string name) => Path.Combine(server.Local, name);
 
     /// <summary>A connected window model with its own folder on each side.</summary>
-    private Task WithAsync(Func<MainModel, OnlyInside, Task> test, Func<Site, Site>? change = null, string? secret = TestServer.Password, bool connect = true) => Ui.RunAsync(async () =>
+    private protected Task WithAsync(Func<MainModel, OnlyInside, Task> test, Func<Site, Site>? change = null, string? secret = TestServer.Password, bool connect = true) => Ui.RunAsync(async () =>
     {
         var id = Guid.NewGuid().ToString("N")[..8];
         var profile = new Profile(L("profile-" + id));
@@ -34,9 +37,12 @@ public sealed partial class MainTests(TestServer server) : IClassFixture<TestSer
         }
     });
 
-    private static Row Row(PaneModel pane, string name) => pane.Rows.Single(r => r.Name == name);
-    private static Task IdleAsync(MainModel m) => Ui.UntilAsync(() => m.Transfers.Rows.Count > 0 && m.Transfers.Rows.All(r => !r.Job.State.IsActive()), "transfers to end");
+    protected static Row Row(PaneModel pane, string name) => pane.Rows.Single(r => r.Name == name);
+    protected static Task IdleAsync(MainModel m) => Ui.UntilAsync(() => m.Transfers.Rows.Count > 0 && m.Transfers.Rows.All(r => !r.Job.State.IsActive()), "transfers to end");
+}
 
+public sealed class MainTests(TestServer server) : MainTestBase(server), IClassFixture<TestServer>
+{
     [Fact]
     public Task Copies_both_ways_and_shows_what_arrived() => WithAsync(async (m, _) =>
     {

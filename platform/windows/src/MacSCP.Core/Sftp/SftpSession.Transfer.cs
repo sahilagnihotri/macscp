@@ -159,10 +159,18 @@ public sealed partial class SftpSession
             {
                 if (ours.Uid != was.Uid) refused.Add("owner");
                 // Only root gives files away, but everyone may choose among their own groups.
-                if (ours.Gid != was.Gid && (ours.Uid == was.Uid || !await TrySetAsync((_, t) => output.SetAttributesAsync(ids: (ours.Uid, was.Gid), cancellationToken: t)).ConfigureAwait(false))) refused.Add("group");
+                if (ours.Gid != was.Gid && (ours.Uid == was.Uid || !await TrySetAsync((_, t) => output.SetAttributesAsync(ids: (ours.Uid, was.Gid), cancellationToken: t)).ConfigureAwait(false)))
+                {
+                    refused.Add("group");
+                    // What the old group was allowed is not for ours. It gets what everyone gets.
+                    var others = (UnixFilePermissions)(((int)mode & 7) << 3) & mode;
+                    var less = (UnixFilePermissions)((int)mode & ~0x38) | others;
+                    if (less != mode) refused.Add("rights");
+                    mode = less;
+                }
             }
         }
-        if (!await TrySetAsync((_, t) => output.SetAttributesAsync(permissions: mode, cancellationToken: t)).ConfigureAwait(false)) refused.Add("rights");
+        if (!await TrySetAsync((_, t) => output.SetAttributesAsync(permissions: mode, cancellationToken: t)).ConfigureAwait(false) && !refused.Contains("rights")) refused.Add("rights");
         if (modified.ToUnixTimeSeconds() is < 0 or > uint.MaxValue || !await TrySetAsync((_, t) => output.SetAttributesAsync(times: (modified, modified), cancellationToken: t)).ConfigureAwait(false)) refused.Add("date");
         async Task<bool> TrySetAsync(Func<SftpClient, CancellationToken, ValueTask> set)
         {

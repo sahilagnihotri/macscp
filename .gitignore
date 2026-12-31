@@ -15,3 +15,6 @@ TestResults/
 platform/windows/artifacts/
 *.pfx
 .vs/
+
+# Python
+__pycache__/

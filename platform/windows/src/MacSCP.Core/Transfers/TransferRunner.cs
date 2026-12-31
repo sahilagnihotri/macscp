@@ -129,6 +129,8 @@ internal static class TransferRunner
             hooks.Progress(done, total, meter.BytesPerSecond(now), meter.Remaining(Math.Max(0, total - done), now));
         }
         string? remark = null;
+        // Beside the old file it is a new one of ours: not open to more people than that one, nor than a new file is.
+        if (like is not null && to != job.Request.RemotePath) like = like with { Owner = null, Permissions = like.Permissions & 0x1A4 };
         async Task EnsureSameAsync()
         {
             if (await target.FindAsync(to, ct).ConfigureAwait(false) is { } now && FileStamp.Of(now) != agreed) throw new TargetChangedException();
