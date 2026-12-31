@@ -40,7 +40,7 @@ public sealed class RemoteSource(SftpSession session, string displayName, Func<s
 
     public async Task RemoveRecursiveAsync(string path, CancellationToken ct = default)
     {
-        if (!PosixPath.IsDeletable(path, await HomeDirectoryAsync(ct).ConfigureAwait(false))) throw MacScpException.Local($"Refusing to delete {path}");
+        if (!PosixPath.IsDeletable(path, await HomeDirectoryAsync(ct).ConfigureAwait(false))) throw MacScpException.Local($"{path} was not deleted. MacSCP never deletes a folder directly below the root of a server, the home folder or a folder above it, because a slip there would cost too much. What is inside can be deleted.");
         await (removeTree ?? Session.RemoveRecursiveAsync)(path, ct).ConfigureAwait(false);
     }
 }

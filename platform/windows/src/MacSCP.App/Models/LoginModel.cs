@@ -78,9 +78,14 @@ public sealed class LoginModel : Observable
         Problem = null;
         var host = Host.Trim();
         var user = Username.Trim();
-        // "user@host" and "host:port" are what people paste.
+        // "user@host" and "host:port" are what people paste. An IPv6 address needs brackets to have a port.
         if (host.LastIndexOf('@') is var at and > 0) { if (user.Length == 0) user = host[..at]; host = host[(at + 1)..]; }
-        if (host.IndexOf(':') is var colon and > 0 && host.LastIndexOf(':') == colon && int.TryParse(host[(colon + 1)..], out _)) { Port = host[(colon + 1)..]; host = host[..colon]; }
+        if (host.StartsWith('[') && host.IndexOf(']') is var end and > 1 && (end == host.Length - 1 || host[end + 1] == ':' && int.TryParse(host[(end + 2)..], out _)))
+        {
+            if (end < host.Length - 1) Port = host[(end + 2)..];
+            host = host[1..end];
+        }
+        else if (host.IndexOf(':') is var colon and > 0 && host.LastIndexOf(':') == colon && int.TryParse(host[(colon + 1)..], out _)) { Port = host[(colon + 1)..]; host = host[..colon]; }
         (Host, Username) = (host, user);
         var site = _original with
         {

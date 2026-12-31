@@ -53,6 +53,12 @@ public sealed class PaneTests : IDisposable
         Assert.DoesNotContain(".hidden", Names);
         Assert.Equal("1 hidden", _pane.HiddenNote);
         Assert.Equal(["B.zip"], _asked);
+        File.SetAttributes(Path.Combine(_root, "file9.txt"), FileAttributes.Hidden);   // What Windows itself calls hidden.
+        await _pane.RefreshAsync();
+        Assert.DoesNotContain("file9", Names);
+        Assert.Equal("2 hidden", _pane.HiddenNote);
+        _pane.ShowHidden = true;
+        Assert.Equal((true, true, false), (Row("file9.txt").IsHidden, Row(".hidden").IsHidden, Row("file10.txt").IsHidden));
     }
 
     [Fact]

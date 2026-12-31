@@ -63,7 +63,7 @@ public sealed class LocalSource(ILocalRemover remover, string? home = null) : IF
         // LinkTarget is set for symbolic links and junctions, not for other reparse points such as OneDrive files.
         var kind = item.Attributes.HasFlag(FileAttributes.ReparsePoint) && item.LinkTarget is not null ? FileKind.Symlink
                  : folder ? FileKind.Directory : FileKind.File;
-        return new(item.Name, kind, item is FileInfo f && kind == FileKind.File ? f.Length : 0, item.LastWriteTimeUtc);
+        return new(item.Name, kind, item is FileInfo f && kind == FileKind.File ? f.Length : 0, item.LastWriteTimeUtc) { IsHidden = item.Name.StartsWith('.') || item.Attributes.HasFlag(FileAttributes.Hidden) };
     }
 
     public Task MakeDirectoryAsync(string path, CancellationToken ct = default) => RunAsync(path, () =>
@@ -85,7 +85,7 @@ public sealed class LocalSource(ILocalRemover remover, string? home = null) : IF
 
     public Task RemoveRecursiveAsync(string path, CancellationToken ct = default) => RunAsync(path, () =>
     {
-        if (!IsDeletable(path, _home)) throw MacScpException.Local($"Refusing to delete {path}");
+        if (!IsDeletable(path, _home)) throw MacScpException.Local($"{path} was not deleted. MacSCP never deletes a folder at the top of a drive, your own main folders or those of Windows, because a slip there would cost too much. Explorer can delete it.");
         var attributes = new DirectoryInfo(path).Attributes;
         if ((int)attributes == -1) throw MacScpException.NoSuchFile(path);
         if (attributes.HasFlag(FileAttributes.ReparsePoint) && attributes.HasFlag(FileAttributes.Directory)) Directory.Delete(path, recursive: false);

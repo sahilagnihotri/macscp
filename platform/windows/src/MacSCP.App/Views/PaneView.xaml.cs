@@ -18,7 +18,7 @@ public partial class PaneView : UserControl
     private ListViewItem? _dropRow;
     private (string Path, string Name, int Index) _cursor;
 
-    public event Action? LoginRequested, ReconnectRequested;
+    public event Action? LoginRequested, ReconnectRequested, CancelRequested;
 
     public PaneView() => InitializeComponent();
 
@@ -43,11 +43,14 @@ public partial class PaneView : UserControl
     {
         Bar.SetResourceReference(Border.BackgroundProperty, !_pane.IsActive ? "Idle" : _pane.Side == Side.Local ? "Here" : "There");
         SetResourceReference(ForegroundProperty, _pane.IsActive ? "BarInk" : "IdleInk");
-        bool lost = _pane.Side == Side.Remote && _main.IsLost;
+        bool connecting = _pane.Side == Side.Remote && _main.IsConnecting, lost = _pane.Side == Side.Remote && _main.IsLost && !connecting;
         ErrorBar.Visibility = _pane.Error is null ? Visibility.Collapsed : Visibility.Visible;
         ReconnectButton.Visibility = lost ? Visibility.Visible : Visibility.Collapsed;
-        Busy.Visibility = _pane.IsBusy || _pane.Side == Side.Remote && _main.IsConnecting ? Visibility.Visible : Visibility.Collapsed;
-        Empty.Visibility = _pane.HasSource ? Visibility.Collapsed : Visibility.Visible;
+        Busy.Visibility = _pane.IsBusy || connecting ? Visibility.Visible : Visibility.Collapsed;
+        Empty.Visibility = _pane.HasSource || connecting ? Visibility.Collapsed : Visibility.Visible;
+        Connecting.Visibility = connecting ? Visibility.Visible : Visibility.Collapsed;
+        var to = connecting ? $"Connecting to {_main.ConnectingTo}" : "";
+        if (ConnectingText.Text != to) { ConnectingText.Text = to; if (connecting) ConnectingText.Announce(); }
         List.Visibility = _pane.HasSource ? Visibility.Visible : Visibility.Hidden;
         LoginButton.IsEnabled = !_main.IsConnecting;
         BackButton.IsEnabled = _pane.CanGoBack;
@@ -140,6 +143,7 @@ public partial class PaneView : UserControl
     private void OnCloseError(object s, RoutedEventArgs e) => _pane.Error = null;
     private void OnLogin(object s, RoutedEventArgs e) => LoginRequested?.Invoke();
     private void OnReconnect(object s, RoutedEventArgs e) => ReconnectRequested?.Invoke();
+    private void OnCancelConnecting(object s, RoutedEventArgs e) => CancelRequested?.Invoke();
     private void OnHead(object s, RoutedEventArgs e) { if (e.OriginalSource is GridViewColumnHeader { Tag: string tag }) _pane.Sort(Enum.Parse<SortColumn>(tag)); }
 
     private async void OnPathKey(object s, KeyEventArgs e)
@@ -204,7 +208,7 @@ public partial class PaneView : UserControl
     }
 
     private bool Accepts(DragEventArgs e) =>
-        _pane.IsInFolder && (IsNeighbour(e, out _) || _pane.Side == Side.Remote && e.Data.GetDataPresent(DataFormats.FileDrop));
+        _pane.IsInFolder && (IsNeighbour(e, out var from) || from != _pane && e.Data.GetDataPresent(DataFormats.FileDrop));
 
     /// <summary>From the other pane of this window. Files from the PC side of another window come in as files from Explorer do.</summary>
     private bool IsNeighbour(DragEventArgs e, out PaneModel from) => (from = (e.Data.GetData(Dragged) as PaneModel)!) is not null && from == _main.Other(_pane);
@@ -239,6 +243,8 @@ public partial class PaneView : UserControl
         MarkDrop(null);
         if (!Accepts(e)) return;
         if (IsNeighbour(e, out var from)) _main.Transfer(from, from.Selected, folder);
-        else if (e.Data.GetData(DataFormats.FileDrop) is string[] paths) _main.Upload(paths, folder);
+        else if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths) return;
+        else if (_pane.Side == Side.Remote) _main.Upload(paths, folder);
+        else _ = _main.CopyHereAsync(paths, folder, Window.GetWindow(this) is { } w ? new System.Windows.Interop.WindowInteropHelper(w).Handle : 0);
     }
 }

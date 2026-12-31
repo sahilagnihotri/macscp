@@ -40,6 +40,7 @@ public partial class SessionView : UserControl
         LocalView.LoginRequested += () => _ = host.LoginAsync();
         RemoteView.LoginRequested += () => _ = host.LoginAsync();
         RemoteView.ReconnectRequested += () => _ = _model.ReconnectAsync();
+        RemoteView.CancelRequested += () => _ = CancelConnectingAsync();
 
         bool Folder() => Pane.IsInFolder;
         bool Some() => Folder() && View.Chosen.Count > 0;
@@ -86,6 +87,7 @@ public partial class SessionView : UserControl
             new("Select all", null, Key.A, ModifierKeys.Control, () => true, () => { View.SelectAll(); return Task.CompletedTask; }),
             new("Open", null, Key.Enter, 0, () => View.Current is not null, () => View.OpenAsync(View.Current!)),
             new("Other pane", null, Key.Tab, 0, () => true, () => { SwitchPane(); return Task.CompletedTask; }),
+            new("Stop connecting", null, Key.Escape, 0, () => _model.IsConnecting, CancelConnectingAsync),
             new("Transfers", null, Key.Q, ModifierKeys.Control, () => true, () => { this.Jobs.Focus(); return Task.CompletedTask; }),
             .. new[] { SortColumn.Name, SortColumn.Extension, SortColumn.Modified, SortColumn.Size, SortColumn.Rights }.Select((c, i) =>
                 new Command("Sort", null, Key.F3 + i, ModifierKeys.Control, () => true, () => { Pane.Sort(c); return Task.CompletedTask; })),
@@ -170,8 +172,9 @@ public partial class SessionView : UserControl
     internal bool Press(Key key, ModifierKeys modifiers)
     {
         bool inList = LocalView.List.IsKeyboardFocusWithin || RemoteView.List.IsKeyboardFocusWithin;
+        if (key == Key.Escape && !_model.IsConnecting) return false;
         // Keys that mean something else in a text box, on a button or in the queue act only on the file lists.
-        bool everywhere = key is >= Key.F1 and <= Key.F12 || modifiers.HasFlag(ModifierKeys.Control) && key is Key.N or Key.R or Key.Q or Key.S or Key.L or Key.D or Key.W or Key.Tab || modifiers == (ModifierKeys.Control | ModifierKeys.Alt);
+        bool everywhere = key is >= Key.F1 and <= Key.F12 or Key.Escape || modifiers.HasFlag(ModifierKeys.Control) && key is Key.N or Key.R or Key.Q or Key.S or Key.L or Key.D or Key.W or Key.Tab || modifiers == (ModifierKeys.Control | ModifierKeys.Alt);
         if (!inList && !(key == Key.Tab && modifiers == 0 && Jobs.IsKeyboardFocusWithin) && !(everywhere && Keyboard.FocusedElement is not TextBox)) return false;
         var command = _commands.FirstOrDefault(c => c.Key == key && c.Modifiers == modifiers);
         if (command is null) return false;
@@ -180,6 +183,12 @@ public partial class SessionView : UserControl
     }
 
     private static async void Run(Command command) => await command.Run();
+
+    private async Task CancelConnectingAsync()
+    {
+        await _model.CancelConnectingAsync();
+        if (_host.Current == this) FocusActive();   // The button that was pressed is gone.
+    }
 
     private void SwitchPane() { if (Pane.Side == Side.Local && _model.Remote.HasSource) RemoteView.FocusList(); else LocalView.FocusList(); }
 

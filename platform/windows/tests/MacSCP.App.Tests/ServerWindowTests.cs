@@ -73,9 +73,16 @@ public sealed class ServerWindowTests(TestServer server) : IClassFixture<TestSer
         Assert.True(PaneView.GetIsDropTarget(folder));
         Drag(folder, DragDrop.DropEvent, beside);
         Assert.False(PaneView.GetIsDropTarget(folder));
-        // From Explorer, onto the empty part of the list. The PC side takes nothing from there.
+        // From Explorer, onto the empty part of the list. The PC side takes them too.
         var explorer = new DataObject(DataFormats.FileDrop, new[] { Path.Combine(away, "b.txt") });
-        Assert.Equal(DragDropEffects.None, Drag(list, DragDrop.DragOverEvent, explorer));
+        Assert.Equal(DragDropEffects.Copy, Drag(list, DragDrop.DragOverEvent, explorer));
+        Drag(list, DragDrop.DropEvent, explorer);
+        await Ui.UntilAsync(() => m.Local.Rows.Any(r => r.Name == "b.txt"), "the copy of Windows");
+        Assert.Equal("b", File.ReadAllText(Path.Combine(files, "b.txt")));
+        // What was taken from this very list stays where it is.
+        var own = new DataObject("MacSCP.Pane", m.Local);
+        own.SetData(DataFormats.FileDrop, new[] { Path.Combine(files, "b.txt") });
+        Assert.Equal(DragDropEffects.None, Drag(list, DragDrop.DragOverEvent, own));
         Drag(there, DragDrop.DragOverEvent, explorer);
         Drag(there, DragDrop.DropEvent, explorer);
         await Ui.UntilAsync(() => m.Transfers.Rows.Count == 2 && m.Transfers.Rows.All(r => r.Job.State == Core.Transfers.TransferState.Done), "both uploads");

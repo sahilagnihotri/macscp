@@ -5,7 +5,7 @@ Usage: python scripts/test-own.py LABEL PATH... [-- arguments for the test progr
   PATH   changed, new or deleted files or folders, relative to platform/windows.
 Example: python scripts/test-own.py queue src/MacSCP.Core/Transfers tests/MacSCP.Core.Tests/QueueTests.cs -- --filter-class "*QueueTests"
 Options before LABEL: --release, --core or --app for one of the two test programs.
-Needs the test container (scripts/test.ps1 starts it). At most two of these run at once, others wait. The real sources are only read.
+Needs the test container (scripts/test.ps1 starts it). At most three of these run at once, others wait. The real sources are only read.
 The copy is complete, so its own scripts/falsify.py checks your new tests: python artifacts/own/LABEL/platform/windows/scripts/falsify.py "name of a defect"
 Exit code 0 when everything passed, 8 when no test matched.
 """
@@ -56,7 +56,7 @@ for k, data in want.items():   # Only what differs, so that the build stays incr
     os.makedirs(os.path.dirname(to), exist_ok=True)
     with open(to, 'wb') as f: f.write(data)
 
-slot = lock(['slot1', 'slot2'])
+slot = lock(["slot1", "slot2", "slot3"])
 root = os.path.join(copy, 'platform', 'windows')
 kind = 'Release' if '--release' in flags else 'Debug'
 built = subprocess.run(['dotnet', 'build', os.path.join(root, 'MacSCP.slnx'), '-c', kind, '-v', 'quiet', '-nologo']).returncode

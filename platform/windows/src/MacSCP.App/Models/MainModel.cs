@@ -64,8 +64,7 @@ public sealed partial class MainModel : Observable
     public async Task<bool> ConnectAsync(Site site, string? secret, bool keep)
     {
         if (IsConnecting) return false;
-        IsConnecting = true;
-        using var mine = _connecting = new();
+        using var mine = Begin(site.Name);
         try
         {
             string? reason = null;
@@ -86,7 +85,7 @@ public sealed partial class MainModel : Observable
                     await session.ConnectAsync(mine.Token);
                     await CloseAsync();
                     mine.Token.ThrowIfCancellationRequested();
-                    (_session, _settings, Site) = (session, settings, site);
+                    (_session, _settings, Site, _folder) = (session, settings, site, "");
                     session = null;
                     if (save) Try(() => { Profile.Sites.Update(site, secret); return ""; });
                     break;
@@ -104,22 +103,23 @@ public sealed partial class MainModel : Observable
                 catch { await s.DisposeAsync().ConfigureAwait(false); throw; }
             }, _dialogs, remover: _remover));
             AttachRemote(site);
-            if (site.LocalDirectory.Length > 0) await Local.GoToTypedAsync(site.LocalDirectory);
-            if (site.RemoteDirectory.Length == 0 || !await Remote.GoToTypedAsync(site.RemoteDirectory))
+            if (site.LocalDirectory.Length > 0) await Local.GoToTypedAsync(site.LocalDirectory).WaitAsync(mine.Token);   // A drive can be as silent as a server.
+            if (site.RemoteDirectory.Length == 0 || !await Remote.GoToTypedAsync(site.RemoteDirectory).WaitAsync(mine.Token))
             {
                 var problem = Remote.Error;
-                if (await Remote.HomeAsync()) Remote.Error = problem;
+                if (await Remote.HomeAsync().WaitAsync(mine.Token)) Remote.Error = problem;
             }
             if (mine.IsCancellationRequested) return false;
             Active = Remote;
             return true;
         }
-        finally { (_connecting, IsConnecting) = (null, false); }
+        catch (OperationCanceledException) when (mine.IsCancellationRequested) { return false; }
+        finally { End(); }
     }
 
     private void AttachRemote(Site site)
     {
-        Remote.Attach(new RemoteSource(_session!, $"{site.Username}@{site.Host}" + (site.Port == 22 ? "" : $":{site.Port}")));
+        Remote.Attach(new RemoteSource(_session!, $"{site.Username}@{(site.Port != 22 && site.Host.Contains(':') ? $"[{site.Host}]" : site.Host)}" + (site.Port == 22 ? "" : $":{site.Port}")));
         (IsConnected, IsLost) = (true, false);
     }
 
@@ -133,23 +133,22 @@ public sealed partial class MainModel : Observable
     public async Task<bool> ReconnectAsync()
     {
         if (_settings is null || Site is not { } site || IsConnecting) return false;
-        IsConnecting = true;
-        using var mine = _connecting = new();
+        using var mine = Begin(site.Name);
         SftpSession? session = new(_settings);
         try
         {
             await session.ConnectAsync(mine.Token);
             mine.Token.ThrowIfCancellationRequested();
             (_session, session) = (session, _session);   // The old one is closed at the end.
-            var path = Remote.Path;
+            var path = _folder = Remote.Path.Length > 0 ? Remote.Path : _folder;
             AttachRemote(site);
-            return await Remote.GoAsync(path) || await Remote.HomeAsync();
+            return await Remote.GoAsync(path).WaitAsync(mine.Token) || await Remote.HomeAsync().WaitAsync(mine.Token);
         }
         catch (Exception e) when (mine.IsCancellationRequested && e is OperationCanceledException or MacScpException) { return false; }
         catch (MacScpException e) { _dialogs.Error($"Cannot connect to {site.Host}", e.Message); return false; }
         finally
         {
-            (_connecting, IsConnecting) = (null, false);
+            End();
             if (session is not null) await session.DisposeAsync();
         }
     }

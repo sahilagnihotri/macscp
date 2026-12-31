@@ -30,6 +30,7 @@ public sealed class LocalSourceTests : IDisposable
         Assert.Equal(new FileEntry("file", FileKind.File, 5, new DateTimeOffset(2024, 1, 2, 3, 4, 5, TimeSpan.Zero)), all["file"]);
         Assert.Equal(FileKind.Directory, all["folder"].Kind);
         Assert.Equal(FileKind.Symlink, all["junction"].Kind);
+        Assert.Equal((true, false), (all["hidden"].IsHidden, all["file"].IsHidden));
         Assert.Equal(FileKind.Symlink, (await Recorded.FindAsync(P("junction")))!.Kind);
     }
 
@@ -105,7 +106,7 @@ public sealed class LocalSourceTests : IDisposable
     [InlineData("")]
     public async Task Dangerous_deletes_never_reach_the_remover(string path)
     {
-        await Expect.Error(ErrorKind.Local, () => Recorded.RemoveRecursiveAsync(path));
+        Assert.Contains("was not deleted", (await Expect.Error(ErrorKind.Local, () => Recorded.RemoveRecursiveAsync(path))).Message);
         await Expect.Error(ErrorKind.Local, () => Recorded.RemoveRecursiveAsync(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));
         Assert.Empty(_recorder.Asked);
     }
@@ -140,7 +141,7 @@ public sealed class RemoteSourceTests(TestServer server) : IClassFixture<TestSer
         var asked = new List<string>();
         var source = new RemoteSource(server.Session, "x", (p, _) => { asked.Add(p); return Task.CompletedTask; });
         foreach (var path in new[] { "/", "/etc", "/home", "/home/tester", "/home/tester/", "/home/tester/../tester", "relative/x" })
-            await Expect.Error(ErrorKind.Local, () => source.RemoveRecursiveAsync(path));
+            Assert.Contains("was not deleted", (await Expect.Error(ErrorKind.Local, () => source.RemoveRecursiveAsync(path))).Message);
         Assert.Empty(asked);
         await source.RemoveRecursiveAsync("/home/tester/some");
         Assert.Equal(["/home/tester/some"], asked);

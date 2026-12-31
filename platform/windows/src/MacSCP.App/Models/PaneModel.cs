@@ -18,7 +18,7 @@ public sealed class Row(FileEntry entry, bool isParent = false)
     public string Modified => IsParent ? "" : Format.Time(Entry.Modified);
     public string Rights => IsParent || Entry.Permissions == 0 ? "" : Format.Rights(Entry.Permissions);
     public string Extension => Entry.IsDirectory ? "" : System.IO.Path.GetExtension(Name);
-    public bool IsHidden => !IsParent && Name.StartsWith('.');
+    public bool IsHidden => !IsParent && Entry.IsHidden;
     public override string ToString() => Name;   // What screen readers say.
 }
 
@@ -220,14 +220,14 @@ public sealed partial class PaneModel(Side side) : Observable
 
     private void Show()
     {
-        var visible = _entries.Where(e => ShowHidden || !e.Name.StartsWith('.')).ToList();
+        var visible = _entries.Where(e => ShowHidden || !e.IsHidden).ToList();
         visible.Sort(Compare);
         var rows = visible.ConvertAll(e => new Row(e));
         if (_loaded && Source is not null && IsInFolder && Source.Parent(Path) != Path) rows.Insert(0, new(new("..", FileKind.Directory, 0, default), true));
         Rows = rows;
-        int dotted = _entries.Count - visible.Count;
+        int unseen = _entries.Count - visible.Count;
         HiddenNote = _unsafeNames > 0 ? $"{Format.Count(_unsafeNames, "entry", "entries")} not shown: the name contains a line break"
-                   : dotted > 0 ? $"{dotted:N0} hidden" : null;
+                   : unseen > 0 ? $"{unseen:N0} hidden" : null;
         ShowStatus();
     }
 

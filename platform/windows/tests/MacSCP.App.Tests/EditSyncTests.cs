@@ -204,7 +204,7 @@ public sealed class EditSyncTests(TestServer server) : EditTestBase(server), ICl
         var old = await OpenAsync(m, "old");
         // Holds up the end of the queue, as a server that does not answer does.
         using var go = new ManualResetEventSlim();
-        _dialogs.OnConflict = _ => { go.Wait(TimeSpan.FromSeconds(60)); return new(ConflictAction.Skip); };
+        _dialogs.OnConflict = _ => { go.Wait(TimeSpan.FromMinutes(10)); return new(ConflictAction.Skip); };
         m.Transfer(m.Local, [Row(m.Local, "held")]);
         await Ui.UntilAsync(() => m.Transfers.Rows[^1].Job.State == TransferState.WaitingForDecision, "the question");
         var site = m.Site!;

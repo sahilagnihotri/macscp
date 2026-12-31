@@ -42,7 +42,7 @@ public static class SshConfigImporter
             }
         }
 
-        var sites = new List<Site>();
+        var (sites, jumps) = (new List<Site>(), new List<string>());
         foreach (var alias in blocks.Skip(1).SelectMany(b => b.Patterns ?? []).Where(a => a.AsSpan().IndexOfAny('*', '?') < 0 && a[0] != '!').Distinct())
         {
             string? First(string key) => blocks.Where(b => b.AppliesTo(alias)).SelectMany(b => b.Values).FirstOrDefault(v => v.Key == key).Value;
@@ -56,8 +56,14 @@ public static class SshConfigImporter
                 Username = First("user") ?? defaultUser,
                 Auth = identity is null ? SiteAuth.Agent : SiteAuth.KeyFile, KeyPath = identity,
             };
-            if (site.Problem() is { } problem) warnings.Add($"Skipped {alias}: {problem}"); else sites.Add(site);
+            if (site.Problem() is { } problem) warnings.Add($"Skipped {alias}: {problem}"); else
+            {
+                sites.Add(site);
+                if (new[] { "proxyjump", "proxycommand" }.Any(k => First(k) is { } way && !way.Equals("none", StringComparison.OrdinalIgnoreCase))) jumps.Add(alias);
+            }
         }
+        // One line for all: a jump host often stands under "Host *".
+        if (jumps.Count > 0) warnings.Insert(0, $"MacSCP connects directly and does not use ProxyJump or ProxyCommand. That concerns {string.Join(", ", jumps.Take(5))}{(jumps.Count > 5 ? $" and {jumps.Count - 5:N0} more" : "")}.");
         return (sites, warnings);
     }
 

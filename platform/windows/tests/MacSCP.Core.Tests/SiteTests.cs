@@ -275,6 +275,17 @@ public class SshConfigTests
         Assert.Equal(3, warnings.Count);
     }
 
+    // Not in the shared examples, because the Mac does not warn yet. DEFER(W-mac-parity)
+    [Fact]
+    public void A_way_through_another_server_is_not_used_and_that_is_said_once()
+    {
+        var (sites, warnings) = SshConfigImporter.Parse("Host plain\n ProxyJump none\nHost a b\n ProxyJump gate\nHost c\n ProxyCommand nc %h %p\nHost bad\n Port 0\n ProxyJump gate", "me");
+        Assert.Equal(["plain", "a", "b", "c"], sites.Select(s => s.Name));
+        Assert.Equal(2, warnings.Count);
+        Assert.EndsWith("concerns a, b, c.", warnings[0]);
+        Assert.EndsWith("s1, s2, s3, s4, s5 and 2 more.", SshConfigImporter.Parse("Host s1 s2 s3 s4 s5 s6 s7\nHost *\n ProxyJump gate", "me").Warnings.Single());
+    }
+
     [Theory]
     [InlineData("*", "", true)] [InlineData("a*c", "abbc", true)] [InlineData("a*c", "abbd", false)] [InlineData("?", "", false)] [InlineData("?b", "ab", true)]
     [InlineData("*a*b", "xayab", true)] [InlineData("A", "a", false)] [InlineData("**", "x", true)] [InlineData("a", "ab", false)] [InlineData("*", "a*b", true)] [InlineData("a*b", "a*xb", true)]

@@ -38,7 +38,7 @@ public sealed record Site
         if (Name.Any(char.IsControl)) return "The site name contains a control character.";
         var host = Host.Trim();
         if (host.Length == 0) return "The host is empty.";
-        if (host.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c is '/' or '\\' or '@')) return "The host contains characters that cannot be in a host name.";
+        if (host.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c is '/' or '\\' or '@' or '[' or ']')) return "The host contains characters that cannot be in a host name.";
         if (host[0] == '-') return "The host cannot start with a dash.";
         if (Port is < 1 or > 65535) return "The port must be between 1 and 65535.";
         if (string.IsNullOrWhiteSpace(Username)) return "The user name is empty.";

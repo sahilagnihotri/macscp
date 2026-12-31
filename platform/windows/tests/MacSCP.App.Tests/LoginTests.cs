@@ -37,6 +37,27 @@ public sealed class LoginTests : IDisposable
     }
 
     [Theory]
+    [InlineData("[::1]:2222", "::1", 2222)]
+    [InlineData("bob@[fe80::1%4]:2200", "fe80::1%4", 2200)]
+    [InlineData("[::1]", "::1", 22)]
+    public void An_address_in_brackets_can_have_a_port(string typed, string host, int port)
+    {
+        Fill(typed);
+        Assert.Equal((host, port), _login.Read() is { } s ? (s.Host, s.Port) : default);
+    }
+
+    [Theory]
+    [InlineData("[::1")]
+    [InlineData("[]:22")]
+    [InlineData("[::1]x")]
+    [InlineData("[::1]:x")]
+    public void Brackets_that_do_not_fit_are_refused(string typed)
+    {
+        Fill(typed);
+        Assert.Null(_login.Read());
+    }
+
+    [Theory]
     [InlineData("", "u", "22")]
     [InlineData("h", "", "22")]
     [InlineData("h", "u", "0")]
