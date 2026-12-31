@@ -75,7 +75,10 @@ public partial class PaneView : UserControl
     }
 
     /// <summary>The row with the cursor, which is not always a selected one.</summary>
-    public Row? Current => (Keyboard.FocusedElement as ListViewItem)?.Content as Row ?? List.SelectedItem as Row;
+    public Row? Current => Keyboard.FocusedElement is ListViewItem { Content: Row row } item && ItemsControl.ItemsControlFromItemContainer(item) == List ? row : List.SelectedItem as Row;
+
+    /// <summary>What a command acts on: the selected rows, or the one with the cursor when none is selected. Never "..".</summary>
+    public IReadOnlyList<Row> Chosen => _pane.Selected.Count > 0 ? _pane.Selected : Current is { IsParent: false } row ? [row] : [];
 
     public void FocusList()
     {

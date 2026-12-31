@@ -43,20 +43,20 @@ public partial class MainWindow : Window
         RemoteView.ReconnectRequested += () => _ = _model.ReconnectAsync();
 
         bool Folder() => Pane.IsInFolder;
-        bool Some() => Folder() && Pane.Selected.Count > 0;
+        bool Some() => Folder() && View.Chosen.Count > 0;
         bool Both() => Some() && _model.Local.IsInFolder && _model.Remote.IsInFolder && !_model.IsLost;
         bool Jobs() => this.Jobs.SelectedItems.Count > 0;
         Command login = new("New session", "\uE836", Key.N, ModifierKeys.Control, () => !_model.IsConnecting, LoginAsync);
         Command disconnect = new("Disconnect", "\uE8CD", Key.D, ModifierKeys.Control | ModifierKeys.Shift, () => _model.IsConnected, async () => { if (_model.ConfirmLeaving("Disconnect")) await _model.DisconnectAsync(); });
         Command refresh = new("Refresh", "\uE72C", Key.R, ModifierKeys.Control, () => Pane.HasSource, async () => await Pane.RefreshAsync());
-        Command copy = new("Copy", null, Key.F5, 0, Both, () => { _model.Transfer(Pane, Pane.Selected); return Task.CompletedTask; });
-        Command upload = new("Upload", "\uE898", Key.None, 0, () => _model.Local.Selected.Count > 0 && _model.Local.IsInFolder && _model.Remote.IsInFolder && !_model.IsLost, () => { _model.Transfer(_model.Local, _model.Local.Selected); return Task.CompletedTask; });
-        Command download = new("Download", "\uE896", Key.None, 0, () => _model.Remote.Selected.Count > 0 && _model.Local.IsInFolder && !_model.IsLost, () => { _model.Transfer(_model.Remote, _model.Remote.Selected); return Task.CompletedTask; });
-        Command move = new("Move", null, Key.F6, 0, Both, () => { _model.Transfer(Pane, Pane.Selected, move: true); return Task.CompletedTask; });
+        Command copy = new("Copy", null, Key.F5, 0, Both, () => { _model.Transfer(Pane, View.Chosen); return Task.CompletedTask; });
+        Command upload = new("Upload", "\uE898", Key.None, 0, () => LocalView.Chosen.Count > 0 && _model.Local.IsInFolder && _model.Remote.IsInFolder && !_model.IsLost, () => { _model.Transfer(_model.Local, LocalView.Chosen); return Task.CompletedTask; });
+        Command download = new("Download", "\uE896", Key.None, 0, () => RemoteView.Chosen.Count > 0 && _model.Local.IsInFolder && !_model.IsLost, () => { _model.Transfer(_model.Remote, RemoteView.Chosen); return Task.CompletedTask; });
+        Command move = new("Move", null, Key.F6, 0, Both, () => { _model.Transfer(Pane, View.Chosen, move: true); return Task.CompletedTask; });
         Command rename = new("Rename", "\uE8AC", Key.F2, 0, () => Folder() && View.Current is { IsParent: false }, () => _model.RenameAsync(Pane, View.Current!));
         Command folder = new("New folder", "\uE8F4", Key.F7, 0, Folder, () => _model.NewFolderAsync(Pane));
-        Command delete = new("Delete", "\uE74D", Key.F8, 0, Some, () => _model.DeleteAsync(Pane, Pane.Selected));
-        Command properties = new("Properties", "\uE946", Key.F9, 0, Some, () => _model.PropertiesAsync(Pane, Pane.Selected));
+        Command delete = new("Delete", "\uE74D", Key.F8, 0, Some, () => _model.DeleteAsync(Pane, View.Chosen));
+        Command properties = new("Properties", "\uE946", Key.F9, 0, Some, () => _model.PropertiesAsync(Pane, View.Chosen));
         Command hidden = new("Hidden files", "\uE7B3", Key.H, ModifierKeys.Control | ModifierKeys.Alt, () => true, () => { _model.Local.ShowHidden = _model.Remote.ShowHidden = !_model.Remote.ShowHidden; UpdateButtons(null, EventArgs.Empty); return Task.CompletedTask; }, () => _model.Remote.ShowHidden);
         Command quit = new("Quit", null, Key.F10, 0, () => true, () => { Close(); return Task.CompletedTask; });
         Command pause = new("Pause", "\uE769", Key.None, 0, () => Jobs() && Picked.Any(r => r.Job.State is Core.Transfers.TransferState.Running or Core.Transfers.TransferState.Queued), () => { _model.Transfers.Pause(Picked); return Task.CompletedTask; });

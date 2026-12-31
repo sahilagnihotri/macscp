@@ -101,6 +101,42 @@ public sealed class ServerWindowTests(TestServer server) : IClassFixture<TestSer
         finally { second.Close(); }
     });
 
+    [Fact]
+    public Task Commands_act_on_the_row_with_the_cursor_when_none_is_selected() => WindowTests.WithAsync(New("cursor"), async (w, list, pane) =>
+    {
+        var files = New("cursor-files");
+        File.WriteAllText(Path.Combine(files, "a.txt"), "a"); File.WriteAllText(Path.Combine(files, "b.txt"), "b");
+        var m = (MainModel)w.DataContext;
+        var connecting = w.Dispatcher.InvokeAsync(() => m.ConnectAsync(Site(files), TestServer.Password, false)).Task.Unwrap();
+        Click(await DialogAsync("SHA256:"), "AnswerTrustonce");
+        Assert.True(await EndAsync(connecting));
+        list.SelectedItems.Clear();
+        w.LocalView.FocusList();
+        Assert.Empty(w.LocalView.Chosen);   // ".." is never meant.
+        w.Press(Key.F5, 0);
+        w.Press(Key.Insert, 0);   // Only moves on to a.txt.
+        Assert.Empty(pane.Selected);
+        Assert.Empty(w.RemoteView.Chosen);
+
+        async Task AskedAsync(Key key, string title)
+        {
+            var pressing = w.Dispatcher.InvokeAsync(() => w.Press(key, 0));
+            (await DialogAsync(title)).Close();   // The same as Cancel.
+            Assert.True(await EndAsync(pressing.Task));
+        }
+        await AskedAsync(Key.F8, "Delete \"a.txt\"?");
+        await AskedAsync(Key.F6, "Move \"a.txt\"?");
+        await AskedAsync(Key.F9, "a.txt");
+        Assert.Empty(m.Transfers.Rows);
+        w.Press(Key.F5, 0);
+        await Ui.UntilAsync(() => m.Transfers.Rows.Count == 1 && m.Transfers.Rows[0].Job.State == Core.Transfers.TransferState.Done, "the copy");
+        Assert.Equal("a.txt", m.Transfers.Rows[0].Name);
+
+        // A selection counts more than the cursor.
+        list.SelectedItem = pane.Rows.Single(r => r.Name == "b.txt");
+        Assert.Equal(["b.txt"], w.LocalView.Chosen.Select(r => r.Name));
+    });
+
     /// <summary>Real mouse drags need the mouse of the PC, so the events are raised here. WPF keeps their constructor to itself.</summary>
     private static DragDropEffects Drag(UIElement target, RoutedEvent e, IDataObject data)
     {
