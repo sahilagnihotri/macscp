@@ -151,6 +151,7 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 | File | Main types | Job |
 |---|---|---|
 | `Editing/EditFolder.cs` | `EditFolder`, `EditedFile` | The local copies of edited server files, and when a copy must be uploaded |
+| `Editing/Leftovers.cs` | `EditNote`, `EditRecord`, `Leftover`, `CopyFile` | The record and lock of each copy, and what the next start does with copies that no running app looks after |
 | `Editing/Editors.cs` | `Editors`, `Editor` | Finds the editors of this PC and starts one safely |
 | `Sync/FolderSync.cs` | `FolderSync`, `SyncOptions`, `SyncItem`, `SyncDirection`, `SyncAction` | Compares two folder trees, makes the list of copies, and deletes what the user agreed to |
 
@@ -173,6 +174,7 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 | `PaneModel.cs` | `PaneModel`, `Row`, `SortColumn`, `Side` | One file list: its folder, rows, order, marks and history |
 | `TransfersModel.cs` | `TransfersModel`, `TransferRow` | The transfer list. Brings news of the queue to the UI thread |
 | `EditsModel.cs` | `EditsModel`, `EditRow` | The files open in an editor. Looks at them every second |
+| `LeftoversModel.cs`, `MainModel.Leftovers.cs`, `IDialogs.Leftovers.cs` | `LeftoversModel`, `LeftoverRow` | The question at the start about copies of an earlier run |
 | `SyncModel.cs` | `SyncModel`, `SyncRow` | The window "Synchronise folders" |
 | `LoginModel.cs` | `LoginModel`, `SiteNode` | The login window: the tree of sites and the fields of one |
 | `Profile.cs` | `Profile`, `AppState` | Where this copy of the app keeps its data, and the remembered settings |
@@ -215,6 +217,7 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 | `Dialogs.cs` | `Dialogs` | All small dialogs, built in code. Brings questions of Core to the UI thread |
 | `Dialogs.Login.cs` | `Dialogs` | What a server asks during a login, in a frame of its own |
 | `Dialogs.Size.cs` | `Dialogs` | The line of the properties that counts the size of folders |
+| `Dialogs.Leftovers.cs` | `Dialogs` | The dialog about copies of an earlier run |
 | `FileList.cs` | `FileList` | A list that can select many rows at once |
 | `Announcer.cs` | `Announcer` | Has a screen reader say a text that changed |
 
@@ -237,6 +240,7 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 | `QueueTests.cs` | `QueueTestBase`, `QueueTests`, `ReplaceQueueTests` | The queue with real transfers |
 | `SiteTests.cs` | `SiteTests`, `SshConfigTests` | Site file, Credential Manager, ssh config import |
 | `EditTests.cs` | `EditFolderTests`, `EditorTests` | Local copies and starting editors |
+| `LeftoverTests.cs` | `LeftoverTests` | Copies that an earlier run left behind |
 | `SyncTests.cs` | `SyncTests` | Comparing, copying and deleting |
 | `VectorTests.cs` | `VectorTests` | The cases in `../../shared/test-vectors`, which the Mac version reads too |
 
@@ -252,6 +256,8 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 | `LoginQuestionTests.cs` | `LoginQuestionTests` | One time codes, on the model and in the window |
 | `FakeDialogs.Login.cs` | `FakeDialogs` | The answer to a server that asks for more |
 | `EditSyncTests.cs` | `EditTestBase`, `EditSyncTests`, `OfflineEditTests` | Editing, comparing and synchronising on the models. The slow test without a connection has its own class, so that it runs beside the others |
+| `LeftoverTests.cs`, `FakeDialogs.Leftovers.cs` | `LeftoverTests` | The question about copies of an earlier run |
+| `LeftoverEndToEndTests.cs` | `LeftoverEndToEndTests` | The real program, ended by force and started again |
 | `PaneTests.cs` | `PaneTests` | One file list without a window |
 | `LoginTests.cs` | `LoginTests` | `LoginModel` |
 | `ShellTests.cs` | `ShellTests` | Recycle Bin, remembered settings, number formats |
@@ -446,6 +452,9 @@ sequenceDiagram
 * Only one upload of a file is under way at a time.
 * The file is always handed to a chosen `.exe` as an argument (`Editors.StartInfo`). It is never opened "as Windows would", because that would run a script.
 * A file on this PC is opened directly by `EditHere`, without a copy.
+* Beside the folder of each copy are `<guid>.json` (`EditRecord`: server, path, and the SHA-256 of what the server is known to have) and `<guid>.lock`. The lock is an open file. Windows closes it with the process, so a copy whose lock can be taken belongs to no running app.
+* The hash is taken out of the record before each upload and comes back when it arrived. So a record with a hash always means "the server had exactly this".
+* At the start `MainModel.AskAboutLeftoversAsync` calls `EditFolder.FindLeftovers`. It deletes a copy only when its hash matches and nothing else is in the folder. Without a usable record a copy counts as changed. Links are never followed.
 
 ### Comparing and synchronising
 
@@ -555,6 +564,7 @@ These rules protect the files and passwords of the user. Do not weaken one to ma
 | A name from the server must be one path component | `PosixPath.IsSafeName`, `SftpSession.ListAsync`, `RemoteSource` |
 | A name Windows cannot hold is refused, never changed | `WindowsNames`, `TransferRunner.RefuseBadLocalName` |
 | A file from the server is never run | `Editors.StartInfo` |
+| A copy that an earlier run left behind is deleted quietly only when the server had exactly this content | `EditFolder.FindLeftovers`, `CopyFile.DeleteIfSame` |
 | Synchronising changes nothing before the list was shown, and checks each delete again | `SyncModel`, `FolderSync.DeleteAsync` |
 | A damaged `sites.json` is moved aside. One from a newer version is not changed | `SiteStore.Load`, `SiteStore.Writable` |
 
@@ -568,7 +578,7 @@ The table for users is in [README.md](README.md#where-things-are-kept). This one
 |---|---|---|
 | Sites | `%APPDATA%\MacSCP\sites.json` | `SiteStore` |
 | Settings and window position | `%APPDATA%\MacSCP\state.json` | `Profile`, `AppState` |
-| Copies for the editor | `%LOCALAPPDATA%\MacSCP\edit\<guid>\` | `EditFolder` |
+| Copies for the editor, with a record and a lock each | `%LOCALAPPDATA%\MacSCP\edit\<guid>\`, `<guid>.json`, `<guid>.lock` | `EditFolder`, `EditNote` |
 | Passwords and passphrases | Credential Manager, `MacSCP/<site id>` | `CredentialManagerStore` |
 | Host keys | `%USERPROFILE%\.ssh\known_hosts`, and `%ProgramData%\ssh\ssh_known_hosts` read only | `KnownHosts` |
 | Unfinished transfers | `<name>.<12 characters>.macscp-part` beside the target | `SftpSession.PartPath` |

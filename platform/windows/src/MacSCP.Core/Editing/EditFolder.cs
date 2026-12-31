@@ -9,12 +9,17 @@ public sealed class EditedFile
 {
     private readonly FileEntry _opened;
     private FileStamp? _seen, _sending, _failed, _waiting;
+    private readonly EditOrigin? _origin;
     private bool _again;
 
-    internal EditedFile(string folder, string remotePath, FileEntry opened) =>
-        (Folder, RemotePath, _opened, Server, LocalPath) = (folder, remotePath, opened, FileStamp.Of(opened), Path.Combine(folder, PosixPath.LastComponent(remotePath)));
+    internal EditedFile(EditNote note, EditOrigin? origin, string remotePath, FileEntry opened)
+    {
+        (Note, _origin, RemotePath, _opened, Server, LocalPath) = (note, origin, remotePath, opened, FileStamp.Of(opened), Path.Combine(note.Folder, PosixPath.LastComponent(remotePath)));
+        Remember();
+    }
 
-    internal string Folder { get; }
+    internal EditNote Note { get; }
+    internal string Folder => Note.Folder;
     public string LocalPath { get; }
     public string RemotePath { get; }
     public string Name => PosixPath.LastComponent(RemotePath);
@@ -26,6 +31,14 @@ public sealed class EditedFile
     /// <summary>The copy holds something the server does not have. Also true when the copy is gone or cannot be read: better a warning too many.</summary>
     public bool HasUnsent => Sent is not null && Now() != Sent;
 
+    // For the next start, in case this one ends without a chance to tidy up. The hash is only there while the server surely has that content.
+    private void Remember()
+    {
+        var hash = Sent is not null && _sending is null ? CopyFile.Hash(LocalPath) : null;
+        if (Now() != Sent) hash = null;   // Saved again meanwhile.
+        Note.Write(new() { Origin = _origin, RemotePath = RemotePath, ServerSize = Server.Size, ServerModified = Server.Modified, Arrived = Sent is not null, Sha256 = hash });
+    }
+
     private FileStamp? Now()
     {
         try { var f = new FileInfo(LocalPath); return f.Exists ? new(f.Length, f.LastWriteTimeUtc) : null; }
@@ -35,7 +48,7 @@ public sealed class EditedFile
     public TransferRequest Download() => new(TransferDirection.Download, LocalPath, RemotePath);
 
     /// <summary>The copy is here and the editor may start.</summary>
-    public void Arrived() { MarkAsForeign(); _seen = Sent = Now(); }
+    public void Arrived() { MarkAsForeign(); _seen = Sent = Now(); Remember(); }
 
     // As a browser does for a download, so that programs which could run something in the file ask first.
     private void MarkAsForeign()
@@ -60,6 +73,7 @@ public sealed class EditedFile
         _seen = now;
         if (!still || _sending is not null || (now == Sent || now == _failed) && !_again) return null;
         (_sending, _failed, _again) = (now, null, false);
+        Remember();   // From now on nobody knows what the server has.
         return new(TransferDirection.Upload, LocalPath, RemotePath, Replaces: Server, TargetFolder: PosixPath.Parent(RemotePath), Like: _opened);
     }
 
@@ -81,6 +95,7 @@ public sealed class EditedFile
         Sent = _sending ?? Sent;
         Server = server ?? new(-1, DateTimeOffset.MinValue);
         _sending = null;
+        Remember();
     }
 
     /// <summary>A failed upload was started again by hand and arrived. Counts when the copy is what the server has now.</summary>
@@ -88,6 +103,7 @@ public sealed class EditedFile
     {
         if (Now() is not { } now || now.Size != server.Size || (now.Modified - server.Modified).Duration() >= TimeSpan.FromSeconds(1)) return;
         (Sent, Server, _failed) = (now, server, null);
+        Remember();
     }
 
     /// <summary>The upload did not happen. It is tried again after the next save, or after <see cref="SendAgain"/>.</summary>
@@ -97,27 +113,47 @@ public sealed class EditedFile
 }
 
 /// <summary>The private folders with the copies. Each file has its own, so names cannot clash and an editor sees nothing else.</summary>
-public sealed class EditFolder(string root)
+public sealed partial class EditFolder(string root)
 {
     public static string DefaultRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MacSCP", "edit");
 
-    public EditedFile Open(string remotePath, FileEntry entry)
+    /// <param name="origin">Whose file it is, for a start after this app ended unexpectedly.</param>
+    public EditedFile Open(string remotePath, FileEntry entry, EditOrigin? origin = null)
     {
         var name = PosixPath.LastComponent(remotePath);
         if (WindowsNames.Problem(name) is { } problem) throw MacScpException.Local($"Cannot edit \"{name}\": {problem}");
         if (entry.Kind != FileKind.File) throw MacScpException.Local($"{remotePath} is not a regular file");
         var folder = Path.Combine(root, Guid.NewGuid().ToString("N"));
-        try { Directory.CreateDirectory(folder); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw MacScpException.Local($"Cannot create {folder}: {e.Message}", e); }
-        return new(folder, remotePath, entry);
+        EditNote? note = null;
+        try
+        {
+            Directory.CreateDirectory(root);
+            note = EditNote.Take(folder);   // Before the folder, or another app that starts now could take it for a leftover.
+            Directory.CreateDirectory(folder);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { note?.Dispose(); throw MacScpException.Local($"Cannot create {folder}: {e.Message}", e); }
+        return new(note, origin, remotePath, entry);
     }
+
+    private static bool IsOurs(string name) => Guid.TryParseExact(name, "N", out _);
 
     /// <summary>Deletes the copy. False when it holds changes the server does not have, or is still in use: then it stays.</summary>
     public bool Close(EditedFile file)
     {
+        try
+        {
+            bool gone = Remove(file);
+            if (gone) file.Note.Delete();
+            return gone;
+        }
+        finally { file.Note.Dispose(); }   // A copy that stays is a leftover from now on.
+    }
+
+    private bool Remove(EditedFile file)
+    {
         if (file.IsSending || file.HasUnsent && File.Exists(file.LocalPath)) return false;
         // Only what this class made: a folder with a name of ours, directly below the root.
-        if (Path.GetDirectoryName(file.Folder) != Path.TrimEndingDirectorySeparator(root) || !Guid.TryParseExact(Path.GetFileName(file.Folder), "N", out _)) return false;
+        if (Path.GetDirectoryName(file.Folder) != Path.TrimEndingDirectorySeparator(root) || !IsOurs(Path.GetFileName(file.Folder))) return false;
         try
         {
             File.Delete(file.LocalPath);

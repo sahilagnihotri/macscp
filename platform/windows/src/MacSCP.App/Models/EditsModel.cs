@@ -94,7 +94,7 @@ public sealed class EditsModel : Observable
             }
             if (entry.Size > Large && !_dialogs.Confirm($"\"{row.Name}\" has {Format.Size(entry.Size)}", "All of it is downloaded to edit it, and each save sends all of it back.", "Edit")) return;
             if (_transfers.Queue != queue) return;
-            var file = new EditRow(_folder.Open(path, entry)) { Program = program };
+            var file = new EditRow(_folder.Open(path, entry, new(source.Session.Settings.Host, source.Session.Settings.Port, source.Session.Settings.Username))) { Program = program };
             Rows.Add(file);
             Queue(queue, file, file.File.Download(), PosixPath.Parent(path));
             if (!_watching) _ = WatchAsync();

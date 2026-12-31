@@ -27,7 +27,9 @@ public partial class MainWindow : Window
         {
             await first.StartAsync(state.LocalFolder);
             first.FocusActive();
-            if (askLogin) await LoginAsync();
+            if (!askLogin) return;
+            await first.Model.AskAboutLeftoversAsync();
+            if (IsVisible) await LoginAsync();   // The window may have been closed meanwhile.
         };
     }
 

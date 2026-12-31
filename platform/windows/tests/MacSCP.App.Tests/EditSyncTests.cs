@@ -173,7 +173,7 @@ public sealed class EditSyncTests(TestServer server) : EditTestBase(server), ICl
         m.Transfers.Pause([m.Transfers.Rows[^1]]);
         await ShowsAsync(e, "Not opened: paused");
         m.Transfers.Continue([m.Transfers.Rows[^1]]);
-        await Ui.UntilAsync(() => _started.Count == 2, "the editor");
+        await Ui.UntilAsync(() => _started.Count == 2, "the editor", 600);   // 300 MB can take minutes on a busy PC.
         await ShowsAsync(e, "Open.");
         Assert.Equal(300 << 20, new FileInfo(e.LocalPath).Length);
     });

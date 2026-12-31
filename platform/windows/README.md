@@ -66,7 +66,12 @@ copy. A change is noticed by size and time. One within the same second that keep
 **The copies** are in `%LOCALAPPDATA%\MacSCP\edit`, each in a folder of its own. When you stop editing, disconnect, close the
 tab or quit, a copy the server has is deleted, so close the file in the editor first. A copy stays when the server does not
 have your last changes, and the app tells you where it is before you leave. It also stays when it is still in use, or when
-the app ends unexpectedly. Copies that stayed are never removed later, so delete them yourself.
+the app ends unexpectedly.
+
+**The next start looks at the copies that stayed.** It quietly deletes those that are exactly what the server got. The others
+it shows once, before the login: open the folder to upload the file yourself, delete the copy (it goes to the Recycle Bin), or
+keep it. Nothing is uploaded by itself. What you keep stays until you delete it yourself. Copies above 64 MB, copies of older
+versions and copies with another file beside them always count as changed.
 
 Good to know:
 
