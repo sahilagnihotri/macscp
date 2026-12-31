@@ -34,6 +34,10 @@ RestartApplications=no
 SignTool=macscp
 SignedUninstaller=yes
 
+[Messages]
+; MacSCP refuses to close while something is unfinished, and asks the user in its own window.
+ErrorCloseApplications=MacSCP is still open. It may be asking whether to stop its transfers: answer that question in the window of MacSCP, then choose Try again.
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 

@@ -7,9 +7,10 @@
   scripts/test-installer.ps1                    tests artifacts/installer, builds it first when it is missing or older than the sources
   scripts/test-installer.ps1 -Falsify           builds broken installers and checks that this test refuses each of them
   scripts/test-installer.ps1 -Setup FILE        tests another installer. Its MacSCP.cer must lie next to it
-  scripts/test-installer.ps1 -SkipEndToEnd      without the two end to end tests (90 s, needs the disposable SFTP container)
+  scripts/test-installer.ps1 -SkipEndToEnd      without the two end to end tests and the upgrade during a transfer (3 min, need the disposable SFTP container)
+  scripts/test-installer.ps1 -SkipEndToEnd -Transfer     with the upgrade during a transfer all the same
 #>
-param([string]$Setup, [switch]$SkipEndToEnd, [switch]$Falsify)
+param([string]$Setup, [switch]$SkipEndToEnd, [switch]$Transfer, [switch]$Falsify)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $script = Join-Path $root 'installer/MacSCP.iss'
@@ -57,6 +58,7 @@ if ($Falsify) {
         @{ Name = 'uninstaller not signed'; Says = 'unins000.exe is signed'; Script = { & $swap 'SignedUninstaller=yes' 'SignedUninstaller=no' } }
         @{ Name = 'files of the old version stay'; Says = 'the files of the old version are gone'; Script = { & $swap "    RemoveStaleFiles;" "    ;" } }
         @{ Name = 'a running app is not closed'; Says = 'the upgrade succeeds'; Script = { & $swap 'CloseApplications=yes' 'CloseApplications=no' } }
+        @{ Name = 'a running app is ended by force'; Says = 'an upgrade during a transfer stops'; More = '-Transfer'; Script = { & $swap 'CloseApplications=yes' 'CloseApplications=force' } }
         @{ Name = 'the program is not replaced first'; Says = 'a blocked upgrade changes nothing'; Script = {
             (& $swap 'Source: "{#Payload}\MacSCP.exe"; DestDir: "{app}"; Flags: ignoreversion' '').Replace('Excludes: "\MacSCP.exe"; ', '') } }
         @{ Name = 'uninstalling does not look for a running app'; Says = 'the uninstaller refuses'; Script = { & $swap 'function InitializeUninstall: Boolean' 'function NotCalled: Boolean' } }
@@ -78,7 +80,7 @@ if ($Falsify) {
         & $iscc --quiet --no-compression --no-ide-signtools "/DAppVersion=$version" "/DPayload=$work\app" "--output-dir=$work\out" '--output-filename=broken-setup' `
             "--signtool=macscp=`$q$signtool`$q sign /q /sha1 $thumbprint /fd sha256 `$f" "$work\installer\MacSCP.iss" | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "The installer for '$($b.Name)' did not build." }
-        $output = pwsh -NoProfile -File $PSCommandPath -Setup "$work\out\broken-setup.exe" -SkipEndToEnd 2>&1 | Out-String
+        $output = pwsh -NoProfile -File $PSCommandPath -Setup "$work\out\broken-setup.exe" -SkipEndToEnd @(@($b.More) -ne $null) 2>&1 | Out-String
         $code = $LASTEXITCODE
         # The last one: PowerShell shows the line of the script before it.
         $failure = [regex]::Match($output, 'FAILED: [^\r\n\x1b]*', 'RightToLeft').Value
@@ -129,7 +131,7 @@ function Get-RealSettings {
     (Test-Path $folder) ? (Get-Content-Hashes $folder) : 'none'
 }
 
-Add-Type -Path (Join-Path $root 'installer/HiddenDesktop.cs')
+Add-Type -Path (Join-Path $root 'installer/HiddenDesktop.cs'), (Join-Path $root 'tests/MacSCP.App.Tests/SlowLink.cs')
 $work = New-WorkFolder
 $app = Join-Path $work 'app'
 $exe = Join-Path $app 'MacSCP.exe'
@@ -139,6 +141,11 @@ $desktop = [HiddenDesktop]::new()
 $running = $null
 $realSettings = Get-RealSettings
 $log = 0
+# Another container of the same image, for example when the usual one is busy. Only for the upgrade during a transfer.
+$server = $env:MACSCP_TEST_CONTAINER ?? 'macscp-test-sftp'
+$port = [int]($env:MACSCP_TEST_PORT ?? 2222)
+$line = $null
+$remote = "/home/tester/data/installer-$([guid]::NewGuid().ToString('N'))"
 function Install([string]$file, [string]$more = '') {
     $desktop.Run($file, "$silent /CURRENTUSER /DIR=`"$app`" /LOG=`"$work\setup-$((++$script:log)).log`" $more", 300)
 }
@@ -147,6 +154,64 @@ function Start-App {
     $process = $desktop.Start($exe, "--profile `"$work\profile`"")
     $desktop.WaitForWindow($process, 60) | Out-Null
     $process
+}
+
+function Invoke-Server([string]$command) {
+    $answer = docker exec -u tester $server sh -c $command
+    if ($LASTEXITCODE -ne 0) { throw "The test server refused: $command. scripts/test.ps1 starts it." }
+    $answer
+}
+function Wait-For([scriptblock]$done, [string]$what) {
+    for ($end = (Get-Date).AddMinutes(3); -not (& $done); Start-Sleep -Milliseconds 300) { if ((Get-Date) -gt $end) { throw "FAILED: waited in vain for $what" } }
+}
+# The windows are on the hidden desktop, so the program that works them must run there too.
+function Drive([string[]]$steps) {
+    $result = Join-Path $work 'drive.txt'
+    $code = $desktop.Run((Get-Process -Id $PID).Path, "-NoProfile -File `"$root\installer\drive.ps1`" -Id $($running.Id) -Out `"$result`" -Do `"$($steps -join '|')`"", 300)
+    if ($code -ne 0) { throw "FAILED: $(Get-Content $result -Raw)" }
+}
+function Start-Upload([string]$name) {
+    $script:running = Start-App
+    Drive 'put Host 127.0.0.1', "put Port $($line.Port)", 'put Username tester', 'put Secret testpass', "put RemoteDirectory $remote", "put LocalDirectory $work\files",
+        'click Login', 'click AnswerTrustonce', "pick LocalList $name", 'click ToolUpload'
+    Wait-For { Invoke-Server "ls $remote" | Where-Object { $_ -like "$name.*.macscp-part" } } "the upload of $name to begin"
+}
+function Assert-Arrived([string]$name, [string]$what) {
+    $line.BytesPerSecond = 100MB
+    Wait-For { (Invoke-Server "ls $remote") -contains $name } "$name on the server"
+    Assert ((Invoke-Server "sha256sum $remote/$name").Split(' ')[0] -eq (Get-FileHash "$work\files\$name").Hash) $what
+}
+
+# The user decides, and in both cases nothing of the transfer is lost.
+function Assert-UpgradeDuringTransfer {
+    Write-Host 'Upgrading during a transfer'
+    Invoke-Server "mkdir $remote" | Out-Null
+    New-Item -ItemType Directory "$work\files" | Out-Null
+    foreach ($name in 'first.bin', 'second.bin') {
+        $bytes = [byte[]]::new(60MB); [Random]::new().NextBytes($bytes); [IO.File]::WriteAllBytes("$work\files\$name", $bytes)
+    }
+    $script:line = [MacSCP.App.Tests.SlowLink]::new($port, 200KB)
+    $before = Get-Content-Hashes $app
+
+    Start-Upload 'first.bin'
+    Assert ((Install $Setup) -ne 0 -and -not $running.HasExited) 'an upgrade during a transfer stops, and the app goes on'
+    Assert ((Get-Content-Hashes $app) -eq $before) 'it has changed nothing'
+    Drive 'wait AnswerQuit', 'click AnswerCancel', 'gone AnswerQuit'
+    Assert-Arrived 'first.bin' 'the app asked, the answer was no, and the file arrived complete'
+    $running.Kill(); $running.WaitForExit()
+
+    $line.BytesPerSecond = 200KB
+    Start-Upload 'second.bin'
+    Assert ((Install $Setup) -ne 0) 'the next upgrade during a transfer stops too'
+    Drive 'click AnswerQuit'
+    Assert ($running.WaitForExit(60000) -and $running.ExitCode -eq 0) 'the answer was yes, and the app ended normally'
+    $part = [string](Invoke-Server "stat -c %s $remote/second.bin.*.macscp-part")
+    Assert ([long]$part -gt 0) "what had arrived is kept ($part bytes)"
+    Assert ((Install $Setup) -eq 0) 'now the upgrade succeeds'
+    Start-Upload 'second.bin'
+    Assert-Arrived 'second.bin' 'the same transfer in the new version completes the file'
+    Assert (-not ((Invoke-Server "ls $remote") -like '*.macscp-part')) 'no part file is left'
+    $running.Kill(); $running.WaitForExit(); $script:running = $null
 }
 
 # Tried while the app runs, then for real.
@@ -242,6 +307,7 @@ try {
     Assert (-not (Compare-Object $listed $present)) 'the folder has exactly the files of the new version'
     Assert ((Get-ItemProperty $entry).DisplayVersion -eq $version) "the uninstall entry says $version again"
     foreach ($name in $ours + 'unins000.exe') { Assert-Signed (Join-Path $app $name) }
+    if ($SkipEndToEnd -and -not $Transfer) { Write-Host '  SKIPPED: the upgrade during a transfer' } else { Assert-UpgradeDuringTransfer }
     Assert-Removal
     Write-Host 'PASSED'
 }
@@ -255,6 +321,7 @@ finally {
     }
     if ((Test-Path $startMenu) -and (New-Object -ComObject WScript.Shell).CreateShortcut($startMenu).TargetPath -eq $exe) { Remove-Item $startMenu }
     $desktop.Dispose()
+    if ($line) { $line.Dispose(); docker exec -u tester $server rm -rf $remote }
     for ($i = 0; $i -lt 20 -and (Test-Path $work); $i++) { try { Remove-Item $work -Recurse -Force } catch { Start-Sleep -Milliseconds 500 } }
     if (Test-Path $work) { Write-Warning "Left behind: $work" }
 }

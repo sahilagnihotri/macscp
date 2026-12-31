@@ -8,3 +8,11 @@
 - Two things the old description did not say: all 24 `build.info` files of those four folders are still there, and `tar` on the Mac added 2726 files `._NAME`, all the same 163 bytes with only com.apple.provenance. Both are harmless. The archive was not replaced. The descriptions in SHA256SUMS and ARCHITECTURE.md are corrected.
 - Three headers in Sources/CSSH/include are the published ones.
 - Open: the script was run on Windows only, not on a Mac or Linux. S3 (the same check in CI) stays open, the script is ready for it.
+
+## W-upgrade-busy: an upgrade during a transfer (2026-12-31)
+- Defect, seen in a real installation: a setup asked the app to close, the app ended without waiting for an answer, and the upload was cut at 10.6 of 60 MB. WPF closes every window as soon as one has agreed to the end of the session, and ignores a cancelled `Closing`.
+- Now `App.OnSessionEnding` refuses while a transfer is unfinished or a file is open in an editor, and shows the normal question. A silent upgrade stops with exit code 5, a visible one waits with "Try again". Signing out of Windows takes the same way, but was not tried for real.
+- Checked with the real installer: after "Cancel" the upload completes in the old version. After "Quit" the part file stays, the upgrade succeeds, and the same transfer completes in the new version.
+- Tests: `EndingTests`, the stage "Upgrading during a transfer" in `test-installer.ps1`, and one more broken installer in `-Falsify` (11 installers, all judged correctly). Four defects for `EndingTests` were all noticed.
+- Not tried: "Ignore the error and continue" in the visible setup.
+- Pictures of windows on the hidden desktop come out blank, also of windows this change does not touch. The question was therefore worked by UI Automation, but not seen in a picture.

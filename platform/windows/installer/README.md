@@ -4,8 +4,8 @@
 |---|---|
 | `scripts/installer.ps1` | Publishes, signs and packs. Result in `artifacts/installer`: `MacSCP-<version>-setup.exe`, `MacSCP.cer`, `SHA256SUMS.txt` |
 | `scripts/installer.ps1 -Timestamp` | The same with timestamps from a public service (DigiCert) |
-| `scripts/test-installer.ps1` | Installs into a temporary folder, runs the end to end test there, upgrades, removes |
-| `scripts/test-installer.ps1 -Falsify` | Builds ten installers, nine of them broken, and checks that the test judges each correctly |
+| `scripts/test-installer.ps1` | Installs into a temporary folder, runs the end to end tests there, upgrades, also during a transfer, removes |
+| `scripts/test-installer.ps1 -Falsify` | Builds eleven installers, ten of them broken, and checks that the test judges each correctly |
 
 Needed: the .NET SDK, Inno Setup 7 and the Windows SDK (signtool). The version is the one in `Directory.Build.props`.
 
@@ -15,6 +15,10 @@ Needed: the .NET SDK, Inno Setup 7 and the Windows SDK (signtool). The version i
 * It adds an entry to the start menu and, if wanted, an icon on the desktop.
 * An upgrade asks a running MacSCP to close and never ends it by force. If the program file is still in use, a silent upgrade
   stops before it has changed anything.
+* **During a transfer, or while a file of the server is open in an editor, MacSCP refuses to close and asks you.** The setup says
+  so and waits. Answer "Quit" in MacSCP and then "Try again" in the setup, or cancel the setup and let the transfer end. What has
+  arrived is kept, and the same transfer started again goes on from there. A silent upgrade does not wait: it stops with exit code 5,
+  and you start it again later.
 * An upgrade removes files that only the previous version had. Files that somebody else put into the folder stay.
 * The uninstaller does not start while MacSCP runs.
 * **Uninstalling keeps your settings and sites** in `%APPDATA%\MacSCP`, saved passwords in the Windows Credential Manager, and
