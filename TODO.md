@@ -19,6 +19,9 @@ Design: docs/superpowers/specs/2026-12-31-windows-version-design.md. Plan: docum
 - [ ] W-part-orphans DEFER(W-part-orphans): when the source changed, its old part file is not used and not removed.
 - [ ] W-motw DEFER(W-motw): downloads do not get the mark of the web, so SmartScreen does not check programs that were downloaded over SFTP.
 - [ ] W-arm64 DEFER(W-arm64): only x64 is built. It should run emulated on ARM PCs, which is not tested.
+- [ ] W-upgrade-busy DEFER(W-upgrade-busy): not tried: an upgrade while a transfer runs. The app then asks whether to stop the transfer. The installer never ends it by force.
+- [ ] W-installer-seen DEFER(W-installer-seen): only the silent installation was tested. Not seen yet: the wizard, the desktop icon, the SmartScreen warning on a downloaded copy, Windows 10, `installer.ps1 -Timestamp`.
+- [ ] W-inno-licence DEFER(W-inno-licence): Inno Setup asks for a paid licence when it is used commercially (https://jrsoftware.org/isorder.php). Decide before MacSCP is used or sold commercially.
 - [ ] W-recheck-test DEFER(W-recheck-test): the second check of a picked folder after its list was read (TransferRunner.cs) has no test, because the swap cannot be timed reliably.
 
 ## 2026-12-12 Project start

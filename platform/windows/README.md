@@ -73,7 +73,19 @@ Two switches:
 
 ## Installer
 
-<!-- installer -->
+`MacSCP-<version>-setup.exe` installs for one user into `%LOCALAPPDATA%\Programs\MacSCP`, without administrator rights and
+with .NET included. Uninstalling keeps your sites, settings and saved passwords.
+
+It is signed with a self-signed certificate, so Windows does not know the publisher and SmartScreen can warn about a
+downloaded copy. Choose "More info" and then "Run anyway", after comparing the file with `SHA256SUMS.txt`. The installer
+adds no certificate to Windows.
+
+```powershell
+scripts/installer.ps1        # builds and signs artifacts/installer/MacSCP-<version>-setup.exe
+scripts/test-installer.ps1   # installs it into a temporary folder, tests it there, upgrades it and removes it
+```
+
+What it does in detail, and what the signature is worth: [installer/README.md](installer/README.md).
 
 ## What it does not do yet
 

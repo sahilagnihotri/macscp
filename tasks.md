@@ -6,7 +6,7 @@
 | W1 | Folder split | platform/osx/, shared/ | awaiting-verification (needs a Mac run) | W1-mac-verify |
 | W2 to W5 | Core, sites, app, end to end test | platform/windows/src/, tests/ | verified (see Fixed.md) | |
 | W6 | Full falsification, release run, security review | platform/windows/tests/, scripts/falsify.py | in-progress | |
-| W7 | Signed installer (worker "installer") | platform/windows/installer/, scripts/{publish,certificate,installer,test-installer}.ps1 | in-progress | |
+| W7 | Signed installer (worker "installer") | platform/windows/installer/, scripts/{publish,certificate,installer,test-installer}.ps1 | awaiting-verification | |
 | W8 | Independent review (worker "reviewer") | none, works on a copy | in-progress | |
 | W9 | README, shared test vectors (worker "docs-parity") | platform/windows/README.md, shared/test-vectors/ | awaiting-verification | W-mac-parity |
 
