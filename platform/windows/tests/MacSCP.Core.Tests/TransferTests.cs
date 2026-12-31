@@ -53,6 +53,40 @@ public sealed partial class TransferTests(TestServer server) : IClassFixture<Tes
     }
 
     [Fact]
+    public async Task Replacing_a_link_keeps_the_mode_of_the_file_it_pointed_at_or_stays_private()
+    {
+        string link = R(), dangling = R(), target = R("target");
+        TestServer.Shell($"echo secret > {target}; chmod 640 {target}; ln -s {target} {link}; ln -s /nowhere {dangling}");
+        await PutAsync(link, [1]);
+        await PutAsync(dangling, [1]);
+        Assert.Equal(["640", "600"], TestServer.Shell($"stat -c %a {link} {dangling}").Split('\n'));
+        Assert.Equal("secret", TestServer.Shell($"cat {target}"));
+    }
+
+    [Fact]
+    public async Task A_part_file_that_others_can_write_is_not_continued()
+    {
+        var data = TestServer.Bytes(2_000_000); string remote = R(), source = L(), back = L();
+        File.WriteAllBytes(source, data);
+        TestServer.Shell($"head -c 1500000 /dev/zero > {remote}{Part}; chmod 606 {remote}{Part}");
+        long? first = null;
+        await server.Session.UploadAsync(source, remote, resume: true, progress: (d, _) => first ??= d);
+        Assert.Equal(0, first);
+        await server.Session.DownloadAsync(remote, back);
+        Assert.Equal(data, File.ReadAllBytes(back));
+    }
+
+    [Fact]
+    public async Task A_backslash_or_dots_in_the_path_cannot_steer_a_download_elsewhere()
+    {
+        var remote = R("w") + "\\y"; TestServer.Shell($"touch '{remote}'");
+        var folder = L(); Directory.CreateDirectory(folder);
+        await Expect.Error(ErrorKind.Local, () => server.Session.DownloadAsync(remote, server.Local + "\\" + PosixPath.LastComponent(remote)));
+        await Expect.Error(ErrorKind.Local, () => server.Session.DownloadAsync(remote, folder + @"\..\z"));
+        Assert.False(File.Exists(Path.Combine(server.Local, "z")));
+    }
+
+    [Fact]
     public async Task Cancel_keeps_the_part_private_and_the_old_file_untouched_then_resume_completes()
     {
         var data = TestServer.Bytes(6_000_000);
@@ -79,7 +113,7 @@ public sealed partial class TransferTests(TestServer server) : IClassFixture<Tes
         string source = L(), remote = R();
         File.WriteAllBytes(source, data);
         await PutAsync(remote + Part, data[..2_000_000]);
-        TestServer.Shell($"dd if=/dev/zero of={remote}{Part} bs=1 seek={2_000_000 - WindowBytes + 10} count=5000 conv=notrunc 2>/dev/null");
+        TestServer.Shell($"chmod 600 {remote}{Part}; dd if=/dev/zero of={remote}{Part} bs=1 seek={2_000_000 - WindowBytes + 10} count=5000 conv=notrunc 2>/dev/null");
         await server.Session.UploadAsync(source, remote, resume: true);
         var back = L(); await server.Session.DownloadAsync(remote, back);
         Assert.Equal(data, File.ReadAllBytes(back));

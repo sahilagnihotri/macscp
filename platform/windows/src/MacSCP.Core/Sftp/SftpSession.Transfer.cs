@@ -9,6 +9,7 @@ public sealed partial class SftpSession
     // 16 requests of 32 KB in flight. Measured against the test container: 133 MB/s up, against 11 with one.
     internal const int ChunkSize = 32 * 1024, Window = 16;
     private const UnixFilePermissions DefaultMode = UnixFilePermissions.UserRead | UnixFilePermissions.UserWrite | UnixFilePermissions.GroupRead | UnixFilePermissions.OtherRead;
+    private const int OthersMask = 0x3F;   // octal 077
     private const UnixFilePermissions PrivateMode = UnixFilePermissions.UserRead | UnixFilePermissions.UserWrite;
 
     /// <summary>
@@ -18,7 +19,7 @@ public sealed partial class SftpSession
     /// </summary>
     public async Task DownloadAsync(string remote, string local, bool resume = false, Action<long, long>? progress = null, CancellationToken ct = default)
     {
-        local = Path.GetFullPath(CheckedLocal(local));
+        WindowsNames.CheckDownload(remote, local);
         var info = await StatAsync(remote, ct).ConfigureAwait(false);
         if (info.Kind != FileKind.File) throw MacScpException.Local($"{remote} is not a regular file");
         if (Directory.Exists(local)) throw MacScpException.AlreadyExists(local);
@@ -76,12 +77,15 @@ public sealed partial class SftpSession
         if (await FindAsync(remote, ct).ConfigureAwait(false) is { } existing)
         {
             if (existing.IsDirectory) throw MacScpException.AlreadyExists(remote);
-            if (existing.Kind == FileKind.File) mode = (UnixFilePermissions)(existing.Permissions & 0x1FF);
+            // For a link, the file it points at has the mode that counts. When that cannot be told, stay private.
+            var replaced = existing.Kind == FileKind.Symlink ? await AttributesAsync(remote, true, ct).ConfigureAwait(false) : existing;
+            mode = replaced is { Kind: FileKind.File } ? (UnixFilePermissions)(replaced.Permissions & 0x1FF) : PrivateMode;
         }
 
         long offset = 0, partSize = 0;
         var old = await FindAsync(part, ct).ConfigureAwait(false);
-        if (resume && old is { Kind: FileKind.File } && old.Size <= total)
+        // Our own part files are private. One that others may read or write is not ours, or was tampered with.
+        if (resume && old is { Kind: FileKind.File } && (old.Permissions & OthersMask) == 0 && old.Size <= total)
         {
             // A server may apply the requests of one window in any order, so the last window can have holes.
             partSize = old.Size;
@@ -97,7 +101,7 @@ public sealed partial class SftpSession
         {
             // SFTP v3 cannot refuse links when opening, so check what was opened. DEFER(M1-part-race)
             var opened = await RunAsync(part, (_, t) => output.GetAttributesAsync(t.Token).AsTask(), ct).ConfigureAwait(false);
-            if (opened.FileType != UnixFileType.RegularFile || opened.Length != partSize)
+            if (opened.FileType != UnixFileType.RegularFile || opened.Length != partSize || ((int)opened.Permissions & OthersMask) != 0)
                 throw MacScpException.Local($"{part} changed while resuming. Stopped.");
         }
 
@@ -164,14 +168,6 @@ public sealed partial class SftpSession
             foreach (var (task, _, _) in inFlight)
                 await task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
-    }
-
-    private static string CheckedLocal(string local)
-    {
-        if (!Path.IsPathFullyQualified(local)) throw MacScpException.Local($"{local} is not a full path");
-        // Check the text after the last separator before Windows gets to interpret it.
-        var name = local[(local.LastIndexOfAny(['\\', '/']) + 1)..];
-        return WindowsNames.Problem(name) is { } problem ? throw MacScpException.Local($"Cannot save \"{name}\": {problem}") : local;
     }
 
     /// <summary>

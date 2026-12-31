@@ -30,4 +30,18 @@ public static class WindowsNames
         if (name.Length > MaxLength) return "the name is too long for Windows";
         return null;
     }
+
+    /// <summary>
+    /// Throws when saving <paramref name="remote"/> as <paramref name="local"/> would not create exactly that file.
+    /// Looks at the name as the server has it: for "a\b" the joined path would only show "b", and the file would
+    /// land in another folder.
+    /// </summary>
+    internal static void CheckDownload(string remote, string local)
+    {
+        var serverName = PosixPath.LastComponent(remote);
+        var name = local.EndsWith(serverName, StringComparison.Ordinal) ? serverName : local[(local.LastIndexOfAny(['\\', '/']) + 1)..];
+        if (Problem(name) is { } problem) throw MacScpException.Local($"Cannot save \"{name}\": {problem}");
+        // "..", a device path or a name Windows would trim: the path is not what it looks like.
+        if (!Path.IsPathFullyQualified(local) || Path.GetFullPath(local) != local) throw MacScpException.Local($"{local} is not a full, plain path");
+    }
 }

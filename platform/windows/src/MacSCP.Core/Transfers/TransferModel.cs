@@ -1,0 +1,72 @@
+using MacSCP.Core.Sftp;
+
+namespace MacSCP.Core.Transfers;
+
+public enum TransferDirection { Upload, Download }
+
+public enum TransferState
+{
+    Queued, Running,
+    /// <summary>The user has to choose what to do about a name that is taken.</summary>
+    WaitingForDecision,
+    /// <summary>Stopped by the user. The part file is kept, so resuming continues where it stopped.</summary>
+    Paused,
+    Done, Skipped, Cancelled, Failed,
+}
+
+public static class TransferStates
+{
+    private static readonly Dictionary<TransferState, TransferState[]> Allowed = new()
+    {
+        [TransferState.Queued] = [TransferState.Running, TransferState.Paused, TransferState.Cancelled],
+        // Back to queued is the automatic retry after a network error.
+        [TransferState.Running] = [TransferState.Queued, TransferState.WaitingForDecision, TransferState.Paused, TransferState.Done, TransferState.Skipped, TransferState.Cancelled, TransferState.Failed],
+        [TransferState.WaitingForDecision] = [TransferState.Running, TransferState.Skipped, TransferState.Cancelled],
+        [TransferState.Paused] = [TransferState.Queued, TransferState.Cancelled],
+        [TransferState.Failed] = [TransferState.Queued, TransferState.Cancelled],
+        [TransferState.Cancelled] = [TransferState.Queued],
+        [TransferState.Done] = [],
+        [TransferState.Skipped] = [],
+    };
+
+    public static bool CanMoveTo(this TransferState from, TransferState to) => Allowed[from].Contains(to);
+    public static bool IsActive(this TransferState s) => s is TransferState.Queued or TransferState.Running or TransferState.WaitingForDecision;
+}
+
+public sealed record TransferRequest(TransferDirection Direction, string LocalPath, string RemotePath, bool IsDirectory = false);
+
+/// <summary>An unchanging picture of one job. The queue publishes a new one for every change.</summary>
+public sealed record TransferJob(Guid Id, TransferRequest Request)
+{
+    public TransferState State { get; init; }
+    /// <summary>Why the job was skipped or failed.</summary>
+    public string? Reason { get; init; }
+    public long TotalBytes { get; init; }
+    public long BytesDone { get; init; }
+    public double BytesPerSecond { get; init; }
+    public TimeSpan? Remaining { get; init; }
+    /// <summary>How many times the job was started, automatic retries included.</summary>
+    public int Attempts { get; init; }
+    /// <summary>Set when "keep both" renamed the destination.</summary>
+    public string? DestinationName { get; init; }
+
+    public string Name => Request.Direction == TransferDirection.Upload ? Path.GetFileName(Request.LocalPath) : Files.PosixPath.LastComponent(Request.RemotePath);
+    public double Fraction => TotalBytes > 0 ? Math.Min(1, (double)BytesDone / TotalBytes) : State == TransferState.Done ? 1 : 0;
+}
+
+public sealed record ConflictInfo(string Name, TransferDirection Direction, long SourceSize, DateTimeOffset SourceModified, long DestinationSize, DateTimeOffset DestinationModified);
+public enum ConflictAction { Overwrite, Skip, KeepBoth, Cancel }
+/// <param name="ApplyToAll">Use the same action for every later clash in this queue.</param>
+public sealed record ConflictDecision(ConflictAction Action, bool ApplyToAll = false);
+public enum ConflictPolicy { Ask, Overwrite, Skip, KeepBoth }
+
+/// <summary>Asked one question at a time, when the policy is Ask.</summary>
+public interface IConflictResolver
+{
+    Task<ConflictDecision> ResolveAsync(ConflictInfo info, CancellationToken ct);
+}
+
+public enum TransferChange { Added, Changed, Removed }
+
+/// <summary>Opens a connected session. Each worker owns one, and disposes it.</summary>
+public delegate Task<SftpSession> SessionFactory(CancellationToken ct);
