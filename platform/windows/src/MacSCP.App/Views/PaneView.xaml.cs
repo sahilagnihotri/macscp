@@ -96,8 +96,7 @@ public partial class PaneView : UserControl
         bool focused = List.IsKeyboardFocusWithin || _main.Active == _pane && !IsTextFocused();
         var wanted = names.ToHashSet();
         var rows = _pane.Rows.Where(r => wanted.Contains(r.Name)).ToList();
-        List.SelectedItems.Clear();
-        foreach (var r in rows) List.SelectedItems.Add(r);
+        List.SelectOnly(rows);
         Row? target = null;
         if (keepCursor && _cursor.Path == _pane.Path && _pane.Rows.Count > 0)   // A deleted row leaves the cursor to the one that took its place.
             target = _pane.Rows.FirstOrDefault(r => r.Name == _cursor.Name) ?? _pane.Rows[Math.Clamp(_cursor.Index, 0, _pane.Rows.Count - 1)];

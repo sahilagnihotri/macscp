@@ -1,5 +1,5 @@
 <UserControl x:Class="MacSCP.App.Views.PaneView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:shell="clr-namespace:MacSCP.App.Shell" Foreground="{DynamicResource IdleInk}" x:Name="Self">
+             xmlns:shell="clr-namespace:MacSCP.App.Shell" xmlns:v="clr-namespace:MacSCP.App.Views" Foreground="{DynamicResource IdleInk}" x:Name="Self">
     <UserControl.Resources>
         <shell:IconConverter x:Key="Icon"/>
         <Style x:Key="FileRow" TargetType="ListViewItem" BasedOn="{StaticResource RowBase}">
@@ -39,10 +39,10 @@
                 </DockPanel>
             </Border>
 
-            <ListView x:Name="List" Grid.Row="2" Style="{StaticResource Rows}" ItemsSource="{Binding Rows}" ItemContainerStyle="{StaticResource FileRow}" TextSearch.TextPath="Name"
+            <v:FileList x:Name="List" Grid.Row="2" Style="{StaticResource Rows}" ItemsSource="{Binding Rows}" ItemContainerStyle="{StaticResource FileRow}" TextSearch.TextPath="Name"
                       SelectionChanged="OnSelection" GotKeyboardFocus="OnListFocus" PreviewMouseDown="OnListMouseDown" SizeChanged="OnListSize" AllowDrop="True" DragOver="OnDragOver" DragLeave="OnDragLeave" Drop="OnDrop"
                       PreviewMouseLeftButtonDown="OnPress" PreviewMouseMove="OnMouseMoved" PreviewMouseLeftButtonUp="OnRelease" GridViewColumnHeader.Click="OnHead">
-                <ListView.View>
+                <v:FileList.View>
                     <GridView ColumnHeaderContainerStyle="{StaticResource Head}" AllowsColumnReorder="False">
                         <GridViewColumn x:Name="NameColumn" Width="260">
                             <GridViewColumnHeader Tag="Name" Content="Name"/>
@@ -75,8 +75,8 @@
                             <GridViewColumn.CellTemplate><DataTemplate><TextBlock Style="{StaticResource Cell}" Text="{Binding Rights}" FontFamily="Cascadia Mono, Consolas" FontSize="11.5"/></DataTemplate></GridViewColumn.CellTemplate>
                         </GridViewColumn>
                     </GridView>
-                </ListView.View>
-            </ListView>
+                </v:FileList.View>
+            </v:FileList>
 
             <StackPanel x:Name="Empty" Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed">
                 <TextBlock Text="No server yet. Log in to see its files here." Foreground="{DynamicResource Quiet}" HorizontalAlignment="Center"/>

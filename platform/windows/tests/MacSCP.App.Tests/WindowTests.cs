@@ -91,6 +91,19 @@ public sealed class WindowTests : IDisposable
     });
 
     [Fact]
+    public Task A_refresh_counts_a_large_selection_once() => WithAsync(async (w, list, pane) =>
+    {
+        w.LocalView.SelectAll();
+        int counted = 0;
+        pane.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(PaneModel.Status)) counted++; };
+        await pane.RefreshAsync();
+        Assert.Equal(2, counted);   // The new list, then its selection. One by one it would be 41 more.
+        Assert.Equal(41, pane.Selected.Count);
+        Assert.Equal(41, list.SelectedItems.Count);
+        Assert.StartsWith("41 of 41", pane.Status);
+    });
+
+    [Fact]
     public Task Enter_and_Backspace_walk_the_tree() => WithAsync(async (w, _, pane) =>
     {
         w.Press(Key.Insert, 0);
