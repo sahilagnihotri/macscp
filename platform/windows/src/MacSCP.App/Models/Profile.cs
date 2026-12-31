@@ -40,6 +40,8 @@ public sealed class Profile
     public string? SystemKnownHosts { get; }
     public ISecretStore Secrets { get; }
     public SiteStore Sites { get; }
+    /// <summary>Host keys that were trusted once, for all tabs until the app closes.</summary>
+    internal System.Collections.Concurrent.ConcurrentDictionary<HostKeyInfo, bool> Trusted { get; } = new();
 
     // Losing the window position is no reason to bother anyone, so both ways fail quietly.
     public AppState LoadState()

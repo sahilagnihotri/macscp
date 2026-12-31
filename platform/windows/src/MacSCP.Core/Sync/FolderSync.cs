@@ -63,20 +63,20 @@ public static class FolderSync
     public static async Task<IReadOnlyList<SyncItem>> CompareAsync(LocalSource local, IFileSource remote, string localFolder, string remoteFolder, SyncOptions options, Action<string>? progress = null, CancellationToken ct = default)
     {
         var result = new List<SyncItem>();
-        var open = new Stack<(string Local, string Remote, string Path)>();
-        open.Push((localFolder, await remote.RealFolderAsync(remoteFolder, ct).ConfigureAwait(false), ""));
+        var open = new Stack<(string Local, string Remote, string Path)>();   // Both where they really are.
+        open.Push((await local.RealFolderAsync(localFolder, ct).ConfigureAwait(false), await remote.RealFolderAsync(remoteFolder, ct).ConfigureAwait(false), ""));
         while (open.TryPop(out var at))
         {
             ct.ThrowIfCancellationRequested();
             progress?.Invoke(at.Path);
-            string here, there = at.Remote;
+            var (here, there) = (at.Local, at.Remote);
             IReadOnlyList<FileEntry> l, r; int hidden;
             try
             {
-                here = await local.RealFolderAsync(at.Local, ct).ConfigureAwait(false);
-                l = await local.ListAsync(at.Local, ct).ConfigureAwait(false);
-                if (await remote.RealFolderAsync(at.Remote, ct).ConfigureAwait(false) != at.Remote) throw MacScpException.Local("the folder was replaced by a link");
-                (r, hidden) = await remote.ListCountingAsync(at.Remote, ct).ConfigureAwait(false);
+                l = await local.ListAsync(Plain(here), ct).ConfigureAwait(false);
+                (r, hidden) = await remote.ListCountingAsync(there, ct).ConfigureAwait(false);
+                // Asked after reading, because it was a folder and no link when its parent was read.
+                if (await local.RealFolderAsync(Plain(here), ct).ConfigureAwait(false) != here || await remote.RealFolderAsync(there, ct).ConfigureAwait(false) != there) throw MacScpException.Local("the folder was replaced by a link");
             }
             // A folder that cannot be read is not an empty one: nothing in it is copied or deleted.
             catch (MacScpException e) when (at.Path.Length > 0 && e.Kind is ErrorKind.PermissionDenied or ErrorKind.NoSuchFile or ErrorKind.Local)
@@ -96,7 +96,7 @@ public static class FolderSync
                 if (a is not null && b is not null)
                 {
                     if (a.IsDirectory != b.IsDirectory) Tell("a folder on one side and a file on the other");
-                    else if (a.IsDirectory) { if (options.Subfolders) open.Push((System.IO.Path.Join(at.Local, a.Name), PosixPath.Join(there, b.Name), path)); }
+                    else if (a.IsDirectory) { if (options.Subfolders) open.Push((System.IO.Path.Join(here, a.Name), PosixPath.Join(there, b.Name), path)); }
                     else if (!IsSame(a, b)) Differs(a, b);
                     continue;
                 }

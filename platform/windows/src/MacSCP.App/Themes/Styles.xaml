@@ -122,6 +122,40 @@
         </ControlTemplate></Setter.Value></Setter>
     </Style>
 
+    <!-- Only the strip. The sessions themselves stay in the window, so that each keeps its place in the lists. -->
+    <Style x:Key="TabStrip" TargetType="TabControl">
+        <Setter Property="IsTabStop" Value="False"/>
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabControl">
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Focusable="False">
+                <StackPanel Orientation="Horizontal" IsItemsHost="True" Margin="6,5,6,0"/>
+            </ScrollViewer>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="SessionTab" TargetType="TabItem">
+        <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+        <Setter Property="AutomationProperties.Name" Value="{Binding TabTitle}"/>
+        <Setter Property="AutomationProperties.ItemStatus" Value="{Binding Transfers.Short}"/>
+        <Setter Property="ToolTip" Value="{Binding Remote.Title}"/>
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabItem">
+            <Border x:Name="Box" Background="Transparent" CornerRadius="4,4,0,0" Padding="10,4,5,4" Margin="0,0,2,0" BorderThickness="0,0,0,2" BorderBrush="Transparent">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock x:Name="Mark" Text="&#xE836;" FontFamily="{StaticResource Glyphs}" Foreground="{DynamicResource Quiet}" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                    <TextBlock Text="{Binding TabTitle}" MaxWidth="180" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="News" Text="{Binding Transfers.Short}" Foreground="{DynamicResource Quiet}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                    <Button Style="{StaticResource Flat}" Tag="&#xE711;" Padding="4,3" Margin="6,0,0,0" Focusable="False" ToolTip="Close tab (Ctrl+W)" AutomationProperties.Name="Close tab" AutomationProperties.AutomationId="CloseTab"/>
+                </StackPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsConnected}" Value="True"><Setter TargetName="Mark" Property="Foreground" Value="{DynamicResource There}"/></DataTrigger>
+                <DataTrigger Binding="{Binding IsLost}" Value="True"><Setter TargetName="Mark" Property="Foreground" Value="{DynamicResource Alarm}"/></DataTrigger>
+                <DataTrigger Binding="{Binding Transfers.Short}" Value=""><Setter TargetName="News" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+                <Trigger Property="IsSelected" Value="True"><Setter TargetName="Box" Property="Background" Value="{DynamicResource Paper}"/><Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource There}"/></Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
     <Style x:Key="Cell" TargetType="TextBlock">
         <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
         <Setter Property="VerticalAlignment" Value="Center"/>

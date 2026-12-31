@@ -33,7 +33,19 @@ public sealed class EditedFile
     public TransferRequest Download() => new(TransferDirection.Download, LocalPath, RemotePath);
 
     /// <summary>The copy is here and the editor may start.</summary>
-    public void Arrived() => _seen = Sent = Now();
+    public void Arrived() { MarkAsForeign(); _seen = Sent = Now(); }
+
+    // As a browser does for a download, so that programs which could run something in the file ask first.
+    private void MarkAsForeign()
+    {
+        try
+        {
+            var time = File.GetLastWriteTimeUtc(LocalPath);
+            File.WriteAllText(LocalPath + ":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n");
+            File.SetLastWriteTimeUtc(LocalPath, time);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException) { }   // Not every disk can keep the mark.
+    }
 
     /// <summary>
     /// Call about once a second. Gives an upload when the copy was saved and did not change since the last call, so
@@ -56,6 +68,13 @@ public sealed class EditedFile
         Sent = _sending ?? Sent;
         Server = server ?? new(-1, DateTimeOffset.MinValue);
         _sending = null;
+    }
+
+    /// <summary>A failed upload was started again by hand and arrived. Counts when the copy is what the server has now.</summary>
+    public void SavedLater(FileStamp server)
+    {
+        if (Now() is not { } now || now.Size != server.Size || (now.Modified - server.Modified).Duration() >= TimeSpan.FromSeconds(1)) return;
+        (Sent, Server, _failed) = (now, server, null);
     }
 
     /// <summary>The upload did not happen. It is tried again after the next save, or after <see cref="SendAgain"/>.</summary>

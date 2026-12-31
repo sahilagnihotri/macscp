@@ -95,6 +95,26 @@ public sealed class EditFolderTests : IDisposable
     }
 
     [Fact]
+    public void A_copy_is_marked_as_coming_from_elsewhere_and_keeps_its_time()
+    {
+        var f = Opened();
+        Assert.Contains("ZoneId=3", File.ReadAllText(f.LocalPath + ":Zone.Identifier"));
+        Assert.Equal(new FileStamp(3, _time), f.Sent);
+    }
+
+    [Fact]
+    public void A_failed_upload_that_the_user_started_again_counts_only_for_the_same_content()
+    {
+        var f = Opened();
+        Save(f, "two"); f.Check(); f.Check(); f.NotSaved();
+        var there = new FileStamp(3, _time.AddSeconds(_saves));
+        f.SavedLater(there with { Size = 4 }); Assert.True(f.HasUnsent);
+        f.SavedLater(there with { Modified = there.Modified.AddSeconds(-1) }); Assert.True(f.HasUnsent);
+        f.SavedLater(there);
+        Assert.Equal((false, there), (f.HasUnsent, f.Server));
+    }
+
+    [Fact]
     public void A_copy_that_is_gone_for_a_moment_is_not_sent()
     {
         var f = Opened();
@@ -139,9 +159,10 @@ public sealed class EditorTests
     [Fact]
     public void Finds_editors_for_one_user_for_all_and_by_registration()
     {
-        string code = @"C:\LocalApplicationData\Programs\Microsoft VS Code\Code.exe", npp = @"C:\ProgramFilesX86\Notepad++\notepad++.exe", vs = @"D:\VS\devenv.exe", pad = @"C:\System\notepad.exe";
+        string code = @"C:\LocalApplicationData\Programs\Microsoft VS Code\Code.exe", npp = @"C:\ProgramFilesX86\Notepad++\notepad++.exe", vs = @"D:\VS\Code.exe", pad = @"C:\System\notepad.exe";
         var there = new[] { code, @"C:\ProgramFiles\Microsoft VS Code\Code.exe", npp, vs, pad };
-        Assert.Equal([new("Visual Studio Code", code), new("Notepad++", npp), new("Visual Studio", vs), new("Notepad", pad)], Editors.Find(Folder, there.Contains, p => p == "devenv.exe" ? vs : null));
+        Assert.Equal([new("Visual Studio Code", code), new("Notepad++", npp), new("Notepad", pad)], Editors.Find(Folder, there.Contains, _ => null));
+        Assert.Equal([new("Visual Studio Code", vs), new("Notepad", pad)], Editors.Find(Folder, new[] { vs, pad }.Contains, p => p == "Code.exe" ? vs : null));
         Assert.Equal([new("Notepad", pad)], Editors.Find(Folder, p => p == pad || !Path.IsPathFullyQualified(p), _ => "relative.exe"));
     }
 

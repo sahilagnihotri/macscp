@@ -141,6 +141,9 @@ M=[
 ('sync: changed file deleted',"Sync/FolderSync.cs",'if (now.Kind != seen.Kind || now.Kind == FileKind.File && FileStamp.Of(now) != FileStamp.Of(seen))','if (false)','*SyncTests'),
 ('sync: deletes what both sides have',"Sync/FolderSync.cs",'if (await (here ? remote : local).FindAsync(other, ct).ConfigureAwait(false) is not null)','if (false)','*SyncTests'),
 ('sync: deletes behind a link',"Sync/FolderSync.cs",'if (await source.RealFolderAsync(folder, ct).ConfigureAwait(false) != (here ? item.LocalFolder : item.RemoteFolder))','if (false)','*SyncTests'),
+('sync: link swapped in here',"Sync/FolderSync.cs",'await local.RealFolderAsync(Plain(here), ct).ConfigureAwait(false) != here ||','','*SyncTests'),
+('sync: link swapped in there',"Sync/FolderSync.cs",'|| await remote.RealFolderAsync(there, ct).ConfigureAwait(false) != there','','*SyncTests'),
+('edit: copy not marked',"Editing/EditFolder.cs",'{ MarkAsForeign(); ','{ ','*EditFolderTests'),
 ('sync: names in two cases mixed up',"Sync/FolderSync.cs",'if (h.Count > 1 || t.Count > 1) {','if (false) {','*SyncTests'),
 ]
 slots = queue.Queue()

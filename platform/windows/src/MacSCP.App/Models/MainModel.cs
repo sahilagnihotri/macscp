@@ -6,7 +6,7 @@ using MacSCP.Core.Transfers;
 
 namespace MacSCP.App.Models;
 
-/// <summary>One window: this PC on the left, one server on the right, and the queue between them.</summary>
+/// <summary>One tab: this PC on the left, one server on the right, and the queue between them.</summary>
 public sealed class MainModel : Observable
 {
     private readonly IDialogs _dialogs;
@@ -19,7 +19,7 @@ public sealed class MainModel : Observable
 
     public MainModel(Profile profile, IDialogs dialogs, ILocalRemover remover, SynchronizationContext ui, string? home = null)
     {
-        (Profile, _dialogs, _remover, _prompter) = (profile, dialogs, remover, new(dialogs));
+        (Profile, _dialogs, _remover, _prompter) = (profile, dialogs, remover, new(dialogs, profile.Trusted));
         Transfers = new(ui);
         Transfers.Ended += OnEnded;
         Local.Attach(new LocalSource(remover, home));
@@ -32,8 +32,9 @@ public sealed class MainModel : Observable
     public PaneModel Local { get; } = new(Side.Local);
     public PaneModel Remote { get; } = new(Side.Remote);
     public TransfersModel Transfers { get; }
-    public Site? Site { get; private set { if (Set(ref field, value)) Raise(nameof(WindowTitle)); } }
+    public Site? Site { get; private set { if (Set(ref field, value)) { Raise(nameof(WindowTitle)); Raise(nameof(TabTitle)); } } }
     public string WindowTitle => Site is null ? "MacSCP" : $"{Site.Name} | MacSCP";
+    public string TabTitle => Site?.Name ?? "Not connected";
     public bool IsConnected { get; private set => Set(ref field, value); }
     public bool IsConnecting { get; private set => Set(ref field, value); }
     /// <summary>The connection broke. The pane still shows the last folder and offers to connect again.</summary>
@@ -152,8 +153,10 @@ public sealed class MainModel : Observable
     }
 
     /// <summary>False when the user would rather let the transfers finish.</summary>
-    public bool ConfirmLeaving(string action) =>
-        Transfers.Queue?.Snapshot().Any(j => j.State.IsActive() || j.State == TransferState.Paused) != true || _dialogs.Confirm("Transfers are not finished", "They stop now. What has arrived so far is kept, and starting the same transfer again continues from there.", action, danger: true);
+    public bool ConfirmLeaving(string action) => ConfirmLeaving([this], _dialogs, action);
+
+    public static bool ConfirmLeaving(IEnumerable<MainModel> sessions, IDialogs dialogs, string action) =>
+        !sessions.Any(s => s.Transfers.IsUnfinished) || dialogs.Confirm("Transfers are not finished", "They stop now. What has arrived so far is kept, and starting the same transfer again continues from there.", action, danger: true);
 
     public async Task DisconnectAsync()
     {
@@ -352,19 +355,18 @@ public sealed class MainModel : Observable
     /// "Trust once" holds until the app closes. Each transfer opens its own connection, and nobody wants the same
     /// question for each. Only the very same key is remembered.
     /// </summary>
-    internal sealed class RememberingPrompter(IHostKeyPrompter inner) : IHostKeyPrompter
+    internal sealed class RememberingPrompter(IHostKeyPrompter inner, System.Collections.Concurrent.ConcurrentDictionary<HostKeyInfo, bool> trusted) : IHostKeyPrompter
     {
         private readonly SemaphoreSlim _one = new(1, 1);
-        private readonly HashSet<HostKeyInfo> _trusted = [];
 
         public async Task<HostKeyDecision> DecideAsync(HostKeyInfo info, CancellationToken ct)
         {
             await _one.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                if (_trusted.Contains(info)) return HostKeyDecision.TrustOnce;
+                if (trusted.ContainsKey(info)) return HostKeyDecision.TrustOnce;
                 var decision = await inner.DecideAsync(info, ct).ConfigureAwait(false);
-                if (decision == HostKeyDecision.TrustOnce) _trusted.Add(info);
+                if (decision == HostKeyDecision.TrustOnce) trusted[info] = true;
                 return decision;
             }
             finally { _one.Release(); }

@@ -39,11 +39,11 @@ public sealed class WindowTests : IDisposable
         {
             w = new MainWindow(new Profile(root), askLogin: false) { ShowActivated = false, ShowInTaskbar = false };
             w.Show();
-            var list = (ListView)w.LocalView.FindName("List");
-            var pane = ((MainModel)w.DataContext).Local;
+            var list = (ListView)w.Current.LocalView.FindName("List");
+            var pane = w.Current.Model.Local;
             await Ui.UntilAsync(() => pane.Rows.Count > 0 && list.ItemContainerGenerator.ContainerFromIndex(0) is not null, "the first folder");
             Assert.Equal([w], Application.Current.Windows.Cast<Window>());
-            w.LocalView.FocusList();
+            w.Current.LocalView.FocusList();
             Assert.True(list.IsKeyboardFocusWithin, "The list did not take the keyboard");
             await test(w, list, pane);
         }
@@ -71,7 +71,7 @@ public sealed class WindowTests : IDisposable
         Raise(Key.Insert); Raise(Key.Insert); Raise(Key.Insert);
         Assert.Equal(["sub", "f0", "f1"], pane.Selected.Select(r => r.Name));
         Assert.Equal("f2", Cursor);
-        Assert.True(w.Press(Key.A, ModifierKeys.Control));
+        Assert.True(w.Current.Press(Key.A, ModifierKeys.Control));
         Assert.Equal(41, pane.Selected.Count);
         Assert.Equal(41, list.SelectedItems.Count);
         return Task.CompletedTask;
@@ -97,7 +97,7 @@ public sealed class WindowTests : IDisposable
     [Fact]
     public Task A_refresh_counts_a_large_selection_once() => WithAsync(async (w, list, pane) =>
     {
-        w.LocalView.SelectAll();
+        w.Current.LocalView.SelectAll();
         int counted = 0;
         pane.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(PaneModel.Status)) counted++; };
         await pane.RefreshAsync();
@@ -110,23 +110,23 @@ public sealed class WindowTests : IDisposable
     [Fact]
     public Task Enter_and_Backspace_walk_the_tree() => WithAsync(async (w, _, pane) =>
     {
-        w.Press(Key.Insert, 0);
+        w.Current.Press(Key.Insert, 0);
         Raise(Key.Enter);
         await Ui.UntilAsync(() => pane.Path.EndsWith("sub") && !pane.IsBusy, "the folder to open");
         Raise(Key.Back);
         await Ui.UntilAsync(() => pane.Path == Files && !pane.IsBusy, "the parent folder");
         Assert.Equal("sub", Cursor);
-        w.Press(Key.Left, ModifierKeys.Alt);
+        w.Current.Press(Key.Left, ModifierKeys.Alt);
         await Ui.UntilAsync(() => pane.Path.EndsWith("sub"), "going back");
     });
 
     [Fact]
     public Task Keys_in_a_text_box_stay_there() => WithAsync((w, list, pane) =>
     {
-        w.Press(Key.L, ModifierKeys.Control);
+        w.Current.Press(Key.L, ModifierKeys.Control);
         Assert.IsType<TextBox>(Keyboard.FocusedElement);
-        foreach (var key in new[] { Key.Delete, Key.Back, Key.F8, Key.Insert, Key.Enter, Key.F2 }) Assert.False(w.Press(key, 0), key.ToString());
-        Assert.False(w.Press(Key.A, ModifierKeys.Control));
+        foreach (var key in new[] { Key.Delete, Key.Back, Key.F8, Key.Insert, Key.Enter, Key.F2 }) Assert.False(w.Current.Press(key, 0), key.ToString());
+        Assert.False(w.Current.Press(Key.A, ModifierKeys.Control));
         return Task.CompletedTask;
     });
 
@@ -145,8 +145,8 @@ public sealed class WindowTests : IDisposable
         await pane.GoAsync(Path.Combine(Files, "sub"));
         list.ScrollIntoView(pane.Rows[^1]);
         Pump();
-        w.LocalView.FocusPath();
-        var m = (MainModel)w.DataContext;
+        w.Current.LocalView.FocusPath();
+        var m = w.Current.Model;
         m.Active = m.Remote;
         var scroll = All<ScrollViewer>(list).First();
         double before = scroll.VerticalOffset;
@@ -164,10 +164,10 @@ public sealed class WindowTests : IDisposable
     [Fact]
     public Task A_typed_path_is_opened_and_a_wrong_one_is_explained() => WithAsync(async (w, list, pane) =>
     {
-        var box = (TextBox)w.LocalView.FindName("PathBox");
+        var box = (TextBox)w.Current.LocalView.FindName("PathBox");
         void Type(string text, Key key)
         {
-            w.Press(Key.L, ModifierKeys.Control);
+            w.Current.Press(Key.L, ModifierKeys.Control);
             if (!box.IsKeyboardFocusWithin) box.Focus();
             box.SetCurrentValue(TextBox.TextProperty, text);   // As typing does: it leaves the binding alone.
             box.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(box)!, 0, key) { RoutedEvent = Keyboard.KeyDownEvent });
@@ -181,7 +181,7 @@ public sealed class WindowTests : IDisposable
         Type("other", Key.Escape);
         Assert.Equal(pane.Path, box.Text);
         Assert.True(list.IsKeyboardFocusWithin);
-        All<Button>(w.LocalView).Single(b => AutomationProperties.GetName(b) == "Close message").RaiseEvent(new(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        All<Button>(w.Current.LocalView).Single(b => AutomationProperties.GetName(b) == "Close message").RaiseEvent(new(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         Assert.Null(pane.Error);
     });
 
@@ -189,9 +189,9 @@ public sealed class WindowTests : IDisposable
     public Task A_screen_reader_hears_the_present_state_of_a_transfer() => WithAsync((w, _, _) =>
     {
         var row = new TransferRow(new(Guid.NewGuid(), new(TransferDirection.Upload, @"C:\a", "/a")));
-        ((MainModel)w.DataContext).Transfers.Rows.Add(row);
+        (w.Current.Model).Transfers.Rows.Add(row);
         Pump();
-        var item = (ListViewItem)w.Jobs.ItemContainerGenerator.ContainerFromItem(row);
+        var item = (ListViewItem)w.Current.Jobs.ItemContainerGenerator.ContainerFromItem(row);
         Assert.Equal("Upload a, Waiting", AutomationProperties.GetName(item));
         row.Update(row.Job with { State = TransferState.Failed, Reason = "disk full" });
         Pump();
@@ -254,7 +254,7 @@ public sealed class WindowTests : IDisposable
         Assert.True(Find("ToolDelete").IsEnabled);
         Assert.False(Find("KeyCopy").IsEnabled);   // There is no server to copy to.
         Assert.Equal("on", AutomationProperties.GetItemStatus(Find("ToolHiddenfiles")));
-        w.Press(Key.H, ModifierKeys.Control | ModifierKeys.Alt);
+        w.Current.Press(Key.H, ModifierKeys.Control | ModifierKeys.Alt);
         Assert.Equal("off", AutomationProperties.GetItemStatus(Find("ToolHiddenfiles")));
         Assert.False(pane.ShowHidden);
         return Task.CompletedTask;
@@ -331,15 +331,15 @@ public sealed class WindowTests : IDisposable
     {
         w.Resources.MergedDictionaries.Add(new() { Source = new("pack://application:,,,/MacSCP;component/Themes/Contrast.xaml") });
         list.SelectedIndex = 1;
-        if (!active) w.Jobs.Focus();
+        if (!active) w.Current.Jobs.Focus();
         Pump();
         var row = (ListViewItem)list.ItemContainerGenerator.ContainerFromIndex(1);
         Assert.Equal(active, System.Windows.Controls.Primitives.Selector.GetIsSelectionActive(row));
         static Color Of(Brush b) => ((SolidColorBrush)b).Color;
         Assert.Equal(SystemColors.HighlightColor, Of(((Border)VisualTreeHelper.GetChild(row, 0)).Background));
         Assert.All(All<TextBlock>(row).Where(t => t.Text.Length > 0), t => Assert.Equal(SystemColors.HighlightTextColor, Of(t.Foreground)));
-        Assert.Equal(SystemColors.HighlightColor, Of(((Border)w.LocalView.FindName("Bar")).Background));
-        Assert.Equal(SystemColors.HighlightTextColor, Of(w.LocalView.Foreground));
+        Assert.Equal(SystemColors.HighlightColor, Of(((Border)w.Current.LocalView.FindName("Bar")).Background));
+        Assert.Equal(SystemColors.HighlightTextColor, Of(w.Current.LocalView.Foreground));
         return Task.CompletedTask;
     });
 

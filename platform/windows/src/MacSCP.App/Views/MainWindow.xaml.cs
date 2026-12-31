@@ -1,213 +1,119 @@
 using System.ComponentModel;
-using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using MacSCP.App.Models;
-using MacSCP.App.Shell;
-using MacSCP.Core.Files;
 using MacSCP.Core.Sites;
 
 namespace MacSCP.App.Views;
 
-/// <summary>
-/// The commander window. One table of commands feeds the toolbar, the key bar, the menus and the keyboard, so they
-/// cannot disagree.
-/// </summary>
+/// <summary>The window: a row of tabs, each with a session of its own. Those in the background go on with their transfers.</summary>
 public partial class MainWindow : Window
 {
-    private sealed record Command(string Label, string? Glyph, Key Key, ModifierKeys Modifiers, Func<bool> Can, Func<Task> Run, Func<bool>? IsOn = null)
-    {
-        public string Shortcut => Key == Key.None ? "" : (Modifiers.HasFlag(ModifierKeys.Control) ? "Ctrl+" : "") + (Modifiers.HasFlag(ModifierKeys.Alt) ? "Alt+" : "") + (Modifiers.HasFlag(ModifierKeys.Shift) ? "Shift+" : "")
-            + Key switch { Key.Delete => "Del", Key.Back => "Backspace", Key.OemPipe or Key.OemBackslash => "\\", Key.Insert => "Ins", var k => k.ToString() };
-    }
-
     private readonly Profile _profile;
-    private readonly MainModel _model;
-    private readonly List<(Command Command, Button Control)> _buttons = [];
-    private readonly EventHandler _update;
-    private readonly Command[] _commands;
+    private readonly List<Task> _ending = [];
     private bool _leaving;
 
     public MainWindow(Profile profile, bool askLogin = true)
     {
         InitializeComponent();
         _profile = profile;
-        _model = new MainModel(profile, new Dialogs(this), new RecycleBin(), SynchronizationContext.Current!);
-        DataContext = _model;
-        LocalView.Attach(_model, _model.Local);
-        RemoteView.Attach(_model, _model.Remote);
-        LocalView.LoginRequested += () => _ = LoginAsync();
-        RemoteView.LoginRequested += () => _ = LoginAsync();
-        RemoteView.ReconnectRequested += () => _ = _model.ReconnectAsync();
-
-        bool Folder() => Pane.IsInFolder;
-        bool Some() => Folder() && View.Chosen.Count > 0;
-        bool Both() => Some() && _model.Local.IsInFolder && _model.Remote.IsInFolder && !_model.IsLost;
-        bool Jobs() => this.Jobs.SelectedItems.Count > 0;
-        Command login = new("New session", "\uE836", Key.N, ModifierKeys.Control, () => !_model.IsConnecting, LoginAsync);
-        Command disconnect = new("Disconnect", "\uE8CD", Key.D, ModifierKeys.Control | ModifierKeys.Shift, () => _model.IsConnected, async () => { if (_model.ConfirmLeaving("Disconnect")) await _model.DisconnectAsync(); });
-        Command refresh = new("Refresh", "\uE72C", Key.R, ModifierKeys.Control, () => Pane.HasSource, async () => await Pane.RefreshAsync());
-        Command copy = new("Copy", null, Key.F5, 0, Both, () => { _model.Transfer(Pane, View.Chosen); return Task.CompletedTask; });
-        Command upload = new("Upload", "\uE898", Key.None, 0, () => LocalView.Chosen.Count > 0 && _model.Local.IsInFolder && _model.Remote.IsInFolder && !_model.IsLost, () => { _model.Transfer(_model.Local, LocalView.Chosen); return Task.CompletedTask; });
-        Command download = new("Download", "\uE896", Key.None, 0, () => RemoteView.Chosen.Count > 0 && _model.Local.IsInFolder && !_model.IsLost, () => { _model.Transfer(_model.Remote, RemoteView.Chosen); return Task.CompletedTask; });
-        Command move = new("Move", null, Key.F6, 0, Both, () => { _model.Transfer(Pane, View.Chosen, move: true); return Task.CompletedTask; });
-        Command rename = new("Rename", "\uE8AC", Key.F2, 0, () => Folder() && View.Current is { IsParent: false }, () => _model.RenameAsync(Pane, View.Current!));
-        Command folder = new("New folder", "\uE8F4", Key.F7, 0, Folder, () => _model.NewFolderAsync(Pane));
-        Command delete = new("Delete", "\uE74D", Key.F8, 0, Some, () => _model.DeleteAsync(Pane, View.Chosen));
-        Command properties = new("Properties", "\uE946", Key.F9, 0, Some, () => _model.PropertiesAsync(Pane, View.Chosen));
-        Command hidden = new("Hidden files", "\uE7B3", Key.H, ModifierKeys.Control | ModifierKeys.Alt, () => true, () => { _model.Local.ShowHidden = _model.Remote.ShowHidden = !_model.Remote.ShowHidden; UpdateButtons(null, EventArgs.Empty); return Task.CompletedTask; }, () => _model.Remote.ShowHidden);
-        Command quit = new("Quit", null, Key.F10, 0, () => true, () => { Close(); return Task.CompletedTask; });
-        Command pause = new("Pause", "\uE769", Key.None, 0, () => Jobs() && Picked.Any(r => r.Job.State is Core.Transfers.TransferState.Running or Core.Transfers.TransferState.Queued), () => { _model.Transfers.Pause(Picked); return Task.CompletedTask; });
-        Command resume = new("Continue", "\uE768", Key.None, 0, () => Jobs() && Picked.Any(r => r.Job.State is Core.Transfers.TransferState.Paused or Core.Transfers.TransferState.Failed or Core.Transfers.TransferState.Cancelled), () => { _model.Transfers.Continue(Picked); return Task.CompletedTask; });
-        Command cancel = new("Cancel", "\uE711", Key.None, 0, () => Jobs() && Picked.Any(r => r.Job.State is not (Core.Transfers.TransferState.Done or Core.Transfers.TransferState.Skipped or Core.Transfers.TransferState.Cancelled)), () => { _model.Transfers.Cancel(Picked); return Task.CompletedTask; });
-        Command clear = new("Clear finished", "\uEA99", Key.None, 0, () => _model.Transfers.HasFinished, () => { _model.Transfers.ClearFinished(); return Task.CompletedTask; });
-
-        _commands =
-        [
-            login, disconnect, refresh, copy, move, rename, folder, delete, properties, hidden, quit,
-            delete with { Key = Key.Delete }, properties with { Key = Key.Enter, Modifiers = ModifierKeys.Alt },
-            new("Parent folder", null, Key.Back, 0, () => true, async () => await Pane.UpAsync()),
-            new("Parent folder", null, Key.Up, ModifierKeys.Alt, () => true, async () => await Pane.UpAsync()),
-            new("Root folder", null, Key.OemPipe, ModifierKeys.Control, () => Pane.HasSource, async () => await Pane.RootAsync()),
-            new("Root folder", null, Key.OemBackslash, ModifierKeys.Control, () => Pane.HasSource, async () => await Pane.RootAsync()),
-            new("Home folder", null, Key.H, ModifierKeys.Control, () => Pane.HasSource, async () => await Pane.HomeAsync()),
-            new("Back", null, Key.Left, ModifierKeys.Alt, () => true, async () => await Pane.BackAsync()),
-            new("Forward", null, Key.Right, ModifierKeys.Alt, () => true, async () => await Pane.ForwardAsync()),
-            new("Go to a path", null, Key.L, ModifierKeys.Control, () => Pane.HasSource, () => { View.FocusPath(); return Task.CompletedTask; }),
-            new("Mark", null, Key.Insert, 0, () => true, () => { View.MarkAndMoveOn(); return Task.CompletedTask; }),
-            new("Select all", null, Key.A, ModifierKeys.Control, () => true, () => { View.SelectAll(); return Task.CompletedTask; }),
-            new("Open", null, Key.Enter, 0, () => View.Current is not null, () => View.OpenAsync(View.Current!)),
-            new("Other pane", null, Key.Tab, 0, () => true, () => { SwitchPane(); return Task.CompletedTask; }),
-            new("Transfers", null, Key.Q, ModifierKeys.Control, () => true, () => { this.Jobs.Focus(); return Task.CompletedTask; }),
-            .. new[] { SortColumn.Name, SortColumn.Extension, SortColumn.Modified, SortColumn.Size, SortColumn.Rights }.Select((c, i) =>
-                new Command("Sort", null, Key.F3 + i, ModifierKeys.Control, () => true, () => { Pane.Sort(c); return Task.CompletedTask; })),
-        ];
-
-        foreach (var group in new Command[][] { [login, disconnect], [refresh], [upload, download], [folder, rename, properties, delete], [hidden] })
+        var state = profile.LoadState();
+        Restore(state);
+        var first = Add(state);
+        PreviewKeyDown += (_, e) => e.Handled = Current.Press(e.Key == Key.System ? e.SystemKey : e.Key, Keyboard.Modifiers);
+        Loaded += async (_, _) =>
         {
-            if (Toolbar.Children.Count > 0) Toolbar.Children.Add(new Separator { Style = (Style)FindResource("Gap") });
-            foreach (var c in group) Toolbar.Children.Add(Button(c, c.Label, c.Glyph, "Tool"));
-        }
-        foreach (var c in new[] { pause, resume, cancel, clear }) QueueButtons.Children.Add(Button(c, c.Label, c.Glyph, "Queue", new Thickness(7, 3, 7, 3)));
-        foreach (var c in new[] { rename, copy, move, folder, delete, properties, quit }) Keys.Children.Add(Button(c, $"{c.Shortcut} {c.Label}", null, "Key", new Thickness(4, 3, 4, 3)));
-
-        LocalView.List.ContextMenu = Menu(upload, move, null, folder, rename, delete, properties, null, refresh);
-        RemoteView.List.ContextMenu = Menu(download, move, null, folder, rename, delete, properties, null, refresh);
-        this.Jobs.ContextMenu = Menu(pause, resume, cancel, null, clear);
-        this.Jobs.KeyDown += (_, e) => { if (e.Key == Key.Delete) { _model.Transfers.Cancel(Picked); e.Handled = true; } };
-
-        CommandManager.RequerySuggested += _update = UpdateButtons;   // WPF keeps only a weak reference to it.
-        _model.PropertyChanged += (_, _) => UpdateButtons(null, EventArgs.Empty);
-        _model.Transfers.PropertyChanged += (_, _) => UpdateButtons(null, EventArgs.Empty);
-        PreviewKeyDown += OnKey;
-        Restore();
-        Loaded += async (_, _) => await StartAsync(askLogin);
+            await first.StartAsync(state.LocalFolder);
+            first.FocusActive();
+            if (askLogin) await LoginAsync();
+        };
     }
 
-    private PaneModel Pane => _model.Active;
-    private PaneView View => Pane.Side == Side.Local ? LocalView : RemoteView;
-    private IEnumerable<TransferRow> Picked => Jobs.SelectedItems.Cast<TransferRow>();
+    // ---- tabs
 
-    private async Task StartAsync(bool askLogin)
+    internal IReadOnlyList<SessionView> Sessions => [.. Tabs.Items.Cast<TabItem>().Select(View)];
+    internal SessionView Current => View((TabItem)Tabs.SelectedItem);
+    private static SessionView View(TabItem tab) => (SessionView)tab.Tag;
+    private TabItem Tab(SessionView view) => Tabs.Items.Cast<TabItem>().Single(t => t.Tag == view);
+
+    private SessionView Add(AppState state)
     {
-        var last = _profile.LoadState().LocalFolder;
-        if (last.Length == 0 || !await _model.Local.GoAsync(last)) await _model.Local.HomeAsync();
-        LocalView.FocusList();
-        if (askLogin) await LoginAsync();
+        var view = new SessionView(this, _profile, state) { Visibility = Visibility.Collapsed };
+        Host.Children.Add(view);
+        var tab = new TabItem { Tag = view, DataContext = view.Model };
+        tab.PreviewMouseDown += async (_, e) => { if (e.ChangedButton == MouseButton.Middle) { e.Handled = true; await CloseTabAsync(view); } };
+        tab.AddHandler(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, new RoutedEventHandler(async (_, e) => { e.Handled = true; await CloseTabAsync(view); }));
+        view.Model.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(MainModel.WindowTitle) && view == Current) Title = view.Model.WindowTitle; };
+        Tabs.Items.Add(tab);
+        if (Tabs.SelectedItem is null) Tabs.SelectedItem = tab;
+        ShowStrip();
+        return view;
     }
 
-    // ---- commands
+    private void ShowStrip() => Tabs.Visibility = Tabs.Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
 
-    private Button Button(Command c, string text, string? glyph, string place, Thickness? padding = null)
+    private void OnTab(object s, SelectionChangedEventArgs e)
     {
-        var b = new Button { Content = text, Tag = glyph, Style = (Style)FindResource("Flat"), ToolTip = c.Shortcut.Length > 0 ? $"{c.Label} ({c.Shortcut})" : c.Label, Focusable = false };
-        if (padding is { } p) b.Padding = p;
-        if (place == "Key") b.HorizontalContentAlignment = HorizontalAlignment.Center;
-        AutomationProperties.SetAutomationId(b, place + c.Label.Replace(" ", ""));
-        AutomationProperties.SetName(b, c.Label);
-        b.Click += async (_, _) => { if (c.Can()) await c.Run(); };
-        _buttons.Add((c, b));
-        return b;
+        if (e.OriginalSource != Tabs || Tabs.SelectedItem is not TabItem) return;
+        foreach (SessionView v in Host.Children) v.Visibility = v == Current ? Visibility.Visible : Visibility.Collapsed;
+        Title = Current.Model.WindowTitle;
+        if (e.RemovedItems.Count == 0) return;   // The first tab of a window that opens.
+        // Once it can be seen. A hidden list cannot take the keyboard.
+        var now = Current;
+        Dispatcher.BeginInvoke(() => { if (Tabs.SelectedItem is TabItem && now == Current && IsActive) now.FocusActive(); }, System.Windows.Threading.DispatcherPriority.Input);
     }
 
-    private ContextMenu Menu(params Command?[] commands)
+    internal void Show(SessionView view) { if (Host.Children.Contains(view)) Tabs.SelectedItem = Tab(view); }
+
+    internal void Step(int by) => Tabs.SelectedIndex = (Tabs.SelectedIndex + by + Tabs.Items.Count) % Tabs.Items.Count;
+
+    /// <summary>The last tab stays, without a server.</summary>
+    internal async Task CloseTabAsync(SessionView view)
     {
-        var menu = new ContextMenu();
-        foreach (var c in commands)
-        {
-            if (c is null) { menu.Items.Add(new Separator()); continue; }
-            var item = new MenuItem { Header = c.Label, InputGestureText = c.Shortcut };
-            item.Click += async (_, _) => { if (c.Can()) await c.Run(); };
-            menu.Opened += (_, _) => item.IsEnabled = c.Can();
-            menu.Items.Add(item);
-        }
-        return menu;
+        if (!Host.Children.Contains(view)) return;
+        bool last = Tabs.Items.Count == 1;
+        if (!view.Model.ConfirmLeaving(last ? "Disconnect" : "Close tab") || !Host.Children.Contains(view)) return;
+        if (last) { await view.Model.DisconnectAsync(); return; }
+        Remove(view);
+        var ending = view.EndAsync();
+        _ending.Add(ending);
+        try { await ending; } finally { _ending.Remove(ending); }
     }
 
-    private void UpdateButtons(object? s, EventArgs e)
+    private void Remove(SessionView view)
     {
-        foreach (var (c, b) in _buttons)
-        {
-            b.IsEnabled = c.Can();
-            if (c.IsOn is null) continue;
-            if (c.IsOn()) b.SetResourceReference(BackgroundProperty, "Idle"); else b.ClearValue(BackgroundProperty);
-            AutomationProperties.SetItemStatus(b, c.IsOn() ? "on" : "off");
-        }
+        var tab = Tab(view);
+        if (Tabs.SelectedItem == tab) Tabs.SelectedIndex = Tabs.SelectedIndex == Tabs.Items.Count - 1 ? Tabs.SelectedIndex - 1 : Tabs.SelectedIndex + 1;
+        Tabs.Items.Remove(tab);
+        Host.Children.Remove(view);
+        ShowStrip();
     }
 
-    private void OnKey(object s, KeyEventArgs e) => e.Handled = Press(e.Key == Key.System ? e.SystemKey : e.Key, Keyboard.Modifiers);
-
-    /// <summary>True when the key was a command here, even one that cannot run now.</summary>
-    internal bool Press(Key key, ModifierKeys modifiers)
-    {
-        bool inList = LocalView.List.IsKeyboardFocusWithin || RemoteView.List.IsKeyboardFocusWithin;
-        // Keys that mean something else in a text box, on a button or in the queue act only on the file lists.
-        bool everywhere = key is >= Key.F1 and <= Key.F12 || modifiers.HasFlag(ModifierKeys.Control) && key is Key.N or Key.R or Key.Q or Key.L or Key.D || modifiers == (ModifierKeys.Control | ModifierKeys.Alt);
-        if (!inList && !(key == Key.Tab && modifiers == 0 && Jobs.IsKeyboardFocusWithin) && !(everywhere && Keyboard.FocusedElement is not TextBox)) return false;
-        var command = _commands.FirstOrDefault(c => c.Key == key && c.Modifiers == modifiers);
-        if (command is null) return false;
-        if (command.Can()) Run(command);
-        return true;
-    }
-
-    private static async void Run(Command command) => await command.Run();
-
-    private void SwitchPane() { if (Pane.Side == Side.Local && _model.Remote.HasSource) RemoteView.FocusList(); else LocalView.FocusList(); }
-
-    private async Task LoginAsync()
+    internal async Task LoginAsync()
     {
         var model = new LoginModel(_profile.Sites, new Dialogs(this));
         var window = new LoginWindow(model) { Owner = this };
         if (window.ShowDialog() != true || window.Choice is not { } choice) return;
-        // One window is one server, so the next server gets its own window. DEFER(W-tabs)
-        if (_model.IsConnected)
+        // One tab is one server, so the next server gets its own.
+        var from = Current;
+        if (!from.Model.IsConnected && !from.Model.IsConnecting) { await from.ConnectAsync(choice); return; }
+        var view = Add(new() { ShowHidden = from.Model.Remote.ShowHidden });
+        Show(view);
+        await view.StartAsync(from.Model.Local.Path);
+        if (!await view.ConnectAsync(choice) && Host.Children.Contains(view) && !view.Model.IsConnected && Tabs.Items.Count > 1)
         {
-            var other = new MainWindow(_profile, askLogin: false) { Left = Left + 32, Top = Top + 32, WindowState = WindowState.Normal };
-            other.Show();
-            await other.ConnectAsync(choice);
+            Remove(view);
+            await view.EndAsync();
+            Show(from);
         }
-        else await ConnectAsync(choice);
-    }
-
-    private async Task ConnectAsync((Site Site, string? Secret, bool IsSaved) choice)
-    {
-        if (await _model.ConnectAsync(choice.Site, choice.Secret, choice.IsSaved)) RemoteView.FocusList();
-    }
-
-    private void OnJobsSize(object s, SizeChangedEventArgs e)
-    {
-        double others = ((GridView)Jobs.View).Columns.Where(c => c != TargetColumn).Sum(c => c.ActualWidth > 0 ? c.ActualWidth : c.Width);
-        TargetColumn.Width = Math.Max(120, Jobs.ActualWidth - others - SystemParameters.VerticalScrollBarWidth - 6);
     }
 
     // ---- window
 
-    private void Restore()
+    private void Restore(AppState state)
     {
-        var state = _profile.LoadState();
-        _model.Local.ShowHidden = _model.Remote.ShowHidden = state.ShowHidden;
         (Width, Height) = (Math.Clamp(state.Width, MinWidth, 8000), Math.Clamp(state.Height, MinHeight, 8000));
         // The screen it was on last time may be gone.
         bool visible = state.Left + 100 < SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth && state.Left + Width > SystemParameters.VirtualScreenLeft + 100
@@ -222,14 +128,14 @@ public partial class MainWindow : Window
         base.OnClosing(e);
         if (_leaving) return;
         e.Cancel = true;
-        if (!_model.ConfirmLeaving("Quit")) return;
+        if (!MainModel.ConfirmLeaving(Sessions.Select(v => v.Model), new Dialogs(this), "Quit")) return;
         _leaving = true;
         var r = RestoreBounds;
-        _profile.SaveState(new() { Left = r.Left, Top = r.Top, Width = r.Width, Height = r.Height, Maximized = WindowState == WindowState.Maximized, ShowHidden = _model.Local.ShowHidden, LocalFolder = _model.Local.Path });
-        CommandManager.RequerySuggested -= _update;
+        var shown = Current.Model;
+        _profile.SaveState(_profile.LoadState() with { Left = r.Left, Top = r.Top, Width = r.Width, Height = r.Height, Maximized = WindowState == WindowState.Maximized, ShowHidden = shown.Local.ShowHidden, LocalFolder = shown.Local.Path });
         Hide();
         // Part files are closed properly before the process ends. A server that no longer answers must not keep it alive.
-        await Task.WhenAny(_model.DisconnectAsync(), Task.Delay(TimeSpan.FromSeconds(8)));
+        await Task.WhenAny(Task.WhenAll([.. Sessions.Select(v => v.EndAsync()), .. _ending]), Task.Delay(TimeSpan.FromSeconds(8)));
         Close();
     }
 }

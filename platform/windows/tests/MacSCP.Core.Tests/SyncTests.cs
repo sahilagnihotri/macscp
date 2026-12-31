@@ -104,6 +104,23 @@ public sealed class SyncTests(TestServer server) : IClassFixture<TestServer>
         await Expect.Error(ErrorKind.NoSuchFile, () => FolderSync.CompareAsync(Local, Remote, L + "none", R, new(SyncDirection.ToServer, true)));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_folder_swapped_for_a_link_during_the_comparison_is_told(bool here)
+    {
+        Here(@"sub\x", "x"); Here(@"away\secret", "s"); Server(There("sub/y", "y"), There("away/secret", "s"));
+        var items = await FolderSync.CompareAsync(Local, Remote, L, R, new(SyncDirection.ToServer, true), path =>
+        {
+            if (path != "sub") return;
+            if (!here) Server("rm sub/y", "rmdir sub", "ln -s away sub");
+            else { Directory.Delete(Path.Combine(L, "sub"), true); Junction.Create(Path.Combine(L, "sub"), Path.Combine(L, "away")); }
+        });
+        var item = Assert.Single(items);
+        Assert.Equal(("sub", SyncAction.Nothing), (item.Path, item.Action));
+        Assert.Contains("link", item.Reason);
+    }
+
     [Fact]
     public async Task Names_that_differ_only_in_case_are_one_file_and_keep_the_name_of_each_side()
     {

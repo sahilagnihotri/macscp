@@ -23,7 +23,7 @@ public static class Editors
         Add("Visual Studio Code Insiders", Path.Combine(user, @"Microsoft VS Code Insiders\Code - Insiders.exe"), Path.Combine(all, @"Microsoft VS Code Insiders\Code - Insiders.exe"));
         Add("Notepad++", Path.Combine(all, @"Notepad++\notepad++.exe"), Path.Combine(old, @"Notepad++\notepad++.exe"), appPath("notepad++.exe"));
         Add("Sublime Text", Path.Combine(all, @"Sublime Text\sublime_text.exe"), Path.Combine(all, @"Sublime Text 3\sublime_text.exe"));
-        Add("Visual Studio", appPath("devenv.exe"));
+        // Visual Studio is left out: it loads a project file instead of showing it, and loading one can run what is in it.
         Add("Notepad", Path.Combine(folder(Environment.SpecialFolder.System), "notepad.exe"));
         return result;
     }

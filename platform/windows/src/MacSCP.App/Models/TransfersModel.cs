@@ -59,6 +59,9 @@ public sealed class TransfersModel(SynchronizationContext ui) : Observable
     public ObservableCollection<TransferRow> Rows { get; } = [];
     public string Summary { get; private set => Set(ref field, value); } = "No transfers";
     public bool HasFinished => Rows.Any(r => r.Job.State is TransferState.Done or TransferState.Skipped or TransferState.Cancelled);
+    public bool IsUnfinished => Queue?.Snapshot().Any(j => j.State.IsActive() || j.State == TransferState.Paused) == true;
+    /// <summary>What a tab in the background shows: "2 running", or nothing.</summary>
+    public string Short { get; private set => Set(ref field, value); } = "";
     /// <summary>A job reached its end. Raised on the UI thread.</summary>
     public event Action<TransferJob>? Ended;
 
@@ -120,6 +123,7 @@ public sealed class TransfersModel(SynchronizationContext ui) : Observable
         if (paused > 0) parts.Add($"{paused:N0} paused");
         if (failed > 0) parts.Add($"{failed:N0} failed");
         Summary = parts.Count > 0 ? string.Join(", ", parts) : Rows.Count == 0 ? "No transfers" : "All transfers finished";
+        Short = running > 0 || waiting > 0 ? $"{running + waiting:N0} to go" : failed > 0 ? $"{failed:N0} failed" : "";
         Raise(nameof(HasFinished));
     }
 

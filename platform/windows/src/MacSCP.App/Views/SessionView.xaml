@@ -1,0 +1,73 @@
+<UserControl x:Class="MacSCP.App.Views.SessionView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="clr-namespace:MacSCP.App.Views">
+    <UserControl.Resources>
+        <Style x:Key="JobRow" TargetType="ListViewItem" BasedOn="{StaticResource RowBase}">
+            <Setter Property="AutomationProperties.Name" Value="{Binding Spoken}"/>
+        </Style>
+    </UserControl.Resources>
+    <Grid>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="3*" MinHeight="160"/><RowDefinition Height="6"/><RowDefinition x:Name="QueueRow" Height="170" MinHeight="58"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+
+        <WrapPanel x:Name="Toolbar" Margin="6,5,6,5"/>
+
+        <Grid Grid.Row="1" Margin="6,0">
+            <Grid.ColumnDefinitions><ColumnDefinition MinWidth="260"/><ColumnDefinition Width="6"/><ColumnDefinition MinWidth="260"/></Grid.ColumnDefinitions>
+            <v:PaneView x:Name="LocalView"/>
+            <GridSplitter Grid.Column="1" Style="{StaticResource Splitter}" HorizontalAlignment="Stretch"/>
+            <v:PaneView x:Name="RemoteView" Grid.Column="2"/>
+        </Grid>
+        <GridSplitter Grid.Row="2" Style="{StaticResource Splitter}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+
+        <Border Grid.Row="3" Margin="6,0" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="4" Background="{DynamicResource Paper}">
+            <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="8,2,4,2">
+                    <StackPanel x:Name="QueueButtons" DockPanel.Dock="Right" Orientation="Horizontal"/>
+                    <TextBlock Text="Transfers" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="QueueSummary" AutomationProperties.AutomationId="QueueSummary" Text="{Binding Transfers.Summary}" Foreground="{DynamicResource Quiet}" VerticalAlignment="Center" Margin="10,0,0,0" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+                <ListView x:Name="Jobs" AutomationProperties.AutomationId="Queue" AutomationProperties.Name="Transfers" Style="{StaticResource Rows}" ItemsSource="{Binding Transfers.Rows}" ItemContainerStyle="{StaticResource JobRow}" SizeChanged="OnJobsSize">
+                    <ListView.View>
+                        <GridView ColumnHeaderContainerStyle="{StaticResource Head}" AllowsColumnReorder="False">
+                            <GridViewColumn Width="230" Header="File">
+                                <GridViewColumn.CellTemplate><DataTemplate>
+                                    <DockPanel>
+                                        <TextBlock x:Name="Arrow" Text="&#xE896;" FontFamily="{StaticResource Glyphs}" Foreground="{DynamicResource Here}" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                                        <TextBlock Style="{StaticResource Cell}" Text="{Binding Name}"/>
+                                    </DockPanel>
+                                    <DataTemplate.Triggers><DataTrigger Binding="{Binding IsUpload}" Value="True"><Setter TargetName="Arrow" Property="Text" Value="&#xE898;"/><Setter TargetName="Arrow" Property="Foreground" Value="{DynamicResource There}"/></DataTrigger>
+                                        <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListViewItem}}" Value="True"><Setter TargetName="Arrow" Property="Foreground" Value="{DynamicResource ChosenInk}"/></DataTrigger></DataTemplate.Triggers>
+                                </DataTemplate></GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn x:Name="TargetColumn" Width="300" Header="To"><GridViewColumn.CellTemplate><DataTemplate><TextBlock Style="{StaticResource Cell}" Text="{Binding Target}" ToolTip="{Binding Target}"/></DataTemplate></GridViewColumn.CellTemplate></GridViewColumn>
+                            <GridViewColumn Width="76"><GridViewColumnHeader Content="Size" HorizontalContentAlignment="Right"/><GridViewColumn.CellTemplate><DataTemplate><TextBlock Style="{StaticResource Number}" Text="{Binding Size}"/></DataTemplate></GridViewColumn.CellTemplate></GridViewColumn>
+                            <GridViewColumn Width="250" Header="Progress">
+                                <GridViewColumn.CellTemplate><DataTemplate>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                        <ProgressBar x:Name="Meter" Width="110" Height="6" MinHeight="0" Margin="0,0,8,0" Value="{Binding Percent, Mode=OneWay}" Maximum="100" Foreground="{DynamicResource Here}" VerticalAlignment="Center">
+                                            <ProgressBar.Template><ControlTemplate TargetType="ProgressBar">
+                                                <Border x:Name="PART_Track" Background="{DynamicResource Idle}" CornerRadius="3"><Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}" CornerRadius="3" HorizontalAlignment="Left"/></Border>
+                                            </ControlTemplate></ProgressBar.Template>
+                                        </ProgressBar>
+                                        <TextBlock x:Name="Words" Grid.Column="1" Style="{StaticResource Cell}" Text="{Binding State}" ToolTip="{Binding State}"/>
+                                    </Grid>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding IsUpload}" Value="True"><Setter TargetName="Meter" Property="Foreground" Value="{DynamicResource There}"/></DataTrigger>
+                                        <DataTrigger Binding="{Binding ShowsProgress}" Value="False"><Setter TargetName="Meter" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                        <DataTrigger Binding="{Binding IsProblem}" Value="True"><Setter TargetName="Words" Property="Foreground" Value="{DynamicResource Alarm}"/></DataTrigger>
+                                        <MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding IsProblem}" Value="True"/><Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListViewItem}}" Value="True"/></MultiDataTrigger.Conditions>
+                                            <Setter TargetName="Words" Property="Foreground" Value="{DynamicResource ChosenAlarm}"/></MultiDataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate></GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn Width="84"><GridViewColumnHeader Content="Speed" HorizontalContentAlignment="Right"/><GridViewColumn.CellTemplate><DataTemplate><TextBlock Style="{StaticResource Number}" Text="{Binding Speed}"/></DataTemplate></GridViewColumn.CellTemplate></GridViewColumn>
+                            <GridViewColumn Width="72"><GridViewColumnHeader Content="Time left" HorizontalContentAlignment="Right"/><GridViewColumn.CellTemplate><DataTemplate><TextBlock Style="{StaticResource Number}" Text="{Binding Remaining}"/></DataTemplate></GridViewColumn.CellTemplate></GridViewColumn>
+                        </GridView>
+                    </ListView.View>
+                </ListView>
+            </DockPanel>
+        </Border>
+
+        <UniformGrid x:Name="Keys" Grid.Row="4" Rows="1" Margin="6,5"/>
+    </Grid>
+</UserControl>
