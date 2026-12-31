@@ -98,20 +98,41 @@ public sealed class FileTreeTests(TestServer server) : IClassFixture<TestServer>
         Assert.Equal("644 644", TestServer.Shell($"cd {root} && echo $(stat -c %a a z)"));
     }
 
-    [Fact]
-    public async Task A_folder_of_someone_else_is_not_entered()
+    [Theory, InlineData(false), InlineData(true)]   // Also after a yes: the server says no.
+    public async Task A_folder_of_someone_else_is_not_entered(bool others)
     {
-        var root = $"{server.Remote}/theirs";
+        var root = $"{server.Remote}/theirs{others}";
         TestServer.Shell($"mkdir -p {root}/theirs && touch {root}/theirs/mine && chmod 755 {root} {root}/theirs && chmod 600 {root}/theirs/mine");
         TestServer.Shell($"chown root {root}/theirs", "root");   // Its owner could put a link in the place of the file at any time.
         try
         {
-            var (changed, problems) = await FileTree.ChangeRightsAsync(Source, root, Octal("755"));
+            var (changed, problems) = await FileTree.ChangeRightsAsync(Source, root, Octal("755"), others);
             Assert.Contains("theirs", Assert.Single(problems));
             Assert.Equal(1, changed);
             Assert.Equal("755 600", TestServer.Shell($"cd {root}/theirs && echo $(stat -c %a . mine)"));
         }
         finally { TestServer.Shell($"chown tester {root}/theirs", "root"); }
+    }
+
+    [Fact]
+    public async Task Root_enters_folders_of_others_only_after_a_yes()
+    {
+        var root = $"{server.Remote}/asroot";
+        TestServer.Shell($"mkdir -p {root}/theirs && touch {root}/theirs/f {root}/g && chmod 700 {root} {root}/theirs && chmod 600 {root}/theirs/f {root}/g");
+        TestServer.Shell($"chown root {root} {root}/g", "root");
+        try
+        {
+            await using var session = await server.ConnectAsRootAsync();
+            var source = new RemoteSource(session, "x");
+            var (changed, problems) = await FileTree.ChangeRightsAsync(source, root, Octal("755"));
+            Assert.Contains("theirs belongs to someone else", Assert.Single(problems));
+            Assert.Equal(2, changed);
+            Assert.Equal("700 600", TestServer.Shell($"cd {root}/theirs && echo $(stat -c %a . f)"));
+            (changed, problems) = await FileTree.ChangeRightsAsync(source, root, Octal("755"), others: true);
+            Assert.Empty(problems);
+            Assert.Equal((4, "755 755"), (changed, TestServer.Shell($"cd {root}/theirs && echo $(stat -c %a . f)")));
+        }
+        finally { TestServer.Shell($"chown tester {root}", "root"); }
     }
 
     [Fact]

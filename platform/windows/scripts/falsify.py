@@ -321,6 +321,8 @@ M=[
 ('rights: folder open to others too early','Files/FileTree.cs','await source.Session.ChmodAsync(path, WhileInside(before, after), ct)','await source.Session.ChmodAsync(path, after | 0x140, ct)','*FileTreeTests'),
 ('rights: shut folder not opened','Files/FileTree.cs','await source.Session.ChmodAsync(path, WhileInside(before, after), ct)','if (false) await source.Session.ChmodAsync(path, WhileInside(before, after), ct)','*FileTreeTests'),
 ('rights: a folder of someone else is entered','Files/FileTree.cs','await source.Session.ChmodAsync(path, WhileInside(before, after), ct)','if (WhileInside(before, after) != before) await source.Session.ChmodAsync(path, WhileInside(before, after), ct)','*FileTreeTests'),
+('rights: root goes into folders of others','Files/FileTree.cs','!= found.Owner?.Uid && !others','!= found.Owner?.Uid && false','*FileTreeTests'),
+('rights: a yes for folders of others is lost','Files/FileTree.cs','!= found.Owner?.Uid && !others','!= found.Owner?.Uid','*FileTreeTests'),
 ('rights: files run as the group of the folder','Files/FileTree.cs','int plain = mode & 0x1FF;','int plain = mode;','*FileTreeTests'),
 ('rights: folders inside lose what is special','Files/FileTree.cs','(special ?? before & 0xE00)','(special ?? 0)','*FileTreeTests'),
 ('rights: the tree of a shared folder without a question','App/Models/MainModel.cs','inside && await IsSharedAsync','false && await IsSharedAsync','*CommandTests'),

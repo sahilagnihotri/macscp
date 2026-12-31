@@ -402,7 +402,7 @@ public sealed partial class MainModel : Observable
                 await EnsureSameAsync(remote, path, folder);
                 var found = await remote.FindAsync(target);
                 if (found?.Kind != t.Entry.Kind) throw MacScpException.Local("It is no longer what the list shows. Refresh and look again.");
-                if (inside && t.Entry.IsDirectory) problems.AddRange((await FileTree.ChangeRightsAsync(remote, target, mode)).Problems);
+                if (inside && t.Entry.IsDirectory) problems.AddRange((await FileTree.ChangeRightsAsync(remote, target, mode, others: shared)).Problems);
                 else await remote.Session.ChmodAsync(target, mode);
             })) break;
         }
