@@ -34,7 +34,7 @@
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                                         <Button x:Name="Send" Style="{StaticResource Flat}" Padding="7,3" Content="Save again" ToolTip="Send the copy to the server once more" AutomationProperties.AutomationId="EditSend" Click="OnEditSend" Visibility="{Binding CanSend, Converter={StaticResource Show}}"/>
                                         <Button Style="{StaticResource Flat}" Padding="7,3" Content="Show editor" IsEnabled="{Binding IsHere}" AutomationProperties.AutomationId="EditOpen" Click="OnEditAgain"/>
-                                        <Button Style="{StaticResource Flat}" Padding="7,3" Content="Stop editing" ToolTip="Later saves stay on this PC" AutomationProperties.AutomationId="EditStop" Click="OnEditStop"/>
+                                        <Button Style="{StaticResource Flat}" Padding="7,3" Content="Stop editing" ToolTip="Later saves do not reach the server. Close the file in the editor first" AutomationProperties.AutomationId="EditStop" Click="OnEditStop"/>
                                     </StackPanel>
                                     <TextBlock Text="&#xE70F;" FontFamily="{StaticResource Glyphs}" Foreground="{DynamicResource ChosenInk}" VerticalAlignment="Center" Margin="0,0,7,0"/>
                                     <TextBlock Style="{StaticResource Cell}" Text="{Binding Name}" ToolTip="{Binding RemotePath}" FontWeight="SemiBold" Foreground="{DynamicResource ChosenInk}" Margin="0,0,10,0" MaxWidth="320"/>

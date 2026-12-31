@@ -328,6 +328,7 @@ public sealed class TransferQueue : IAsyncDisposable
         {
             leave = true;
             _working--;
+            entry.Failures = 0;   // They were those of the connection, not of the job.
             Move(entry, TransferState.Queued);
         }
     }

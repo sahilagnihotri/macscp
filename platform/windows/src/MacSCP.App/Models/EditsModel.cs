@@ -184,7 +184,7 @@ public sealed class EditsModel : Observable
         else row.File.SendAgain();
     }
 
-    /// <summary>Later saves stay on this PC.</summary>
+    /// <summary>Later saves do not reach the server. The copy goes when the server has it.</summary>
     public void Stop(EditRow row)
     {
         if (row.File.IsSending && !_dialogs.Confirm($"\"{row.Name}\" is being saved to the server", $"That stops now. Your copy stays in {row.LocalPath}.", "Stop", danger: true)) return;

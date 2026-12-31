@@ -7,7 +7,7 @@
   scripts/test-installer.ps1                    tests artifacts/installer, builds it first when it is missing
   scripts/test-installer.ps1 -Falsify           builds broken installers and checks that this test refuses each of them
   scripts/test-installer.ps1 -Setup FILE        tests another installer. Its MacSCP.cer must lie next to it
-  scripts/test-installer.ps1 -SkipEndToEnd      without the end to end test (80 s, needs the disposable SFTP container)
+  scripts/test-installer.ps1 -SkipEndToEnd      without the two end to end tests (90 s, needs the disposable SFTP container)
 #>
 param([string]$Setup, [switch]$SkipEndToEnd, [switch]$Falsify)
 $ErrorActionPreference = 'Stop'
@@ -201,7 +201,7 @@ try {
         }
         if (-not $output) { throw "FAILED: $tests is missing. Build it with scripts/test.ps1." }
         Write-Host $output
-        Assert ($code -eq 0 -and $output -match '(?m)^\s*total:\s*1\s*$' -and $output -match '(?m)^\s*succeeded:\s*1\s*$' -and $output -match '(?m)^\s*skipped:\s*0\s*$') 'one end to end test ran against the installed program and passed, none was skipped'
+        Assert ($code -eq 0 -and $output -match '(?m)^\s*total:\s*2\s*$' -and $output -match '(?m)^\s*succeeded:\s*2\s*$' -and $output -match '(?m)^\s*skipped:\s*0\s*$') 'both end to end tests ran against the installed program and passed, none was skipped'
     }
 
     # An older version for the upgrade: the same app with two more files and one that differs.

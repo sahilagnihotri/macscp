@@ -719,6 +719,33 @@ public sealed class QueueTests(TestServer server) : QueueTestBase(server), IClas
     }
 
     [Fact]
+    public async Task A_job_that_a_worker_without_a_connection_hands_back_has_all_its_retries()
+    {
+        using var proxy = new CuttableProxy();
+        var through = Through(server, proxy); var open = new TaskCompletionSource();
+        int calls = 0;
+        File.WriteAllText(L("first"), "1"); File.WriteAllText(L("second"), "2");
+        await using var q = Queue(connect: async ct =>
+        {
+            int call = Interlocked.Increment(ref calls);
+            if (call == 1) await open.Task.WaitAsync(ct);   // Nobody has a connection until the other worker has given up.
+            else if (call <= 4) throw new MacScpException(ErrorKind.ConnectionFailed, "refused");
+            return await through(ct);
+        });
+        TransferJob? waits = null; bool cut = false;
+        q.Changed += (_, j) =>
+        {
+            if (j.State == TransferState.Queued && j.Attempts == 3) { waits = j; open.TrySetResult(); }
+            if (j.Id == waits?.Id && j.State == TransferState.Running && j.Attempts == 4 && !cut) { cut = true; proxy.Cut(); }
+        };
+        q.Enqueue([Up(L("first"), R("first")), Up(L("second"), R("second"))]);
+        await Settle(q);
+        Assert.True(cut);
+        Assert.Equal((TransferState.Done, 5), (q.Find(waits!.Id)!.State, q.Find(waits.Id)!.Attempts));
+        Assert.Equal("12", TestServer.Shell($"cat {R("first")} {R("second")}"));
+    }
+
+    [Fact]
     public async Task Both_workers_are_back_after_an_outage()
     {
         bool up = false; int most = 0;
