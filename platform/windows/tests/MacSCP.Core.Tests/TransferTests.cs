@@ -17,7 +17,7 @@ public sealed partial class TransferTests(TestServer server) : IClassFixture<Tes
     private async Task PutAsync(string remote, byte[] data)
     {
         var f = L("put"); File.WriteAllBytes(f, data);
-        await server.Session.UploadAsync(f, remote);
+        await server.Session.UploadAsync(f, remote, overwrite: true);
     }
 
     [Theory]
@@ -94,12 +94,12 @@ public sealed partial class TransferTests(TestServer server) : IClassFixture<Tes
         File.WriteAllBytes(source, data);
         TestServer.Shell($"echo old > {remote}");
         using var cancel = new CancellationTokenSource();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => server.Session.UploadAsync(source, remote, progress: (d, _) => { if (d > 3_000_000) cancel.Cancel(); }, ct: cancel.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => server.Session.UploadAsync(source, remote, overwrite: true, progress: (d, _) => { if (d > 3_000_000) cancel.Cancel(); }, ct: cancel.Token));
         Assert.Equal("old", TestServer.Shell($"cat {remote}"));
         Assert.Equal("600", TestServer.Shell($"stat -c %a {remote}{Part}"));
         long partSize = (await server.Session.LstatAsync(remote + Part)).Size;
         long? first = null;
-        await server.Session.UploadAsync(source, remote, resume: true, progress: (d, _) => first ??= d);
+        await server.Session.UploadAsync(source, remote, resume: true, overwrite: true, progress: (d, _) => first ??= d);
         Assert.Equal(partSize - WindowBytes, first);
         var back = L(); await server.Session.DownloadAsync(remote, back);
         Assert.Equal(data, File.ReadAllBytes(back));
@@ -146,12 +146,12 @@ public sealed partial class TransferTests(TestServer server) : IClassFixture<Tes
         await server.Session.DownloadAsync(remote, local, resume: true);
         Assert.Equal(data, File.ReadAllBytes(local));
         File.WriteAllBytes(local + Part, new byte[500]);
-        await server.Session.DownloadAsync(remote, local);
+        await server.Session.DownloadAsync(remote, local, overwrite: true);
         Assert.Equal(data, File.ReadAllBytes(local));
 
         TestServer.Shell($"head -c 2000 /dev/zero > {remote}{Part}");
         File.WriteAllBytes(local, data);
-        await server.Session.UploadAsync(local, remote, resume: true);
+        await server.Session.UploadAsync(local, remote, resume: true, overwrite: true);
         Assert.Equal("1000", TestServer.Shell($"stat -c %s {remote}"));
     }
 
@@ -263,6 +263,23 @@ public sealed partial class TransferTests(TestServer server) : IClassFixture<Tes
             Assert.False(File.Exists(local));
         }
         await Expect.Error(ErrorKind.Ssh, () => s.ListAsync("/"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_file_that_is_there_or_appears_meanwhile_is_left_alone(bool before)
+    {
+        string remote = R(), local = L(), source = server.LocalFile("src-" + Guid.NewGuid().ToString("N"), TestServer.Bytes(100_000));
+        await PutAsync(remote, [1]);
+        if (before) File.WriteAllText(local, "theirs");
+        await Expect.Error(ErrorKind.AlreadyExists, () => server.Session.DownloadAsync(remote, local, progress: (_, _) => { if (!before) File.WriteAllText(local, "theirs"); }));
+        Assert.Equal("theirs", File.ReadAllText(local));
+
+        var target = R();
+        if (before) TestServer.Shell($"printf theirs > {target}");
+        await Expect.Error(ErrorKind.AlreadyExists, () => server.Session.UploadAsync(source, target, progress: (d, _) => { if (!before && d == 0) TestServer.Shell($"printf theirs > {target}"); }));
+        Assert.Equal("theirs", TestServer.Shell($"cat {target}"));
     }
 }
 

@@ -285,4 +285,55 @@ public sealed class QueueTests(TestServer server) : IClassFixture<TestServer>
         Assert.Equal(TransferState.Queued, q.Find(ids[1])!.State);
         Assert.Empty(q.Enqueue(Up(L("s"), R("s3"))));
     }
+
+    [Theory]
+    [InlineData(TransferDirection.Download)]
+    [InlineData(TransferDirection.Upload)]
+    public async Task Two_jobs_for_one_file_take_turns_and_lose_nothing(TransferDirection direction)
+    {
+        byte[] one = TestServer.Bytes(6_000_000, 1), two = TestServer.Bytes(6_000_000, 2);
+        File.WriteAllBytes(L("one"), one); File.WriteAllBytes(L("two"), two);
+        bool up = direction == TransferDirection.Upload;
+        await using var q = Queue(policy: ConflictPolicy.KeepBoth);
+        if (!up) { q.Enqueue(Up(L("one"), R("one")), Up(L("two"), R("two"))); await Settle(q); }
+        int most = 0;
+        var ids = q.Enqueue(up ? [Up(L("one"), R("Same.bin")), Up(L("two"), R("Same.bin"))] : [Down(R("one"), L("Same.bin")), Down(R("two"), L("same.BIN"))]);
+        while (!q.IsIdle)
+        {
+            int running = q.Snapshot().Count(j => ids.Contains(j.Id) && j.State == TransferState.Running);
+            most = Math.Max(most, running);
+            await Task.Delay(2);
+        }
+        await Settle(q);
+        Assert.Equal(1, most);
+        Assert.All(ids, id => Assert.Equal(TransferState.Done, q.Find(id)!.State));
+        if (up)
+        {
+            await server.Session.DownloadAsync(R("Same.bin"), L("Same.bin"));
+            await server.Session.DownloadAsync(R("Same (2).bin"), L("Same (2).bin"));
+        }
+        Assert.Equal(one, File.ReadAllBytes(L("Same.bin")));
+        Assert.Equal(two, File.ReadAllBytes(L("Same (2).bin")));
+    }
+
+    [Fact]
+    public async Task Keep_both_does_not_pick_a_name_another_job_is_writing()
+    {
+        File.WriteAllBytes(L("big"), TestServer.Bytes(40_000_000));
+        Remote("small", "small"); File.WriteAllText(L("n.txt"), "old");
+        await using (var first = Queue()) { first.Enqueue(Up(L("big"), R("big"))); await Settle(first); }
+        TransferQueue q = null!;
+        Guid slow = default;
+        // The answer comes only once the other job is writing "n (2).txt".
+        await using (q = Queue(new Resolver(async (_, _) => { await Until(() => q.Find(slow)!.BytesDone > 0); return new(ConflictAction.KeepBoth); })))
+        {
+            slow = q.Enqueue(Down(R("big"), L("n (2).txt")))[0];
+            var id = q.Enqueue(Down(R("small"), L("n.txt")))[0];
+            await Settle(q);
+            Assert.EndsWith("n (3).txt", q.Find(id)!.DestinationName);
+        }
+        Assert.Equal("small", File.ReadAllText(L("n (3).txt")));
+        Assert.Equal(40_000_000, new FileInfo(L("n (2).txt")).Length);
+        Assert.Equal("old", File.ReadAllText(L("n.txt")));
+    }
 }

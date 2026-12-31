@@ -19,6 +19,8 @@ internal interface IJobHooks
 {
     Task<ConflictDecision> DecideAsync(ConflictInfo info, CancellationToken ct);
     void SetDestinationName(string name);
+    /// <summary>Reserves a destination for this job. False when another running job is writing there.</summary>
+    bool TryClaim(string destination);
     void SetTotal(long bytes);
     void Progress(long done, long total, double speed, TimeSpan? remaining);
 }
@@ -55,6 +57,7 @@ internal static class TransferRunner
         if (src.Kind != FileKind.File)
             throw MacScpException.Local(src.Kind == FileKind.Symlink ? $"{from} is a link, which is not followed" : $"{from} is not a regular file");
 
+        bool overwrite = false;
         if (await target.FindAsync(to, ct).ConfigureAwait(false) is { } existing)
         {
             if (existing.IsDirectory) throw MacScpException.AlreadyExists(to);
@@ -64,10 +67,11 @@ internal static class TransferRunner
             {
                 case ConflictAction.Skip: return new Outcome.Skipped("already exists");
                 case ConflictAction.Cancel: return new Outcome.CancelledByUser();
+                case ConflictAction.Overwrite: overwrite = true; break;
                 case ConflictAction.KeepBoth:
                     var folder = target.Parent(to);
                     var name = await ConflictNaming.UniqueNameAsync(target.LastComponent(to),
-                        async n => await target.FindAsync(target.Join(folder, n), ct).ConfigureAwait(false) is not null).ConfigureAwait(false);
+                        async n => await target.FindAsync(target.Join(folder, n), ct).ConfigureAwait(false) is not null || !hooks.TryClaim(target.Join(folder, n))).ConfigureAwait(false);
                     to = target.Join(folder, name);
                     RefuseBadLocalName(job, to);
                     hooks.SetDestinationName(name);
@@ -92,8 +96,8 @@ internal static class TransferRunner
             last = now;
             hooks.Progress(done, total, meter.BytesPerSecond(now), meter.Remaining(Math.Max(0, total - done), now));
         }
-        await (job.Request.Direction == TransferDirection.Upload ? session.UploadAsync(from, to, resume, Report, ct)
-                                                                 : session.DownloadAsync(from, to, resume, Report, ct)).ConfigureAwait(false);
+        await (job.Request.Direction == TransferDirection.Upload ? session.UploadAsync(from, to, resume, overwrite, Report, ct)
+                                                                 : session.DownloadAsync(from, to, resume, overwrite, Report, ct)).ConfigureAwait(false);
         return new Outcome.Done();
     }
 

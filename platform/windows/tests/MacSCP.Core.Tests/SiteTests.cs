@@ -11,8 +11,9 @@ public sealed class SiteTests : IDisposable
         public Dictionary<string, string> Items { get; } = [];
         public bool Fail { get; set; }
         public string? Get(string a) => Items.GetValueOrDefault(a);
+        public bool FailRemove { get; set; }
         public void Set(string a, string v) { if (Fail) throw MacScpException.Local("store is broken"); Items[a] = v; }
-        public void Remove(string a) => Items.Remove(a);
+        public void Remove(string a) { if (FailRemove) throw MacScpException.Local("store is broken"); Items.Remove(a); }
     }
 
     private readonly string _dir = Directory.CreateTempSubdirectory("macscp-sites-").FullName;
@@ -88,6 +89,23 @@ public sealed class SiteTests : IDisposable
         _secrets.Fail = true;
         Assert.Throws<MacScpException>(() => Store().Add(New(), "x"));
         Assert.Empty(Store().All());
+    }
+
+    [Fact]
+    public void A_failing_store_never_leaves_a_secret_with_another_kind_of_login()
+    {
+        var site = New() with { Auth = SiteAuth.KeyFile, KeyPath = "k" };
+        Store().Add(site, "passphrase");
+        // The old secret cannot be removed: nothing changes.
+        _secrets.FailRemove = true;
+        Assert.Throws<MacScpException>(() => Store().Update(site with { Auth = SiteAuth.Password }, "password"));
+        Assert.Equal(SiteAuth.KeyFile, Store().All()[0].Auth);
+        Assert.Equal("passphrase", Store().Secret(site));
+        // The new one cannot be saved: the site stays as it was, and the old secret is gone.
+        (_secrets.FailRemove, _secrets.Fail) = (false, true);
+        Assert.Throws<MacScpException>(() => Store().Update(site with { Auth = SiteAuth.Password }, "password"));
+        Assert.Equal(SiteAuth.KeyFile, Store().All()[0].Auth);
+        Assert.Null(Store().Secret(site));
     }
 
     [Fact]

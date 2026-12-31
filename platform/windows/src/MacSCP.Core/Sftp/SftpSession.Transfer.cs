@@ -17,12 +17,13 @@ public sealed partial class SftpSession
     /// interrupted download never looks finished. With <paramref name="resume"/> an existing part file is
     /// continued. A cancelled or failed transfer keeps the part file.
     /// </summary>
-    public async Task DownloadAsync(string remote, string local, bool resume = false, Action<long, long>? progress = null, CancellationToken ct = default)
+    /// <param name="overwrite">Without it a file that is there, or appears meanwhile, is left alone and the transfer fails.</param>
+    public async Task DownloadAsync(string remote, string local, bool resume = false, bool overwrite = false, Action<long, long>? progress = null, CancellationToken ct = default)
     {
         WindowsNames.CheckDownload(remote, local);
         var info = await StatAsync(remote, ct).ConfigureAwait(false);
         if (info.Kind != FileKind.File) throw MacScpException.Local($"{remote} is not a regular file");
-        if (Directory.Exists(local)) throw MacScpException.AlreadyExists(local);
+        if (Directory.Exists(local) || !overwrite && File.Exists(local)) throw MacScpException.AlreadyExists(local);
         long total = info.Size;
         var part = local + PartSuffix;
 
@@ -48,7 +49,8 @@ public sealed partial class SftpSession
                     ct).ConfigureAwait(false);
                 File.SetLastWriteTimeUtc(file, info.Modified.UtcDateTime);
             }
-            File.Move(part, local, overwrite: true);
+            try { File.Move(part, local, overwrite); }
+            catch (IOException) when (!overwrite && File.Exists(local)) { throw MacScpException.AlreadyExists(local); }
         }
         catch (Exception e) when (e is not SftpException && e is IOException or UnauthorizedAccessException)
         {
@@ -61,7 +63,7 @@ public sealed partial class SftpSession
     /// replaced only after the whole file arrived. SFTP v3 cannot rename over a file, so it is removed first and
     /// there is a short moment without it.
     /// </summary>
-    public async Task UploadAsync(string local, string remote, bool resume = false, Action<long, long>? progress = null, CancellationToken ct = default)
+    public async Task UploadAsync(string local, string remote, bool resume = false, bool overwrite = false, Action<long, long>? progress = null, CancellationToken ct = default)
     {
         SafeFileHandle input;
         try { input = File.OpenHandle(local, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, FileOptions.Asynchronous | FileOptions.SequentialScan); }
@@ -76,7 +78,7 @@ public sealed partial class SftpSession
         var mode = DefaultMode;
         if (await FindAsync(remote, ct).ConfigureAwait(false) is { } existing)
         {
-            if (existing.IsDirectory) throw MacScpException.AlreadyExists(remote);
+            if (existing.IsDirectory || !overwrite) throw MacScpException.AlreadyExists(remote);
             // For a link, the file it points at has the mode that counts. When that cannot be told, stay private.
             var replaced = existing.Kind == FileKind.Symlink ? await AttributesAsync(remote, true, ct).ConfigureAwait(false) : existing;
             mode = replaced is { Kind: FileKind.File } ? (UnixFilePermissions)(replaced.Permissions & 0x1FF) : PrivateMode;
@@ -125,7 +127,11 @@ public sealed partial class SftpSession
         // On the open handle, not by path. The file is private until this point.
         await RunAsync(part, (_, t) => output.SetAttributesAsync(permissions: mode, times: (modified, modified), cancellationToken: t), ct).ConfigureAwait(false);
         await RunAsync(part, (_, t) => output.CloseAsync(t), ct).ConfigureAwait(false);
-        if (await FindAsync(remote, ct).ConfigureAwait(false) is not null) await RemoveFileAsync(remote, ct).ConfigureAwait(false);
+        if (await FindAsync(remote, ct).ConfigureAwait(false) is not null)
+        {
+            if (!overwrite) throw MacScpException.AlreadyExists(remote);
+            await RemoveFileAsync(remote, ct).ConfigureAwait(false);
+        }
         await RenameAsync(part, remote, ct).ConfigureAwait(false);
     }
 

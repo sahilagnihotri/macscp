@@ -1,0 +1,96 @@
+"""Puts one deliberate defect at a time into a copy of the core and reports whether the tests notice it.
+
+Usage: python scripts/falsify.py [part of a defect name ...]
+Needs the test container (scripts/test.ps1 starts it). Works in four copies under artifacts/falsify, which are kept
+so the next run builds faster. The real sources are never touched. Exit code 1 when a defect goes unnoticed.
+"""
+import os, queue, shutil, subprocess, sys, re
+from concurrent.futures import ThreadPoolExecutor
+here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+repo, work = os.path.dirname(os.path.dirname(here)), os.path.join(here, 'artifacts', 'falsify')
+C='src/MacSCP.Core/'
+T='Sftp/SftpSession.Transfer.cs'; F='Sftp/SftpSession.Files.cs'; S='Sftp/SftpSession.cs'; K='Sftp/KnownHosts.cs'; L='Files/LocalSource.cs'; Q='Transfers/TransferQueue.cs'; R='Transfers/TransferRunner.cs'; W='Files/WindowsNames.cs'; I='Sites/SiteStore.cs'
+M=[
+('changed host key treated as unknown',K,'named ? HostKeyStatus.Changed','named ? HostKeyStatus.Unknown','*'),
+('unreadable known_hosts ignored',K,'throw MacScpException.Local($"Cannot read {file}','continue; throw MacScpException.Local($"Cannot read {file}','*'),
+('revoked ignored',K,'if (sameKey) return HostKeyStatus.Revoked;','','*'),
+('no prompter means trust',S,'Settings.Prompter is null ? HostKeyDecision.Reject','Settings.Prompter is null ? HostKeyDecision.TrustOnce','*'),
+('trust once saves',S,'if (decision == HostKeyDecision.TrustAndSave)','','*'),
+('operation timeout off',T,'task.WaitAsync(Settings.OperationTimeout, ct)','task.WaitAsync(ct)','*TransferTests'),
+('hard link check off',"Files/NativeFile.cs",'&& info.Links == 1','','*TransferTests'),
+('reparse check off',"Files/NativeFile.cs",'(uint)(FileAttributes.ReparsePoint | FileAttributes.Directory)','0','*TransferTests'),
+('resume without window step back',T,'Math.Max(0, old.Size - (long)Window * ChunkSize)','old.Size','*TransferTests'),
+('foreign part continued',T,'(old.Permissions & OthersMask) == 0 && ','','*TransferTests'),
+('remote part link followed',T,'if (resume && old is { Kind: FileKind.File } &&','if (resume && old is not null &&','*TransferTests'),
+('existing part reused not recreated',T,'if (offset == 0 && old is not null) await RemoveFileAsync(part, ct).ConfigureAwait(false);','','*TransferTests'),
+('part not private',T,'CreatePermissions = PrivateMode','CreatePermissions = DefaultMode','*TransferTests'),
+('mode of replaced file lost',T,'mode = replaced is { Kind: FileKind.File } ?','mode = replaced is { Kind: FileKind.Other } ?','*TransferTests'),
+('download name check off',W,'if (Problem(name) is { } problem) throw','if (name == "\\u0001" && Problem(name) is { } problem) throw','*'),
+('dots in local path allowed',W,'|| Path.GetFullPath(local) != local','','*TransferTests'),
+('writes straight to the final name',T,'var part = local + PartSuffix;','var part = local;','*TransferTests'),
+('mtime not kept',T,'File.SetLastWriteTimeUtc(file, info.Modified.UtcDateTime);','','*TransferTests'),
+('recursive delete follows links',F,'if (!(await LstatAsync(path, ct).ConfigureAwait(false)).IsDirectory)','if (!(await StatAsync(path, ct).ConfigureAwait(false)).IsDirectory)','*FileOperationTests'),
+('missing file delete silent',F,'await LstatAsync(path, ct).ConfigureAwait(false);   // The library','// ','*FileOperationTests'),
+('remote delete guard off','Files/PosixPath.cs','if (parts.Length < 2 ||','if (parts.Length < 1 ||','*'),
+('remote guard home off','Files/PosixPath.cs','return target != homeNormalised && !','return target == "?" || !','*'),
+('local delete guard off',L,'if (!IsDeletable(path, _home)) throw','if (path == "?") throw','*LocalSourceTests'),
+('local guard depth',L,'if (below.Length < 2) return false;','','*PathRuleTests'),
+('local rename overwrites',L,'throw MacScpException.AlreadyExists(to);\n        if (Win','{ }\n        if (Win','*LocalSourceTests'),
+('no resolver overwrites',Q,'return new(ConflictAction.Skip);   //','return new(ConflictAction.Overwrite);   //','*QueueTests'),
+('questions not one at a time',Q,'await queue._prompt.WaitAsync(ct).ConfigureAwait(false);','queue._prompt.Release();','*QueueTests'),
+('auth errors retried',Q,'Kind: ErrorKind.ConnectionFailed or','Kind: ErrorKind.AuthenticationFailed or ErrorKind.ConnectionFailed or','*Queue*'),
+('changed source resumed',R,'&& src.Modified.ToUnixTimeSeconds() <= part.Modified.ToUnixTimeSeconds()','','*QueueTests'),
+('never resumes',R,'is { Kind: FileKind.File } part\n','is { Kind: FileKind.Other } part\n','*QueueTests'),
+('links in folders transferred',R,'FileKind.Symlink => "link, not followed",','','*QueueTests'),
+('damaged site file overwritten',I,'File.Move(path, aside, overwrite: false);','','*SiteTests'),
+('newer site file overwritten',I,'if (version > FormatVersion)','if (version > 99)','*SiteTests'),
+('secret kept after removal',I,'secrets.Remove(gone.SecretAccount);','','*SiteTests'),
+('password reused as passphrase',I,'if (sites[i].Auth != site.Auth) secrets.Remove(site.SecretAccount);','','*SiteTests'),
+('site changed although its secret was not saved',I,'            Save(new List<Site>(sites) { [i] = site });\n            try { StoreSecret(site, site.Auth == SiteAuth.Agent ? "" : secret); }\n            catch { Save(sites); throw; }','            Save(new List<Site>(sites) { [i] = site });\n            StoreSecret(site, site.Auth == SiteAuth.Agent ? "" : secret);','*SiteTests'),
+('two jobs write one file',Q,'if (IsClaimed(DestinationOf(e.Job), e)) continue;','','*QueueTests'),
+('claims compare case',Q,'destination, StringComparison.OrdinalIgnoreCase)','destination, StringComparison.Ordinal)','*QueueTests'),
+('keep both ignores claims',R,' || !hooks.TryClaim(target.Join(folder, n))','','*QueueTests'),
+('download replaces a file that was there',T,'|| !overwrite && File.Exists(local)) throw','|| false) throw','*TransferTests'),
+('download replaces a file that appeared',T,'File.Move(part, local, overwrite);','File.Move(part, local, true);','*TransferTests'),
+('upload replaces a file that was there',T,'existing.IsDirectory || !overwrite','existing.IsDirectory','*TransferTests'),
+('upload replaces a file that appeared',T,'            if (!overwrite) throw MacScpException.AlreadyExists(remote);\n            await Remove','            await Remove','*TransferTests'),
+('password in ToString','Sftp/ConnectionSettings.cs',' { public override string ToString() => "Password"; }',';','*ConnectionTests'),
+]
+slots = queue.Queue()
+def prepare(n):
+    slot = os.path.join(work, f'slot{n}')
+    for part in ('platform/windows', 'shared'):
+        for folder, names, files in os.walk(os.path.join(repo, part)):
+            names[:] = [x for x in names if x not in ('bin', 'obj', 'artifacts') and not x.startswith('MacSCP.App')]
+            to = os.path.join(slot, os.path.relpath(folder, repo)); os.makedirs(to, exist_ok=True)
+            for x in files: copy(os.path.join(folder, x), os.path.join(to, x))
+    slots.put(slot)
+def copy(a, b):
+    data = open(a, 'rb').read()
+    if not os.path.exists(b) or open(b, 'rb').read() != data: open(b, 'wb').write(data)
+def run(m):
+    name, file, old, new, flt = m
+    slot = slots.get()
+    try:
+        root = os.path.join(slot, 'platform', 'windows'); p = os.path.join(root, C, file)
+        original = open(p, 'rb').read(); s = original.decode('utf-8').replace('\r\n', '\n')
+        if s.count(old) != 1: return f'BAD MUTATION  {name}: {s.count(old)} matches'
+        try:
+            open(p, 'w', encoding='utf-8').write(s.replace(old, new))
+            t = os.path.join(root, 'tests', 'MacSCP.Core.Tests')
+            b = subprocess.run(['dotnet', 'build', t, '-v', 'quiet', '-nologo', '-p:TreatWarningsAsErrors=false', '--disable-build-servers'], capture_output=True, text=True)
+            if b.returncode: return f'DOES NOT BUILD {name}: ' + ' '.join(re.findall(r'error [^\[]*', b.stdout)[:1])
+            r = subprocess.run([os.path.join(t, 'bin', 'Debug', 'net11.0-windows', 'MacSCP.Core.Tests.exe'), '--timeout', '90s', '--progress', 'off', '--parallel', 'all', '--filter-class', flt], capture_output=True, text=True, encoding='utf-8', errors='replace')
+        finally: open(p, 'wb').write(original)
+        failed = re.findall(r'^failed MacSCP\.Core\.Tests\.(\S+?)(?:\(| \()', r.stdout, re.M)
+        return f'noticed   {name}: {len(failed)} ({", ".join(sorted(set(failed))[:3])})' if failed else f'NOT NOTICED {name} (exit {r.returncode})'
+    finally: slots.put(slot)
+only = sys.argv[1:]
+todo = [m for m in M if not only or any(o in m[0] for o in only)]
+bad = 0
+with ThreadPoolExecutor(4) as ex:
+    list(ex.map(prepare, range(4)))
+    for line in ex.map(run, todo):
+        bad += not line.startswith('noticed'); print(line, flush=True)
+print(f'{len(todo) - bad} of {len(todo)} defects noticed')
+sys.exit(bad > 0)

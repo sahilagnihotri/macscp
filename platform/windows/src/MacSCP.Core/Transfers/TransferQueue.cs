@@ -1,3 +1,4 @@
+using MacSCP.Core.Files;
 using MacSCP.Core.Sftp;
 
 namespace MacSCP.Core.Transfers;
@@ -15,6 +16,7 @@ public sealed class TransferQueue : IAsyncDisposable
         public CancellationTokenSource? Stop;
         public TransferState StopAs;          // Paused or Cancelled, once a stop was asked for.
         public DateTime NotBefore;
+        public string? Claim;                // The destination file, while the job runs.
     }
 
     private readonly Lock _lock = new();
@@ -173,6 +175,9 @@ public sealed class TransferQueue : IAsyncDisposable
                 var now = DateTime.UtcNow;
                 foreach (var e in _entries.Where(e => e.Job.State == TransferState.Queued))
                 {
+                    // Two jobs for one file would share a part file and miss each other's result. The second waits, then
+                    // finds the finished file and asks. The end of any job wakes the workers.
+                    if (IsClaimed(DestinationOf(e.Job), e)) continue;
                     if (e.NotBefore <= now) { entry = e; break; }
                     if (wait == Timeout.InfiniteTimeSpan || e.NotBefore - now < wait) wait = e.NotBefore - now;
                 }
@@ -180,6 +185,7 @@ public sealed class TransferQueue : IAsyncDisposable
                 {
                     entry.Stop = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
                     entry.StopAs = TransferState.Paused;
+                    entry.Claim = DestinationOf(entry.Job);
                     Move(entry, TransferState.Running, j => j with { Attempts = j.Attempts + 1, BytesPerSecond = 0, Remaining = null });
                 }
             }
@@ -213,6 +219,7 @@ public sealed class TransferQueue : IAsyncDisposable
             bool stopped = entry.Stop!.IsCancellationRequested;
             entry.Stop.Dispose();
             entry.Stop = null;
+            entry.Claim = null;
             switch (outcome)
             {
                 case Outcome.Done: Move(entry, TransferState.Done, j => j with { BytesDone = j.TotalBytes, BytesPerSecond = 0, Remaining = null }); break;
@@ -222,7 +229,6 @@ public sealed class TransferQueue : IAsyncDisposable
                     foreach (var child in x.Children)
                         Add(new TransferJob(Guid.NewGuid(), child.Request) { State = child.SkipReason is null ? TransferState.Queued : TransferState.Skipped, Reason = child.SkipReason });
                     Move(entry, TransferState.Done);
-                    Wake();
                     break;
                 default:
                     if (stopped) Move(entry, entry.StopAs, j => j with { BytesPerSecond = 0, Remaining = null });
@@ -234,9 +240,26 @@ public sealed class TransferQueue : IAsyncDisposable
                     else Move(entry, TransferState.Failed, j => j with { Reason = error!.Message, BytesPerSecond = 0, Remaining = null });
                     break;
             }
+            Wake();
             SignalIdle();
         }
     }
+
+    /// <summary>The file a job writes, or null for a folder: two jobs may fill one folder.</summary>
+    private static string? DestinationOf(TransferJob job)
+    {
+        if (job.Request.IsDirectory) return null;
+        bool upload = job.Request.Direction == TransferDirection.Upload;
+        var path = upload ? job.Request.RemotePath : job.Request.LocalPath;
+        if (job.DestinationName is { } name) path = upload ? PosixPath.Join(PosixPath.Parent(path), name) : Path.Combine(Path.GetDirectoryName(path) ?? "", name);
+        return Key(job, path);
+    }
+
+    private static string Key(TransferJob job, string path) => job.Request.Direction + " " + path;
+
+    // Without case, because names that differ only in case are one file on Windows and on some servers.
+    private bool IsClaimed(string? destination, Entry by) =>
+        destination is not null && _entries.Exists(e => e != by && string.Equals(e.Claim, destination, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Network trouble is worth another try. Anything a retry cannot change is not.</summary>
     internal static bool IsRetryable(Exception? error) =>
@@ -259,6 +282,16 @@ public sealed class TransferQueue : IAsyncDisposable
     private sealed class Hooks(TransferQueue queue, Entry entry) : IJobHooks
     {
         public void SetDestinationName(string name) { lock (queue._lock) queue.Update(entry, j => j with { DestinationName = name }); }
+        public bool TryClaim(string destination)
+        {
+            lock (queue._lock)
+            {
+                var key = Key(entry.Job, destination);
+                if (queue.IsClaimed(key, entry)) return false;
+                entry.Claim = key;
+                return true;
+            }
+        }
         public void SetTotal(long bytes) { lock (queue._lock) queue.Update(entry, j => j with { TotalBytes = bytes }); }
         public void Progress(long done, long total, double speed, TimeSpan? remaining)
         {
