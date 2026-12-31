@@ -14,7 +14,7 @@
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
 
         <Border x:Name="NoticeBar" Grid.ColumnSpan="3" Background="{DynamicResource HereTint}" CornerRadius="4" Padding="10,7" Margin="0,0,0,12" Visibility="Collapsed">
-            <TextBlock Text="{Binding Notice}" TextWrapping="Wrap" AutomationProperties.AutomationId="Notice"/>
+            <TextBlock Text="{Binding Notice}" Foreground="{DynamicResource ChosenInk}" TextWrapping="Wrap" AutomationProperties.AutomationId="Notice"/>
         </Border>
 
         <Border Grid.Row="1" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="4" Background="{DynamicResource Paper}">

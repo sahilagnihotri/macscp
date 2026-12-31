@@ -1,8 +1,10 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Markup;
 using System.Windows.Media;
 using MacSCP.App.Models;
 using MacSCP.App.Views;
@@ -280,20 +282,55 @@ public sealed class WindowTests : IDisposable
         ResourceDictionary Load(string n) => new() { Source = new($"pack://application:,,,/MacSCP;component/Themes/{n}.xaml") };
         var (theme, light) = (Load(name), Load("Light"));
         Assert.Equal(light.Keys.Cast<string>().Order(), theme.Keys.Cast<string>().Order());
-        if (name == "Contrast") return Task.CompletedTask;   // Its colours come from the user.
+        (string Ink, string Paper)[] pairs =
+        [
+            ("Ink", "Paper"), ("Ink", "Frame"), ("Ink", "Idle"), ("Quiet", "Paper"), ("Quiet", "Frame"), ("IdleInk", "Idle"), ("Alarm", "Paper"), ("Alarm", "AlarmTint"), ("Alarm", "Frame"),
+            ("BarInk", "Here"), ("BarInk", "There"), ("ChosenInk", "HereTint"), ("ChosenInk", "ThereTint"), ("ChosenInk", "ChosenIdle"), ("ChosenAlarm", "HereTint"), ("ChosenAlarm", "ChosenIdle"),
+        ];
+        if (name == "Contrast")
+        {
+            // Its colours come from the user, so what counts is that ink and paper are two that Windows keeps apart.
+            object System(string key)
+            {
+                var colour = ((SolidColorBrush)theme[key]).ReadLocalValue(SolidColorBrush.ColorProperty);
+                return ((DynamicResourceExtension)TypeDescriptor.GetConverter(colour).ConvertTo(colour, typeof(MarkupExtension))!).ResourceKey;
+            }
+            foreach (var (ink, paper) in pairs)
+                Assert.True((System(ink), System(paper)) is var p && (p == (SystemColors.WindowTextColorKey, SystemColors.WindowColorKey) || p == (SystemColors.HighlightTextColorKey, SystemColors.HighlightColorKey)), $"{ink} on {paper}: {p}");
+            foreach (var chosen in new[] { "HereTint", "ThereTint", "ChosenIdle" }) Assert.NotEqual(System("Paper"), System(chosen));
+            return Task.CompletedTask;
+        }
         double Light(string key)
         {
             var c = ((SolidColorBrush)theme[key]).Color;
             static double Part(byte v) { double x = v / 255.0; return x <= 0.04045 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4); }
             return 0.2126 * Part(c.R) + 0.7152 * Part(c.G) + 0.0722 * Part(c.B);
         }
-        foreach (var (ink, paper) in new[] { ("Ink", "Paper"), ("Ink", "Frame"), ("Ink", "HereTint"), ("Ink", "ThereTint"), ("Ink", "Idle"), ("Quiet", "Paper"), ("Quiet", "Frame"), ("IdleInk", "Idle"), ("Alarm", "Paper"), ("Alarm", "AlarmTint"), ("Alarm", "Frame") })
+        foreach (var (ink, paper) in pairs)
         {
             var (a, b) = (Light(ink), Light(paper));
             double contrast = (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05);
             Assert.True(contrast >= 4.5, $"{ink} on {paper}: {contrast:0.00}");
         }
-        foreach (var bar in new[] { "Here", "There" }) Assert.True(1.05 / (Light(bar) + 0.05) >= 4.5, $"White on {bar}: {1.05 / (Light(bar) + 0.05):0.00}");
+        return Task.CompletedTask;
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task Selected_rows_and_the_active_bar_stand_out_with_a_contrast_theme(bool active) => WithAsync((w, list, pane) =>
+    {
+        w.Resources.MergedDictionaries.Add(new() { Source = new("pack://application:,,,/MacSCP;component/Themes/Contrast.xaml") });
+        list.SelectedIndex = 1;
+        if (!active) w.Jobs.Focus();
+        Pump();
+        var row = (ListViewItem)list.ItemContainerGenerator.ContainerFromIndex(1);
+        Assert.Equal(active, System.Windows.Controls.Primitives.Selector.GetIsSelectionActive(row));
+        static Color Of(Brush b) => ((SolidColorBrush)b).Color;
+        Assert.Equal(SystemColors.HighlightColor, Of(((Border)VisualTreeHelper.GetChild(row, 0)).Background));
+        Assert.All(All<TextBlock>(row).Where(t => t.Text.Length > 0), t => Assert.Equal(SystemColors.HighlightTextColor, Of(t.Foreground)));
+        Assert.Equal(SystemColors.HighlightColor, Of(((Border)w.LocalView.FindName("Bar")).Background));
+        Assert.Equal(SystemColors.HighlightTextColor, Of(w.LocalView.Foreground));
         return Task.CompletedTask;
     });
 

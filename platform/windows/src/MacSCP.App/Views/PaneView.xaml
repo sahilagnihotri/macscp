@@ -50,7 +50,7 @@
                                 <DockPanel x:Name="Cell">
                                     <Grid Width="16" Height="16" Margin="0,0,6,0">
                                         <Image x:Name="Picture" Source="{Binding Converter={StaticResource Icon}}"/>
-                                        <TextBlock x:Name="LinkMark" Text="&#xE71B;" FontFamily="{StaticResource Glyphs}" FontSize="9" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-3,-1" Foreground="{DynamicResource Ink}" Visibility="Collapsed"/>
+                                        <TextBlock x:Name="LinkMark" Text="&#xE71B;" FontFamily="{StaticResource Glyphs}" FontSize="9" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-3,-1" Visibility="Collapsed"/>
                                         <TextBlock x:Name="UpMark" Text="&#xE74A;" FontFamily="{StaticResource Glyphs}" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
                                     </Grid>
                                     <TextBlock Style="{StaticResource Cell}" Text="{Binding Name}"/>

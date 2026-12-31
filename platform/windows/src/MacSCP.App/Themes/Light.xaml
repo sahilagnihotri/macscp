@@ -13,4 +13,8 @@
     <SolidColorBrush x:Key="IdleInk" Color="#3C454E"/>
     <SolidColorBrush x:Key="Alarm" Color="#B3261E"/>
     <SolidColorBrush x:Key="AlarmTint" Color="#FBE4E2"/>
+    <SolidColorBrush x:Key="BarInk" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="ChosenIdle" Color="#D9DEE3"/>
+    <SolidColorBrush x:Key="ChosenInk" Color="#1B1F23"/>
+    <SolidColorBrush x:Key="ChosenAlarm" Color="#B3261E"/>
 </ResourceDictionary>

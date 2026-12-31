@@ -42,7 +42,7 @@ public partial class PaneView : UserControl
     private void ShowState()
     {
         Bar.SetResourceReference(Border.BackgroundProperty, !_pane.IsActive ? "Idle" : _pane.Side == Side.Local ? "Here" : "There");
-        if (_pane.IsActive && !SystemParameters.HighContrast) Foreground = Brushes.White; else SetResourceReference(ForegroundProperty, _pane.IsActive ? "Ink" : "IdleInk");
+        SetResourceReference(ForegroundProperty, _pane.IsActive ? "BarInk" : "IdleInk");
         bool lost = _pane.Side == Side.Remote && _main.IsLost;
         ErrorBar.Visibility = _pane.Error is null ? Visibility.Collapsed : Visibility.Visible;
         ReconnectButton.Visibility = lost ? Visibility.Visible : Visibility.Collapsed;
