@@ -36,3 +36,20 @@
 - A mark that cannot be written is left out without a message. Tested with a stream that another program holds, not with a real FAT disk or network drive.
 - Not tested: the SmartScreen window itself.
 - Core 492 of 492 and App 172 of 172, in debug and in release. No skips. All 5 new defects are noticed.
+
+## W-queue-kept (2027-01-01)
+- Transfers that are waiting, running, paused or failed are kept in `transfers\` of the profile, one file per queue. After the next login with the same host, port and user they are in the list, paused. There is no question at the login, and nothing starts by itself.
+- The list holds server, user and paths. No password.
+- Closing the app does not ask about transfers of an earlier run that nobody touched. Those that the user paused in this run still cause the question.
+- Answers are not kept, neither "do the same for the rest" nor "Replace". It asks again.
+- When the app is ended by force, up to about a second of changes is missing. A finished file can then be in the list again: it asks because the name is taken, or a move says that the original is gone. If that second falls into the moment of replacing a file, the rights of the old file can be lost.
+- Uploads of files open in an editor are not kept. `EditFolder` looks after them.
+- There is no limit for size or age: a server that is never used again keeps its list.
+- If the last save at the end fails, nobody is told.
+- A damaged list is renamed to `.damaged` with a message. One from a newer version is left alone.
+
+## W-offline-test (2027-01-01)
+- Found by reading, not by running: "send again" was lost when the running try failed afterwards, or had failed already without being seen. One save during a pause could also start two tries. The worker for edits had fixes and tests for both in the tree, so I changed nothing.
+- Whether this caused the one failed test is not proven.
+
+- The window test `A_click_takes_the_row_under_the_mouse_and_scrolls_nothing` failed once in a full debug run, in its preparation: the list had not scrolled yet after `ScrollIntoView` and one `Pump`. Alone the class passes. The cause is not proven. Waiting for the offset instead of pumping once should make it steady.

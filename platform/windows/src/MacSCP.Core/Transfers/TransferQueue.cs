@@ -55,6 +55,8 @@ public sealed class TransferQueue : IAsyncDisposable
     public int RefusedTransitions { get; private set; }
     /// <summary>How many queued jobs the workers looked at to find their next one. For tests.</summary>
     internal long Looked { get; private set; }
+    /// <summary>Another number after every change that <see cref="Unfinished"/> tells about. Progress is none.</summary>
+    internal long Revision { get { lock (_lock) return field; } private set; }
 
     /// <param name="remover">Deletes local originals after a move.</param>
     public TransferQueue(SessionFactory connect, IConflictResolver? resolver = null, ConflictPolicy policy = ConflictPolicy.Ask,
@@ -106,6 +108,7 @@ public sealed class TransferQueue : IAsyncDisposable
     {
         var e = new Entry(job, _added++);
         _byId.Add(job.Id, _entries.AddLast(e));
+        Revision++;
         Count(e, true);
         Changed?.Invoke(TransferChange.Added, job);
         return job.Id;
@@ -143,7 +146,7 @@ public sealed class TransferQueue : IAsyncDisposable
             if (_shutdown.IsCancellationRequested || Get(id) is not { } e || !from.Contains(e.Job.State)) return;
             (e.NotBefore, e.Failures, e.Furthest, _offlineUntil) = (default, 0, 0, default);
             if (_answers.GetValueOrDefault(e.Job.Batch) == ConflictAction.Cancel) _answers.Remove(e.Job.Batch);   // Changed their mind, so ask.
-            Move(e, TransferState.Queued, j => j with { Attempts = 0, Reason = null, BytesPerSecond = 0, Remaining = null });
+            Move(e, TransferState.Queued, j => j with { Attempts = 0, IsLeftOver = false, Reason = null, BytesPerSecond = 0, Remaining = null });
             StartWorkers();
             Wake();
         }
@@ -157,6 +160,7 @@ public sealed class TransferQueue : IAsyncDisposable
             if (Get(id) is not { } e || e.Job.State.IsActive()) return false;
             _byId.Remove(id, out var node);
             _entries.Remove(node!);
+            Revision++;
             Changed?.Invoke(TransferChange.Removed, e.Job);
             return true;
         }
@@ -165,6 +169,31 @@ public sealed class TransferQueue : IAsyncDisposable
     public void ClearFinished()
     {
         foreach (var job in Snapshot().Where(j => j.State is TransferState.Done or TransferState.Skipped)) Remove(job.Id);
+    }
+
+    // ---- from one run to the next
+
+    /// <summary>What is not done yet, and the source folders that wait for the end of a move.</summary>
+    internal (long Revision, IReadOnlyList<TransferJob> Jobs, IReadOnlyList<TransferJob> MovedFolders) Unfinished()
+    {
+        lock (_lock)
+            return (Revision, [.. _entries.Select(e => e.Job).Where(j => j.State is not (TransferState.Done or TransferState.Skipped or TransferState.Cancelled))], [.. _movedFolders.Values.SelectMany(f => f)]);
+    }
+
+    /// <summary>Puts jobs of an earlier run into the list. None of them starts by itself. False when the queue has ended.</summary>
+    internal bool Restore(IEnumerable<TransferJob> jobs, IEnumerable<TransferJob> movedFolders)
+    {
+        lock (_lock)
+        {
+            if (_shutdown.IsCancellationRequested) return false;
+            foreach (var job in jobs) if (!_byId.ContainsKey(job.Id)) Add(job.State is TransferState.Failed ? job : job with { State = TransferState.Paused });
+            foreach (var folder in movedFolders)
+            {
+                if (!_movedFolders.TryGetValue(folder.Root, out var known)) _movedFolders.Add(folder.Root, known = []);
+                if (!known.Exists(k => k.Id == folder.Id)) known.Add(folder);
+            }
+            return true;
+        }
     }
 
     // ---- waiting and stopping
@@ -380,6 +409,7 @@ public sealed class TransferQueue : IAsyncDisposable
         Count(e, false);
         e.Job = (change?.Invoke(e.Job) ?? e.Job) with { State = to };
         Count(e, true);
+        Revision++;
         Changed?.Invoke(TransferChange.Changed, e.Job);
     }
 
@@ -402,7 +432,7 @@ public sealed class TransferQueue : IAsyncDisposable
 
     private sealed class Hooks(TransferQueue queue, Entry entry) : IJobHooks
     {
-        public void SetDestinationName(string name) { lock (queue._lock) queue.Update(entry, j => j with { DestinationName = name }); }
+        public void SetDestinationName(string name) { lock (queue._lock) { queue.Revision++; queue.Update(entry, j => j with { DestinationName = name }); } }
         public bool TryClaim(string destination)
         {
             lock (queue._lock)
@@ -414,8 +444,8 @@ public sealed class TransferQueue : IAsyncDisposable
             }
         }
         public PartFiles Parts => queue._parts;
-        public void SetSourceFolder(string folder) { lock (queue._lock) queue.Update(entry, j => j with { SourceFolder = folder }); }
-        public void SetReplaced(FileEntry file) { lock (queue._lock) queue.Update(entry, j => j with { Replaced = file }); }
+        public void SetSourceFolder(string folder) { lock (queue._lock) { queue.Revision++; queue.Update(entry, j => j with { SourceFolder = folder }); } }
+        public void SetReplaced(FileEntry file) { lock (queue._lock) { queue.Revision++; queue.Update(entry, j => j with { Replaced = file }); } }
         public void SetTotal(long bytes) { lock (queue._lock) queue.Update(entry, j => j with { TotalBytes = bytes }); }
         public void Progress(long done, long total, double speed, TimeSpan? remaining)
         {

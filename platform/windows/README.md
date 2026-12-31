@@ -16,7 +16,8 @@ server gets a tab of its own. The layout and the keys follow WinSCP Commander. W
 - Copy and move files and folders both ways. Two transfers run at a time for each server. They can be paused, continued and
   cancelled, and a broken connection is tried again twice.
 - Continue an interrupted transfer. The bytes collect in a file ending in `.macscp-part`, which gets the real name only
-  when everything has arrived.
+  when everything has arrived. Transfers that were not finished when the app ended are in the list again after the next
+  login to the same server and user. They are paused until you continue them.
 - Ask when a file exists: replace, keep both, skip or cancel, for one file or for the rest of the transfer.
 - Create, rename and delete, and change the rights of files on the server.
 - Drag files between the panes, and to and from Explorer on either side. Explorer fetches files of the server itself and shows its own window with progress and Cancel.
@@ -174,6 +175,7 @@ While you type in a text box, these keys belong to the text box.
 | Sites | `%APPDATA%\MacSCP\sites.json`, the same format as on the Mac. It never holds a password |
 | Window position, last folder on this PC, hidden files on or off, your editor | `%APPDATA%\MacSCP\state.json` |
 | Bookmarks | `%APPDATA%\MacSCP\bookmarks.json` |
+| Transfers that are not finished: server, user and paths, no password | `%APPDATA%\MacSCP\transfers` |
 | Copies of files that are open in an editor | `%LOCALAPPDATA%\MacSCP\edit` |
 | Passwords and passphrases you chose to save | Windows Credential Manager, as `MacSCP/<site id>` |
 | Keys of known servers | `%USERPROFILE%\.ssh\known_hosts`, shared with `ssh`. `%ProgramData%\ssh\ssh_known_hosts` is read too, never written |
@@ -183,7 +185,7 @@ sites cannot be changed then.
 
 Two switches:
 
-- `MacSCP.exe --profile FOLDER` keeps sites, settings, known servers and the copies for the editor in that folder, and
+- `MacSCP.exe --profile FOLDER` keeps sites, settings, transfers, known servers and the copies for the editor in that folder, and
   passwords under a name of their own in Credential Manager. Good for trying things out.
 - `MacSCP.exe --dark` shows the dark colours whatever Windows is set to.
 

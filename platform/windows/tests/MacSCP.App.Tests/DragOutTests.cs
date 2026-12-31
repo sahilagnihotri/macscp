@@ -578,7 +578,7 @@ public sealed class DragOutEndingTests(TestServer server) : MainTestBase(server)
         await Ui.UntilAsync(() => m.Transfers.Rows[0].Job.State == TransferState.Paused, "the pause");
         _dialogs.OnConfirm = _ => false;
         Assert.False(m.ConfirmLeaving("Quit"));
-        Assert.Equal("Transfers are not finished|They stop now. What has arrived so far is kept, and starting the same transfer again continues from there.\n\nDragged files are still being copied. The copy stops now, and what has not arrived must be dragged again.|Quit|True", Assert.Single(_dialogs.Said));
+        Assert.Equal("Transfers are not finished|They stop now. What has arrived so far is kept, and after the next login to the same server they are in the list again, paused.\n\nDragged files are still being copied. The copy stops now, and what has not arrived must be dragged again.|Quit|True", Assert.Single(_dialogs.Said));
 
         // Whoever still holds the files after the end gets an error and no connection.
         await m.DisconnectAsync();

@@ -67,6 +67,8 @@ public sealed record TransferJob(Guid Id, TransferRequest Request)
     public TimeSpan? Remaining { get; init; }
     /// <summary>How many times the job was started, automatic retries included.</summary>
     public int Attempts { get; init; }
+    /// <summary>It comes from an earlier run of the app and nobody has started it since.</summary>
+    public bool IsLeftOver { get; init; }
     /// <summary>Set when "keep both" renamed the destination.</summary>
     public string? DestinationName { get; init; }
 

@@ -30,12 +30,15 @@ public sealed class TransferRow(TransferJob job) : Observable
         TransferState.Queued => Job.Attempts > 0 ? "Trying again soon" : "Waiting",
         TransferState.Running => Job.Request.IsDirectory ? "Reading folder" : $"{Math.Floor(Percent):0}%",
         TransferState.WaitingForDecision => "Waiting for your answer",
-        TransferState.Paused => $"Paused at {Math.Floor(Percent):0}%" + (Job.Reason is { } why ? ": " + why : ""),
+        TransferState.Paused => (IsOldMove ? "Move paused" : "Paused") + $" at {Math.Floor(Percent):0}%" + (Job.IsLeftOver ? LeftOver : "") + (Job.Reason is { } why ? ": " + why : ""),
         TransferState.Done => Job.Reason is { } note ? "Done, " + note : "Done",
         TransferState.Skipped => "Skipped: " + Job.Reason,
         TransferState.Cancelled => "Cancelled",
         _ => "Failed: " + Job.Reason,
     };
+    // Nobody may remember after days that it was a move. The word comes first, because the column cuts the rest.
+    private bool IsOldMove => Job.IsLeftOver && Job.Request.Move;
+    private string LeftOver => " since last time" + (IsOldMove ? ". Going on deletes the original after the copy" : "");
     public bool IsProblem => Job.State is TransferState.Failed or TransferState.Skipped || Job is { State: TransferState.Done or TransferState.Paused, Reason: not null };
     /// <summary>What screen readers say.</summary>
     public string Spoken => $"{Direction} {Name}, {State}";
@@ -62,7 +65,8 @@ public sealed class TransfersModel(SynchronizationContext ui) : Observable
     public ObservableCollection<TransferRow> Rows { get; } = [];
     public string Summary { get; private set => Set(ref field, value); } = "No transfers";
     public bool HasFinished => Count(TransferState.Done) + Count(TransferState.Skipped) + Count(TransferState.Cancelled) > 0;
-    public bool IsUnfinished => Queue?.Snapshot().Any(j => j.State.IsActive() || j.State == TransferState.Paused) == true;
+    /// <summary>Leaving would interrupt something. What an earlier run left and nobody has touched does not count: it is kept once more.</summary>
+    public bool IsUnfinished => Queue?.Snapshot().Any(j => j.State.IsActive() || j is { State: TransferState.Paused, IsLeftOver: false }) == true;
     /// <summary>What a tab in the background shows: "2 running", or nothing.</summary>
     public string Short { get; private set => Set(ref field, value); } = "";
     /// <summary>A job reached its end, or was paused and goes no further by itself. Raised on the UI thread.</summary>

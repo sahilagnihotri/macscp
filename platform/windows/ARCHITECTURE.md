@@ -136,6 +136,7 @@ The source has 115 C# files and 10 XAML files: 37 and 10 in the app, 34 in Core,
 | `TransferQueue.cs` | `TransferQueue` | The list of jobs and its workers: start, pause, retry, ask, report |
 | `TransferRunner.cs` | `TransferRunner`, `IJobHooks`, `Outcome` | Carries out one job: checks, the question, the transfer, the removal of a moved original |
 | `PartFiles.cs` | `PartFiles` | Finds the part files that an older version of the same source left behind |
+| `KeptTransfers.cs` | `KeptTransfers`, `TransferOwner` | Keeps the unfinished jobs of a queue on the disk, and puts those of an earlier run into the list, paused |
 | `ConflictNaming.cs` | `ConflictNaming` | The new name for "keep both": `report (2).pdf` |
 | `OfferedFiles.cs` | `OfferedFiles`, `OfferedItem` | Files of the server that another program may fetch: the tree with safe names, and the connection for it |
 | `OfferedStream.cs` | `OfferedStream` | One of these files, for a reader that waits. Reads 4 MB ahead at most |
@@ -177,6 +178,7 @@ The source has 115 C# files and 10 XAML files: 37 and 10 in the app, 34 in Core,
 | `MainModel.Ending.cs` | `MainModel` | Whether the user must be asked before Windows may end the app |
 | `MainModel.Files.cs` | `MainModel` | Copies files from Explorer to the folder of this PC |
 | `MainModel.DragOut.cs` | `MainModel` | Offers chosen files of the server to the program they are dragged to |
+| `MainModel.Queue.cs` | `MainModel` | Keeps the transfers of a tab for the next login to the same server |
 | `Bookmarks.cs` | `Bookmarks` | The remembered folders, one list for each server and user, and one for this PC |
 | `PaneModel.cs` | `PaneModel`, `Row`, `SortColumn`, `Side` | One file list: its folder, rows, order, marks and history |
 | `TransfersModel.cs` | `TransfersModel`, `TransferRow` | The transfer list. Brings news of the queue to the UI thread |
@@ -247,6 +249,7 @@ The source has 115 C# files and 10 XAML files: 37 and 10 in the app, 34 in Core,
 | `QueueRuleTests.cs` | `QueueRuleTests` | State transitions, new names, speed, without a server |
 | `MarkOfTheWebTests.cs` | `MarkOfTheWebTests` | The mark on downloads that makes Windows check a program |
 | `PartFileTests.cs` | `PartFileTests` | Which part files are removed after a new version, and which stay |
+| `KeptTransfersTests.cs` | `KeptTransfersTests` | Transfers kept between runs: what comes back, damaged lists, two programs at once |
 | `QueueTests.cs` | `QueueTestBase`, `QueueTests`, `ReplaceQueueTests` | The queue with real transfers |
 | `SiteTests.cs` | `SiteTests`, `SshConfigTests` | Site file, Credential Manager, ssh config import |
 | `EditTests.cs` | `EditFolderTests`, `EditorTests` | Local copies and starting editors |
@@ -270,6 +273,7 @@ The source has 115 C# files and 10 XAML files: 37 and 10 in the app, 34 in Core,
 | `SendAgainTests.cs` | `SendAgainTests` | "Send again" while the queue is ahead of the screen. The test holds back the news of the queue and each login, so the order is always the same |
 | `LeftoverTests.cs`, `FakeDialogs.Leftovers.cs` | `LeftoverTests` | The question about copies of an earlier run |
 | `LeftoverEndToEndTests.cs` | `LeftoverEndToEndTests` | The real program, ended by force and started again |
+| `KeptTransfersTests.cs` | `KeptTransfersTests`, `KeptTransfersEndToEndTests` | Transfers of an earlier run in the list, on the model and in the real program |
 | `PaneTests.cs` | `PaneTests` | One file list without a window |
 | `LoginTests.cs` | `LoginTests` | `LoginModel` |
 | `ShellTests.cs` | `ShellTests` | Recycle Bin, remembered settings, number formats |
@@ -398,6 +402,8 @@ sequenceDiagram
 7. **Move.** `RemoveOriginalAsync` deletes the original only when it is still the file that was copied. The last job of a moved folder removes the folders that are empty now (`FinishMoveAsync`).
 
 A paused, cancelled or failed transfer keeps its part file.
+
+**Between runs.** `KeptTransfers` writes the jobs that are waiting, running, paused or failed to one file for each queue, at most once a second and only when `TransferQueue.Revision` changed. Progress does not change it. A lock file, open as long as the queue lives, shows that the list belongs to a running program. After a login, `MainModel.KeepTransfersAsync` takes over the lists without a lock that have the same host, port and user. `TransferQueue.Restore` adds their jobs as paused (`TransferJob.IsLeftOver`), so nothing starts before the user chooses Continue. Answers are not kept: a taken name is asked about again. Uploads of files open in an editor are not kept, because `EditFolder` looks after those.
 
 ### The states of a transfer
 
@@ -593,6 +599,7 @@ These rules protect the files and passwords of the user. Do not weaken one to ma
 | A target that changed after the answer is asked about again | `EnsureSameAsync` in `TransferRunner` |
 | The target folder is checked before the transfer and after the question. An upload checks it again before data, rights and replacing. A folder swapped for a link gets nothing | `TransferRunner.IsStillInAsync`, `SftpSession.EnsureFolderAsync` |
 | The original of a move is deleted only when it is unchanged | `TransferRunner.RemoveOriginalAsync` |
+| A transfer of an earlier run starts only when the user continues it, with the same checks of its folders and its original. A list in which one of these values is missing is damaged, and nothing of it is used | `TransferQueue.Restore`, `KeptTransfers` |
 | A folder is not deleted when it is too high in the tree or a folder of the user | `LocalSource.IsDeletable`, `PosixPath.IsDeletable` |
 | Links are removed, never followed, in a delete | `SftpSession.RemoveRecursiveAsync` |
 | Local deletes go to the Recycle Bin. Wildcards and relative paths are refused | `RecycleBin.Remove` |
@@ -618,10 +625,11 @@ The table for users is in [README.md](README.md#where-things-are-kept). This one
 | Passwords and passphrases | Credential Manager, `MacSCP/<site id>` | `CredentialManagerStore` |
 | Host keys | `%USERPROFILE%\.ssh\known_hosts`, and `%ProgramData%\ssh\ssh_known_hosts` read only | `KnownHosts` |
 | Unfinished transfers | `<name>.<20 characters>.macscp-part` beside the target | `SftpSession.PartPath` |
+| The list of unfinished transfers, with a lock for each | `%APPDATA%\MacSCP\transfers\<guid>.json`, `<guid>.lock` | `KeptTransfers` |
 | The installed app | `%LOCALAPPDATA%\Programs\MacSCP` | `installer/MacSCP.iss` |
 | Results of the scripts | `artifacts\`, not in git | `scripts/` |
 
-With `--profile FOLDER`, `sites.json`, `state.json`, `known_hosts` and `edit\` are in that folder, the credentials start with `MacSCP <folder>`, and the `known_hosts` of the PC is not read. The queue is not saved: it ends with the app, but the part files stay.
+With `--profile FOLDER`, `sites.json`, `state.json`, `known_hosts`, `edit\` and `transfers\` are in that folder, the credentials start with `MacSCP <folder>`, and the `known_hosts` of the PC is not read.
 
 There is no log file.
 
