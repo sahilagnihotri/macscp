@@ -128,13 +128,23 @@ right name is up, not which image it runs.
 Designs and plans describe what was intended on their date. Entries from before the folder split use old paths: read `Sources/`,
 `Tests/`, `Vendor/` and `scripts/` as `platform/osx/...`, and `scripts/test/` as `shared/test-server/`.
 
-## Build, test, release
+## Build systems
 
 | | Mac | Windows |
 |---|---|---|
-| First build | `platform/osx/scripts/deps/build-deps.sh`, then `platform/osx/scripts/build.sh` | see its guide |
-| All tests | `platform/osx/scripts/test.sh` | `platform/windows/scripts/test.ps1` |
-| Release | Not possible yet: no UI, no signing, no disk image (plan M5) | `platform/windows/scripts/installer.ps1`, then `test-installer.ps1` |
+| Tool | SwiftPM, with shell scripts | .NET SDK 11, with PowerShell 7 scripts |
+| Build | `scripts/deps/build-deps.sh` once, then `scripts/build.sh` | `dotnet build MacSCP.slnx`, or `scripts/test.ps1`, which builds first |
+| Dependencies | libssh2 and OpenSSL, compiled from `Vendor/archives`, compared with `SHA256SUMS`. No download | NuGet packages, downloaded on the first build. Versions and hashes are fixed in `packages.lock.json` |
+| Output | `.build/`: a bare program, no app bundle | `bin/` in each project. `artifacts/publish/` with .NET included, `artifacts/installer/` with the setup |
+| Architectures | arm64 and x86_64 | x64 |
+| All tests | `scripts/test.sh`: debug, release and x86_64 | `scripts/test.ps1`, and once more with `-Release` |
+| Coverage | No script | `scripts/test.ps1 -Coverage` |
+| Release | Not possible yet: no UI, no signing, no disk image (M5 in `TODO.md`) | `scripts/installer.ps1`, then `scripts/test-installer.ps1`. Needs Inno Setup 7 and the Windows SDK |
+| CI | None | None |
+
+Paths are relative to `platform/osx` and `platform/windows`. Both test scripts need Docker for the test server. The repo has no
+`.github` folder and no other CI file, so nothing is tested unless you run it. Details: section 6 of the
+[Mac guide](../platform/osx/ARCHITECTURE.md#6-build-system), and the [Windows guide](../platform/windows/ARCHITECTURE.md).
 
 Work is committed straight to `master`. A change to a shared rule touches both versions and the vectors in one go. When you
 can only build one of them, write the other half into `TODO.md` with an ID.
