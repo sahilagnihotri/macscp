@@ -1,6 +1,6 @@
 # TODO
 
-Last Updated: 2026-12-31. Live version: none (pre-alpha).
+Last Updated: 2027-01-01. Live version: none (pre-alpha).
 
 Paths in older entries are from before the folder split: read `Sources/`, `Tests/`, `Vendor/` and `scripts/` as `platform/osx/...`, and `scripts/test/` as `shared/test-server/`.
 
@@ -30,7 +30,6 @@ Design: docs/superpowers/specs/2026-12-31-windows-version-design.md. Plan: docum
 - [ ] W-bad-utf8 DEFER(W-bad-utf8): names on the server that are not UTF-8 are shown but cannot be downloaded, renamed or deleted, and a folder with one cannot be deleted. Same on the Mac.
 - [ ] W-delete-near-root DEFER(W-delete-near-root): folders directly below the root of a drive or server cannot be deleted. The guard is on purpose and Windows now says so, but it also hits servers whose root is the user's own folder (chroot). Same on the Mac, whose message does not say why.
 - [ ] W-link-target-all DEFER(W-link-target-all): "Do the same for the rest", answered with Replace for a plain file, also replaces later links without saying so. On this PC, Replace for a link to a folder fails with "already exists" and changes nothing.
-- [ ] W-drag-close DEFER(W-drag-close): a copy that Explorer makes from a drag is not in the list of transfers, so closing the app ends it without a question, and disconnecting the tab does not stop it. In progress (drag).
 - [ ] W-drag-check DEFER(W-drag-check): dragging files of the server to Explorer was tested with the drop target of the shell inside the test process. Not tried: a real mouse with Explorer as its own process, a whole file over 4 GB, a connection that breaks during the copy after a login with a one time code.
 - [ ] W-drag-limits DEFER(W-drag-limits): paths over 259 characters are left out of a drag to Explorer, with a message, because a file descriptor of Windows holds no more. When the folder tree cannot be read, Explorer shows nothing and only our pane says why.
 - [ ] W-drop-first-move DEFER(W-drop-first-move): a drop that follows without any mouse movement over the list goes to the open folder, not to the folder under the pointer. Seen only with made up mouse messages.
@@ -39,7 +38,6 @@ Design: docs/superpowers/specs/2026-12-31-windows-version-design.md. Plan: docum
 - [ ] W-otp-real DEFER(W-otp-real): logins with one time codes were tried only against the PAM container in shared/test-server/otp, not with a real Duo, Google Authenticator or Windows OpenSSH server.
 - [ ] W-queue-kept DEFER(W-queue-kept): the queue is not kept between runs. Part files stay and are continued when the same transfer is started again.
 - [ ] W-part-orphans-old DEFER(W-part-orphans-old): part files of versions before 2027-01-01 have another name, so they are neither continued nor removed.
-- [ ] W-motw DEFER(W-motw): downloads do not get the mark of the web, so SmartScreen does not check programs that were downloaded over SFTP.
 - [ ] W-arm64 DEFER(W-arm64): only x64 is built. It should run emulated on ARM PCs, which is not tested.
 - [ ] W-installer-seen DEFER(W-installer-seen): every page of the wizard was looked at on Windows 11. Not seen: the SmartScreen warning on a downloaded copy (Windows would ask Microsoft about the file), Windows 10, "Ignore the error and continue" in the setup, and a real sign-out during a transfer.
 - [ ] W-inno-licence DEFER(W-inno-licence): Inno Setup asks for a paid licence when it is used commercially (https://jrsoftware.org/isorder.php). Decide before MacSCP is used or sold commercially.
