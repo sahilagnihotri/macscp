@@ -66,7 +66,7 @@ struct KnownHosts {
 
 extension KnownHosts {
     /// Key algorithms libssh2 itself has on record for this host, in file order. Uses libssh2's own
-    /// matching (plain, "[host]:port", hashed, tabs, wildcards) by replaying each loaded entry's key
+    /// matching (plain, "[host]:port", hashed, tabs, but no wildcards: W-mac-known-hosts) by replaying each loaded entry's key
     /// against the host, so there is one source of truth and no second parser to disagree with it.
     /// This lets us negotiate a key type we can compare, so a changed key is a mismatch, not "unknown".
     func recordedKeyTypes(host: String, port: Int) -> (names: [String], hasEntries: Bool) {

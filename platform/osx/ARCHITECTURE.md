@@ -521,9 +521,10 @@ synchronising. The Windows version is the model for these.
 |---|---|
 | Not run on a Mac | W1-mac-verify |
 | Faults fixed on Windows only | W-mac-apply-all, W-mac-parity, W-mac-part-mode, W-mac-review, W-mac-final-review |
+| Faults found while this guide was written | W-mac-guide-review |
 | Host keys, see below | W-mac-known-hosts |
 | Limits of the SFTP protocol | M1-rmrf-race, M1-part-race, M2-integrity, W-target-swap |
-| Origin of the libraries | S1 (M0.3-provenance), S2 (M0.3-gpg), S3 |
+| Origin and update of the libraries | S1 (M0.3-provenance), S2 (M0.3-gpg), S3, W-mac-deps-stale |
 | Without a test | M1-cov-rest, M2-cov-rest |
 | Import and Keychain | M3-include, M3-keychain-signed |
 | Intel Macs | M0.3-x86-deprec |
