@@ -267,6 +267,7 @@ The source has 115 C# files and 10 XAML files: 37 and 10 in the app, 34 in Core,
 | `LoginQuestionTests.cs` | `LoginQuestionTests` | One time codes, on the model and in the window |
 | `FakeDialogs.Login.cs` | `FakeDialogs` | The answer to a server that asks for more |
 | `EditSyncTests.cs` | `EditTestBase`, `EditSyncTests`, `OfflineEditTests` | Editing, comparing and synchronising on the models. The slow test without a connection has its own class, so that it runs beside the others |
+| `SendAgainTests.cs` | `SendAgainTests` | "Send again" while the queue is ahead of the screen. The test holds back the news of the queue and each login, so the order is always the same |
 | `LeftoverTests.cs`, `FakeDialogs.Leftovers.cs` | `LeftoverTests` | The question about copies of an earlier run |
 | `LeftoverEndToEndTests.cs` | `LeftoverEndToEndTests` | The real program, ended by force and started again |
 | `PaneTests.cs` | `PaneTests` | One file list without a window |

@@ -80,6 +80,9 @@ public sealed class EditedFile
     /// <summary>The upload waits, because the connection is gone or the user stopped it.</summary>
     public void Waits() => _waiting = Now();
 
+    /// <summary>The upload that waited goes on, and takes what the copy holds by now. So that save needs no upload of its own.</summary>
+    public void GoesOn() => (_sending, _waiting) = (Now() ?? _sending, null);
+
     /// <summary>True once after a save that came while the upload waits: time to try again.</summary>
     public bool SavedWhileWaiting()
     {
@@ -94,7 +97,7 @@ public sealed class EditedFile
     {
         Sent = _sending ?? Sent;
         Server = server ?? new(-1, DateTimeOffset.MinValue);
-        _sending = null;
+        (_sending, _again) = (null, false);
         Remember();
     }
 
@@ -109,7 +112,11 @@ public sealed class EditedFile
     /// <summary>The upload did not happen. It is tried again after the next save, or after <see cref="SendAgain"/>.</summary>
     public void NotSaved() { if (_sending is not null) (_failed, _sending) = (_sending, null); }
 
+    /// <summary>During an upload it counts for the time after it, in case that one does not arrive.</summary>
     public void SendAgain() => _again = true;
+
+    /// <summary>Whether <see cref="SendAgain"/> was called and nothing came of it yet. It counts as heard from now on.</summary>
+    public bool TakeSendAgain() { bool again = _again; _again = false; return again; }
 }
 
 /// <summary>The private folders with the copies. Each file has its own, so names cannot clash and an editor sees nothing else.</summary>

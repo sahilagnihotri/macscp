@@ -18,5 +18,14 @@
 ## About the tests
 - With longer limits all 8 defects that had only "hung" or were unclear were noticed by a named test.
 - `falsify.py` counts "the tests hang" as noticed. For EditSyncTests that says little: opening its 300 MB file took 69 s on a busy PC, also without my change, and the limit for the class is 120 s. A second run that ends differently gives "NOT NOTICED (exit -1)", which says as little. For these defects use longer limits and look for the name of a test.
-- `OfflineEditTests.A_save_without_a_connection...` failed once in a full run under load (240 s) and then passed 7 of 7 with my change and 7 of 7 without. Cause not found.
+- `OfflineEditTests.A_save_without_a_connection...`: see W-offline-test below.
 - A full release run printed "edit-me.txt The system cannot find the path specified." once. No test failed. Origin not looked into.
+
+## W-offline-test (2027-01-01): a defect of the app, fixed
+- "Send again" was lost when the queue was ahead of the screen. `EditsModel.SendAgain` only called `Resume`, which does nothing unless the job is paused. When the try was still running, or had failed or been cancelled without the row knowing yet, nothing remembered the wish. The row then said "Not saved to the server", so the user was told, but nothing was sent. The same happened when the queue put the waiting upload aside after the wish.
+- What led to it in the test: a save during a paused upload resumed it, but the edited file still remembered the older save as the one being sent. After the failure the copy counted as changed, and a second try started that nobody asked for. That also broke the rule that one save is one try (a refused login repeated can lock an account).
+- Fix: the queue is asked for the real state, the wish is kept until the running try has ended, and an upload that goes on remembers the present save. A cancel or a pause by the user after the wish wins.
+- `SendAgainTests` forces each order by holding back the news of the queue and each login. Before the fix 5 of its 7 cases failed.
+- The old test with the order forced (UI thread held while the second try fails) failed on the old code at the same line, with the same text, after 4 min 32 s. The two failures under load were not recorded in enough detail to prove that they had this order. The text they printed was the state at the BEGINNING of the wait. The test now prints the state at the end.
+- Not ruled out for those two failures: `CuttableProxy` stops accepting for good when one connection to the test server fails. Never seen, but it would look similar.
+- `TransferQueue.cs` needed no change.

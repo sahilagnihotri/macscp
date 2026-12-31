@@ -138,7 +138,10 @@ public sealed class EditsModel : Observable
         if (job.State == TransferState.Paused)
         {
             if (!current) return;
+            // The queue put it aside after the user asked for another try. A pause by the user has no reason, and holds.
+            bool again = row.File.TakeSendAgain() && job.Reason is not null;
             row.File.Waits();
+            if (again) { SendAgain(row); return; }
             row.Tell((row.IsHere ? "Not saved to the server: paused" : "Not opened: paused") + (job.Reason is { } reason ? ", " + reason : ""), true);
             return;
         }
@@ -160,6 +163,7 @@ public sealed class EditsModel : Observable
             if (!current) return;
             row.Job = null;
             row.File.NotSaved();
+            if (job.State != TransferState.Failed) row.File.TakeSendAgain();   // The user has decided otherwise since.
             row.Tell(job.State == TransferState.Cancelled ? "Not saved to the server: cancelled" : "Not saved to the server: " + job.Reason, true);
             return;
         }
@@ -179,9 +183,20 @@ public sealed class EditsModel : Observable
     public void OpenAgain(EditRow row) { if (row.IsHere) Start(row.Program, row.LocalPath); }
     public void SendAgain(EditRow row)
     {
-        // A paused save goes on, and takes what the copy holds by then.
-        if (row.Job is { } job && row.File.IsSending) { row.Tell("Saving to the server"); _transfers.Queue?.Resume(job); }
-        else row.File.SendAgain();
+        if (row.Job is not { } job || !row.File.IsSending || _transfers.Queue is not { } queue) { row.File.SendAgain(); return; }
+        row.Tell("Saving to the server");
+        // The queue is asked, because the row may not have heard yet how the last try ended.
+        switch (queue.Find(job)?.State)
+        {
+            case TransferState.Paused: row.File.GoesOn(); queue.Resume(job); break;
+            case TransferState.Done: break;
+            case { } state when state.IsActive(): row.File.SendAgain(); break;   // It may be about to fail.
+            default:
+                row.Job = null;   // What it reports later is old news.
+                row.File.NotSaved();
+                row.File.SendAgain();
+                break;
+        }
     }
 
     /// <summary>Later saves do not reach the server. The copy goes when the server has it.</summary>
