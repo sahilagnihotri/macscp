@@ -14,6 +14,7 @@ public sealed class MainModel : Observable
     private readonly RememberingPrompter _prompter;
     private readonly HashSet<PaneModel> _toRefresh = [];
     private SftpSession? _session;
+    private CancellationTokenSource? _connecting;
     private ConnectionSettings? _settings;
 
     public MainModel(Profile profile, IDialogs dialogs, ILocalRemover remover, SynchronizationContext ui, string? home = null)
@@ -61,6 +62,7 @@ public sealed class MainModel : Observable
     {
         if (IsConnecting) return false;
         IsConnecting = true;
+        using var mine = _connecting = new();
         try
         {
             string? reason = null;
@@ -78,13 +80,15 @@ public sealed class MainModel : Observable
                 {
                     var settings = site.ToConnection(secret, _prompter) with { KnownHostsPath = Profile.KnownHosts, SystemKnownHostsPath = Profile.SystemKnownHosts };
                     session = new(settings);
-                    await session.ConnectAsync();
+                    await session.ConnectAsync(mine.Token);
                     await CloseAsync();
+                    mine.Token.ThrowIfCancellationRequested();
                     (_session, _settings, Site) = (session, settings, site);
                     session = null;
                     if (save) Try(() => { Profile.Sites.Update(site, secret); return ""; });
                     break;
                 }
+                catch (Exception e) when (mine.IsCancellationRequested && e is OperationCanceledException or MacScpException) { return false; }
                 catch (MacScpException e) when (e.Kind == ErrorKind.AuthenticationFailed && site.Auth != SiteAuth.Agent) { (reason, secret) = (e.Message, null); }
                 catch (MacScpException e) { _dialogs.Error($"Cannot connect to {site.Host}", e.Message); return false; }
                 finally { if (session is not null) await session.DisposeAsync(); }
@@ -103,10 +107,11 @@ public sealed class MainModel : Observable
                 var problem = Remote.Error;
                 if (await Remote.HomeAsync()) Remote.Error = problem;
             }
+            if (mine.IsCancellationRequested) return false;
             Active = Remote;
             return true;
         }
-        finally { IsConnecting = false; }
+        finally { (_connecting, IsConnecting) = (null, false); }
     }
 
     private void AttachRemote(Site site)
@@ -124,25 +129,26 @@ public sealed class MainModel : Observable
     /// <summary>After the connection was lost. The queue goes on with its own connections.</summary>
     public async Task<bool> ReconnectAsync()
     {
-        if (_settings is null || Site is null || IsConnecting) return false;
+        if (_settings is null || Site is not { } site || IsConnecting) return false;
         IsConnecting = true;
-        var session = new SftpSession(_settings);
+        using var mine = _connecting = new();
+        SftpSession? session = new(_settings);
         try
         {
-            await session.ConnectAsync();
-            if (_session is not null) await _session.DisposeAsync();
-            _session = session;
+            await session.ConnectAsync(mine.Token);
+            mine.Token.ThrowIfCancellationRequested();
+            (_session, session) = (session, _session);   // The old one is closed at the end.
             var path = Remote.Path;
-            AttachRemote(Site);
+            AttachRemote(site);
             return await Remote.GoAsync(path) || await Remote.HomeAsync();
         }
-        catch (MacScpException e)
+        catch (Exception e) when (mine.IsCancellationRequested && e is OperationCanceledException or MacScpException) { return false; }
+        catch (MacScpException e) { _dialogs.Error($"Cannot connect to {site.Host}", e.Message); return false; }
+        finally
         {
-            await session.DisposeAsync();
-            _dialogs.Error($"Cannot connect to {Site.Host}", e.Message);
-            return false;
+            (_connecting, IsConnecting) = (null, false);
+            if (session is not null) await session.DisposeAsync();
         }
-        finally { IsConnecting = false; }
     }
 
     /// <summary>False when the user would rather let the transfers finish.</summary>
@@ -151,6 +157,7 @@ public sealed class MainModel : Observable
 
     public async Task DisconnectAsync()
     {
+        _connecting?.Cancel();   // Or a connection that is just being made would stay open with nobody to close it.
         await CloseAsync();
         Active = Local;
     }

@@ -388,6 +388,24 @@ public sealed class MainTests(TestServer server) : IClassFixture<TestServer>
         }, s => s with { Port = proxy.Port });
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task A_disconnect_ends_a_connection_that_is_still_being_made(bool again) => WithAsync(async (m, _) =>
+    {
+        var site = new Site { Name = "x", Host = TestServer.Host, Port = TestServer.Port, Username = TestServer.User, Auth = SiteAuth.Password };
+        if (again) Assert.True(await m.ConnectAsync(site, TestServer.Password, false));
+        var connecting = again ? m.ReconnectAsync() : m.ConnectAsync(site, TestServer.Password, false);
+        Assert.False(connecting.IsCompleted);
+        await m.DisconnectAsync();
+        Assert.False(await connecting);
+        Assert.False(m.IsConnected || m.IsConnecting || m.Remote.HasSource);
+        Assert.Null(m.Transfers.Queue);
+        Assert.Equal(("MacSCP", m.Local), (m.WindowTitle, m.Active));
+        Assert.Empty(_dialogs.Errors);   // The user wanted this.
+        Assert.True(await m.ConnectAsync(site, TestServer.Password, false));
+    }, connect: false);
+
     [Fact]
     public Task Leaving_with_running_transfers_asks_first() => WithAsync(async (m, _) =>
     {
