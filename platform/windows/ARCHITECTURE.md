@@ -277,6 +277,7 @@ The source has 115 C# files and 10 XAML files: 37 and 10 in the app, 34 in Core,
 | `EndingTests.cs` | `EndingTests` | Windows or a setup ends the app, with and without something unfinished |
 | `SlowLink.cs` | `SlowLink` | A slow line to the test server, so that a transfer lasts long enough. The installer test uses it too |
 | `EndToEndTests.cs` | `EndToEndTests`, `EditingEndToEndTests` | The real program, worked from outside |
+| `RealEditorChecks.cs` | `RealEditorChecks` | Saving in the real Visual Studio Code. Only built by `scripts/check-editors.ps1` |
 
 ### `scripts` and `installer`
 
@@ -289,6 +290,7 @@ The source has 115 C# files and 10 XAML files: 37 and 10 in the app, 34 in Core,
 | `scripts/certificate.ps1` | Finds or creates the signing certificate |
 | `scripts/installer.ps1` | Builds and signs the installer |
 | `scripts/test-installer.ps1` | Installs, tests, upgrades and removes the app for real |
+| `scripts/check-editors.ps1` | Checks that saving in the real Visual Studio Code reaches the server. Not a part of the standard tests |
 | `scripts/icon.ps1` | Draws the icon |
 | `installer/MacSCP.iss` | The Inno Setup script |
 | `installer/HiddenDesktop.cs` | Starts a program on a desktop nobody sees. Used by the installer test |
@@ -824,6 +826,7 @@ They find their files by their own place, so you can start them from any folder.
 | `certificate.ps1` | | Returns the thumbprint. Creates a certificate if there is none. `-Export FILE` writes the public part |
 | `installer.ps1` | Inno Setup, Windows SDK | Calls the two above. Empties `artifacts/installer` and fills it again. `-Timestamp` contacts a public service |
 | `test-installer.ps1` | The test server, a debug build of the app tests, Inno Setup | Installs and removes the app. Calls `installer.ps1` when the setup file is missing or older than the sources. `-Setup FILE`, `-SkipEndToEnd`, `-Transfer`, `-Falsify`. `MACSCP_TEST_CONTAINER` and `MACSCP_TEST_PORT` name another test server for the upgrade during a transfer |
+| `check-editors.ps1` | The test server, Visual Studio Code | Build in `artifacts/check-editors`. Starts its own Visual Studio Code on a desktop nobody sees, with temporary settings. Notepad is not checked: the one of Windows 11 opens the earlier tabs of the user again, so a script cannot keep apart from them. Exit code 1 or more when the check failed |
 | `icon.ps1` | | Draws the icon into the file named with `-Out`. Only when the icon changes: `scripts/icon.ps1 -Out src/MacSCP.App/MacSCP.ico` |
 
 The order for a release is `test.ps1`, `falsify.py`, `installer.ps1`, `test-installer.ps1`. See [Making a release](#making-a-release).

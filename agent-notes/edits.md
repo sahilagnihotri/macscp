@@ -14,7 +14,6 @@
 - `scripts/check-editors.ps1` starts a Visual Studio Code of its own (temporary settings and extensions, on a desktop nobody sees) and presses Ctrl+S through its debugging port, so no key goes to Windows. Version 1.151.1: two saves, both reached the server, 3 of 3 runs. It writes into the same file and does not replace it. Without Ctrl+S the check fails, as it should.
 - Notepad was NOT checked. Notepad 11.2609.11.0 is one program for all its windows and opens the earlier tabs of the user again, also unsaved ones. A script cannot keep apart from them safely. To check by hand: F4 on a file of the server, save, look at the server.
 - The check is compiled only with EDITOR_CHECK, so the standard tests neither run nor skip it.
-- Four lines about the script for `README.md` and `ARCHITECTURE.md` are not in yet, because the claim on the shared files was held: `python artifacts/own/edits-shared2.py .` in `platform/windows` puts them in.
 
 ## About the tests
 - With longer limits all 8 defects that had only "hung" or were unclear were noticed by a named test.
