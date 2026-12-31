@@ -69,6 +69,7 @@ public sealed partial class PaneModel(Side side) : Observable
     public void Attach(IFileSource? source)
     {
         _loading?.Cancel();
+        (_loading, IsBusy) = (null, false);   // An answer that is already on its way belongs to the old source.
         _back.Clear(); _forward.Clear();
         (Source, _entries, _unsafeNames, _loaded, Error, Selected) = (source, [], 0, false, null, []);
         Title = source?.DisplayName ?? "Not connected";

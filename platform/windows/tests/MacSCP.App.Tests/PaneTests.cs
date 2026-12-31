@@ -171,4 +171,22 @@ public sealed class PaneTests : IDisposable
         Assert.EndsWith("deep", _pane.Path);
         Assert.False(_pane.IsBusy);
     });
+
+    [Fact]
+    public Task An_answer_that_comes_after_the_end_of_the_connection_shows_nothing() => Ui.RunAsync(async () =>
+    {
+        var slow = new Slow(new LocalSource(new OnlyInside(_root), _root));
+        _pane.Attach(slow);
+        var gate = new TaskCompletionSource();
+        slow.Gates.Enqueue(gate);
+        var late = _pane.GoAsync(_root);
+        await Ui.UntilAsync(() => slow.Gates.Count == 0, "the folder to be read");
+        _pane.Attach(null);
+        Assert.False(_pane.IsBusy);
+        gate.SetResult();
+        Assert.False(await late);
+        Assert.Empty(_pane.Rows);
+        Assert.Equal("", _pane.Path);
+        Assert.False(_pane.IsBusy);
+    });
 }
