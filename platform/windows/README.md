@@ -106,8 +106,8 @@ and neither is anything that exists on both sides by then.
 Good to know:
 
 - Names that start with a dot are included, even when the panes hide them.
-- When the server is brought up to date with deleting on, a name Windows cannot hold counts as missing on this PC. It is
-  listed for deletion and ticked.
+- When the server is brought up to date with deleting on, a name Windows cannot hold is listed for deletion but not ticked,
+  because this PC could never have it.
 - A folder that cannot be read is listed and left alone. Unfinished `.macscp-part` files are left out.
 - A server that does not keep the time of an upload makes files look newer there the next time.
 
@@ -144,6 +144,8 @@ Good to know:
 | Ctrl+Shift+D | Disconnect |
 | Ctrl+Q | Go to the transfers. There Del cancels the selected ones, and Tab returns to the files |
 
+F5, F6, F8 and F9 act on the selected rows, or on the row with the cursor when none is selected.
+
 While you type in a text box, these keys belong to the text box.
 
 ## Where things are kept
@@ -161,8 +163,8 @@ sites cannot be changed then.
 
 Two switches:
 
-- `MacSCP.exe --profile FOLDER` keeps sites, settings, known servers and the copies for the editor in that folder, and passwords under a name of
-  their own in Credential Manager. Good for trying things out.
+- `MacSCP.exe --profile FOLDER` keeps sites, settings, known servers and the copies for the editor in that folder, and
+  passwords under a name of their own in Credential Manager. Good for trying things out.
 - `MacSCP.exe --dark` shows the dark colours whatever Windows is set to.
 
 ## Installer

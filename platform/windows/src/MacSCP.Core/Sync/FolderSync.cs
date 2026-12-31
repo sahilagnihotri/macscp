@@ -110,7 +110,8 @@ public static class FolderSync
                 {
                     if (WindowsNames.Problem(b.Name) is { } problem) Tell(problem); else Add(SyncAction.Download, "only on the server", true);
                 }
-                else if (options.Delete) Add(SyncAction.DeleteOnServer, "not on this PC", true);
+                // A name this PC cannot hold is missing here for that reason alone, which says nothing about whether it is still wanted.
+                else if (options.Delete) Add(SyncAction.DeleteOnServer, WindowsNames.Problem(b.Name) is { } why ? "not on this PC: " + why : "not on this PC", WindowsNames.Problem(b.Name) is null);
 
                 void Tell(string reason) => Add(SyncAction.Nothing, reason, false);
                 void Add(SyncAction action, string reason, bool suggested) => result.Add(new(path, action, reason, suggested, a, b, here, there));

@@ -117,6 +117,13 @@ public sealed partial class SftpSession
                 throw MacScpException.Local($"{part} changed while resuming. Stopped.");
         }
 
+        // SFTP v3 cannot open a file inside a folder it holds, so the path is looked at again before each step that gives something away.
+        async Task EnsureFolderAsync()
+        {
+            if (targetFolder is not null && await RealPathAsync(PosixPath.Parent(remote), ct).ConfigureAwait(false) != targetFolder)
+                throw MacScpException.Local($"{remote} is no longer where it was, because a folder on the way was replaced");
+        }
+        await EnsureFolderAsync().ConfigureAwait(false);
         progress?.Invoke(offset, total);
         await PipelineAsync(part, offset, total,
             async (at, buffer, t) =>
@@ -134,7 +141,8 @@ public sealed partial class SftpSession
             },
             (at, buffer) => { progress?.Invoke(at + buffer.Length, total); return ValueTask.CompletedTask; }, ct).ConfigureAwait(false);
 
-        // On the open handle, not by path. The file is private until this point.
+        // On the open handle, not by path. The file is private until this point, and stays so in a folder that is not the one that was meant.
+        await EnsureFolderAsync().ConfigureAwait(false);
         // Some servers refuse this, and SFTP v3 has no dates before 1970 or after 2106. Neither is worth losing the upload.
         var refused = new List<string>();
         if (!await TrySetAsync((_, t) => output.SetAttributesAsync(permissions: mode, cancellationToken: t)).ConfigureAwait(false)) refused.Add("rights");
@@ -145,9 +153,7 @@ public sealed partial class SftpSession
             catch (MacScpException e) when (e.Kind is ErrorKind.PermissionDenied or ErrorKind.Sftp) { return false; }
         }
         await RunAsync(part, (_, t) => output.CloseAsync(t), ct).ConfigureAwait(false);
-        // The upload may have taken hours. If the folder was swapped for a link meanwhile, the old file that is deleted now would be another one.
-        if (targetFolder is not null && await RealPathAsync(PosixPath.Parent(remote), ct).ConfigureAwait(false) != targetFolder)
-            throw MacScpException.Local($"{remote} is no longer where it was, because a folder on the way was replaced");
+        await EnsureFolderAsync().ConfigureAwait(false);   // Or the old file that is deleted now could be another one.
         if (await FindAsync(remote, ct).ConfigureAwait(false) is not null)
         {
             if (!overwrite) throw MacScpException.AlreadyExists(remote);

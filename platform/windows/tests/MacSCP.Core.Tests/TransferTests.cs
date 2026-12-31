@@ -38,6 +38,23 @@ public sealed partial class TransferTests(TestServer server) : IClassFixture<Tes
     }
 
     [Fact]
+    public async Task An_upload_stays_private_when_its_folder_is_swapped_meanwhile()
+    {
+        string r = R(), local = L("late");
+        File.WriteAllBytes(local, TestServer.Bytes(3_000_000));
+        TestServer.Shell($"mkdir -p {r}/real {r}/other && echo mine > {r}/other/f && echo old > {r}/real/f && chmod 644 {r}/real/f");
+        bool swapped = false;
+        var e = await Assert.ThrowsAsync<MacScpException>(() => server.Session.UploadAsync(local, $"{r}/real/f", overwrite: true, targetFolder: $"{r}/real", progress: (done, _) =>
+        {
+            if (done == 0 || swapped) return;
+            swapped = true;
+            TestServer.Shell($"cd {r} && mv real moved && ln -s other real");
+        }));
+        Assert.Contains("was replaced", e.Message);
+        Assert.Equal("mine|old|f 644|f.* 600", TestServer.Shell($"cd {r} && echo \"$(cat other/f)|$(cat moved/f)|$(stat -c '%n %a' moved/f | sed 's|.*/||')|$(stat -c '%n %a' moved/f.* | sed 's|.*/f[^ ]*|f.*|')\""));
+    }
+
+    [Fact]
     public async Task Upload_replaces_nothing_when_its_folder_became_a_link_meanwhile()
     {
         string r = R(), local = L("new");
@@ -47,6 +64,7 @@ public sealed partial class TransferTests(TestServer server) : IClassFixture<Tes
         var e = await Assert.ThrowsAsync<MacScpException>(() => server.Session.UploadAsync(local, $"{r}/link/f", overwrite: true, targetFolder: $"{r}/link"));
         Assert.Contains("was replaced", e.Message);
         Assert.Equal("mine", TestServer.Shell($"cat {r}/other/f"));
+        Assert.Equal("0", TestServer.Shell($"cat {r}/other/f.* | wc -c"));   // Not a byte went there.
         await server.Session.UploadAsync(local, $"{r}/link/f", overwrite: true, targetFolder: $"{r}/other");   // A link the user knew of is fine.
         Assert.Equal("new", TestServer.Shell($"cat {r}/other/f"));
     }

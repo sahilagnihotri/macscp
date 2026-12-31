@@ -120,7 +120,7 @@ public sealed class SyncTests(TestServer server) : IClassFixture<TestServer>
             var told = items.Where(i => i.Action == SyncAction.Nothing).Select(i => i.Path).ToList();
             Assert.Superset(new HashSet<string> { "", "junction", "kind", "link", "other" }, told.ToHashSet());
             Assert.Contains(told, p => p.Equals("clash", StringComparison.OrdinalIgnoreCase));
-            if (direction == SyncDirection.ToServer) Assert.Equal(["a:b DeleteOnServer"], Short(items.Where(i => i.Action != SyncAction.Nothing)));
+            if (direction == SyncDirection.ToServer) Assert.Equal(["a:b DeleteOnServer no"], Short(items.Where(i => i.Action != SyncAction.Nothing)));
             else { Assert.Contains("a:b", told); Assert.DoesNotContain(items, i => i.Action != SyncAction.Nothing); }
         }
     }

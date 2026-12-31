@@ -654,4 +654,95 @@ public sealed class QueueTests(TestServer server) : IClassFixture<TestServer>
         await Settle(q);
         Assert.Equal(2, resolver.Asked.Count);
     }
+
+    [Theory]
+    [InlineData(TransferDirection.Upload)]
+    [InlineData(TransferDirection.Download)]
+    public async Task Two_copies_of_one_long_name_do_not_share_a_part_file(TransferDirection direction)
+    {
+        // Names this long are cut to make room for the ending of the part file, and " (2)" and " (3)" go with it.
+        bool up = direction == TransferDirection.Upload;
+        string name = new string('n', 240) + ".bin", local = L("long"), remote = R("long");
+        foreach (var d in new[] { "src", "dst" }) Directory.CreateDirectory(Path.Combine(local, d));
+        TestServer.Shell($"mkdir -p {remote}/src {remote}/dst");
+        var data = TestServer.Bytes(30_000_000);
+        File.WriteAllBytes(Path.Combine(local, "src", name), data); File.WriteAllText(L("tick"), "t");
+        if (up) TestServer.Shell($"printf old > {remote}/dst/{name}");
+        else { await server.Session.UploadAsync(Path.Combine(local, "src", name), $"{remote}/src/{name}", partId: "0123456789ab"); File.WriteAllText(Path.Combine(local, "dst", name), "old"); }
+        await using var q = Queue(policy: ConflictPolicy.KeepBoth);
+        var request = up ? Up(Path.Combine(local, "src", name), $"{remote}/dst/{name}") : Down($"{remote}/src/{name}", Path.Combine(local, "dst", name));
+        Guid first = default; int woke = 0;
+        // The end of another job wakes the second worker while the first copy runs.
+        q.Changed += (_, j) => { if (j.Id == first && j.DestinationName is not null && Interlocked.Exchange(ref woke, 1) == 0) ThreadPool.QueueUserWorkItem(_ => q.Enqueue(Up(L("tick"), R("tick")))); };
+        first = q.Enqueue(request)[0];
+        q.Enqueue(request);
+        await Settle(q);
+        Assert.All(q.Snapshot(), j => Assert.True(j.State == TransferState.Done, $"{j.State} {j.Reason}"));
+        var copies = q.Snapshot().Where(j => j.DestinationName is not null).Select(j => j.DestinationName!).ToList();
+        Assert.Equal(2, copies.Distinct().Count());
+        foreach (var c in copies)
+            Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(data)), up ? TestServer.Shell($"sha256sum '{remote}/dst/{c}'").Split(' ')[0] : Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(Path.Combine(local, "dst", c)))));
+    }
+
+    [Fact]
+    public async Task A_second_login_refused_late_does_not_fail_a_small_file()
+    {
+        int calls = 0;
+        // The first session is closed again by the time the server says no to the second.
+        await using var q = Queue(connect: async ct =>
+        {
+            if (Interlocked.Increment(ref calls) != 2) return await server.ConnectAsync();
+            await Task.Delay(1000, ct);
+            throw new MacScpException(ErrorKind.AuthenticationFailed, "one is enough");
+        });
+        File.WriteAllText(L("a"), "a"); File.WriteAllText(L("b"), "b");
+        q.Enqueue(Up(L("a"), R("a")), Up(L("b"), R("b")));
+        await Settle(q);
+        Assert.All(q.Snapshot(), j => Assert.True(j.State == TransferState.Done, $"{j.State} {j.Reason}"));
+    }
+
+    [Fact]
+    public async Task Refused_connections_are_not_repeated_for_each_waiting_job()
+    {
+        int calls = 0;
+        await using var q = Queue(connect: _ => Interlocked.Increment(ref calls) == 1 ? server.ConnectAsync() : throw new MacScpException(ErrorKind.ConnectionFailed, "refused"));
+        File.WriteAllBytes(L("big"), TestServer.Bytes(40_000_000)); File.WriteAllText(L("s"), "s");
+        q.Enqueue([Up(L("big"), R("big")), .. Enumerable.Range(0, 60).Select(i => Up(L("s"), R("s" + i)))]);
+        await Settle(q);
+        Assert.All(q.Snapshot(), j => Assert.True(j.State == TransferState.Done, $"{j.State} {j.Reason}"));
+        Assert.InRange(calls, 1, 6);
+    }
+
+    [Fact]
+    public async Task Both_workers_are_back_after_an_outage()
+    {
+        bool up = false; int most = 0;
+        File.WriteAllBytes(L("w"), TestServer.Bytes(10_000_000));
+        await using var q = Queue(connect: async ct => { await Task.Delay(50, ct); return up ? await server.ConnectAsync() : throw new MacScpException(ErrorKind.ConnectionFailed, "away"); });
+        q.Changed += (_, _) => most = Math.Max(most, q.Snapshot().Count(j => j.State == TransferState.Running));
+        q.Enqueue(Enumerable.Range(0, 6).Select(i => Up(L("w"), R("w" + i))));
+        await Settle(q);
+        Assert.DoesNotContain(q.Snapshot(), j => j.State == TransferState.Done);
+        (up, most) = (true, 0);
+        foreach (var j in q.Snapshot()) { q.Resume(j.Id); q.Retry(j.Id); }
+        await Settle(q);
+        Assert.All(q.Snapshot(), j => Assert.Equal(TransferState.Done, j.State));
+        Assert.Equal(2, most);
+    }
+
+    [Fact]
+    public async Task Cancel_for_all_holds_for_a_folder_that_is_being_read()
+    {
+        const int n = 1500;
+        File.WriteAllText(L("c"), "new"); Remote("c", "old");
+        for (int i = 0; i < n; i++) { Directory.CreateDirectory(Path.Combine(L("t"), $"{i}")); File.WriteAllText(Path.Combine(L("t"), $"{i}", "f"), "x"); }
+        bool answered = false;
+        await using var q = Queue(new Resolver(async (_, _) => { await Task.Delay(300); return new(ConflictAction.Cancel, true); }));
+        var late = new ConcurrentQueue<string>();
+        q.Changed += (c, j) => { if (c == TransferChange.Changed && j.State == TransferState.Cancelled) answered = true; if (answered && c == TransferChange.Added && j.State == TransferState.Queued) late.Enqueue(j.Name); };
+        q.Enqueue([Up(L("c"), R("c")), .. Enumerable.Range(0, n).Select(i => Up(Path.Combine(L("t"), $"{i}"), R("d" + i), true))]);
+        await Settle(q);
+        Assert.True(answered);
+        Assert.Empty(late);
+    }
 }

@@ -89,11 +89,11 @@ internal static class TransferRunner
         }
 
         // The name of the part file says which source it came from: server, path, size and time. So another file, or a
-        // changed one, never continues it. SFTP times are whole seconds: a change on the server within the same
+        // changed one, never continues it. And where it goes, because long names are cut and two copies of one file would share it. SFTP times are whole seconds: a change on the server within the same
         // second that keeps the size goes unnoticed. DEFER(M2-resume-integrity)
         var server = session.Settings;
         var id = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
-            string.Join('\0', server.Username, server.Host, server.Port, job.Request.Direction, from, src.Size, src.Modified.UtcTicks))))[..PartIdLength];
+            string.Join('\0', server.Username, server.Host, server.Port, job.Request.Direction, from, to, src.Size, src.Modified.UtcTicks))))[..PartIdLength];
         bool resume = await target.FindAsync(SftpSession.PartPath(to, id), ct).ConfigureAwait(false) is { Kind: FileKind.File };
 
         hooks.SetTotal(src.Size);

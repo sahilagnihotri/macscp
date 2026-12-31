@@ -208,7 +208,7 @@ public sealed partial class MainTests
     [Fact]
     public Task Nothing_is_written_into_a_folder_that_was_swapped_for_a_link() => WithAsync(async (m, _) =>
     {
-        TestServer.Shell($"cd {m.Remote.Path}; mkdir work victim; printf one > work/a.conf; printf precious > victim/a.conf");
+        TestServer.Shell($"cd {m.Remote.Path}; mkdir work victim work/sub victim/sub; printf one > work/a.conf; printf precious > victim/a.conf");
         File.WriteAllText(Path.Combine(m.Local.Path, "up"), "1"); File.WriteAllText(Path.Combine(m.Local.Path, "synced"), "1");
         var top = m.Remote.Path;
         await m.Local.RefreshAsync(); await m.Remote.GoAsync(top + "/work");
@@ -221,10 +221,12 @@ public sealed partial class MainTests
         Assert.Contains("replaced", e.State);
         m.Transfer(m.Local, [Row(m.Local, "up")]);
         m.Upload([Path.Combine(m.Local.Path, "up")]);
+        m.Transfer(m.Local, [Row(m.Local, "up")], folder: top + "/work/sub");
+        m.Upload([Path.Combine(m.Local.Path, "up")], top + "/work/sub");
         Assert.True(await s.RunAsync());
-        await Ui.UntilAsync(() => m.Transfers.Rows.Count == 6 && m.Transfers.Rows.All(r => !r.Job.State.IsActive()), "all six to end");
-        Assert.Equal(5, m.Transfers.Rows.Count(r => r.Job.State == TransferState.Failed && r.State.Contains("replaced")));
-        Assert.Equal("a.conf precious", TestServer.Shell($"cd {top}/victim; echo $(ls) $(cat a.conf)"));
+        await Ui.UntilAsync(() => m.Transfers.Rows.Count == 8 && m.Transfers.Rows.All(r => !r.Job.State.IsActive()), "all to end");
+        Assert.Equal(7, m.Transfers.Rows.Count(r => r.Job.State == TransferState.Failed && r.State.Contains("replaced")));
+        Assert.Equal("a.conf sub precious", TestServer.Shell($"cd {top}/victim; echo $(ls) $(ls -A sub) $(cat a.conf)"));
     });
 
     [Fact]

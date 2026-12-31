@@ -197,7 +197,7 @@ public sealed class MainModel : Observable
         var to = Other(from);
         rows = [.. rows.Where(r => !r.IsParent)];
         if (rows.Count == 0 || !from.IsInFolder || !to.IsInFolder || Transfers.Queue is not { } queue) return false;
-        var listedTo = folder is null ? to.ListedFolder : null;   // Another folder may be a link, and that is fine.
+        var listedTo = Listed(to, folder);
         folder ??= to.Path;
         // A question may follow, and a folder that is still loading can show up behind it. So everything is read now.
         var (source, target, here, listed) = (from.Source!, to.Source!, from.Path, from.ListedFolder);
@@ -219,10 +219,16 @@ public sealed class MainModel : Observable
     }
 
     /// <summary>Files dropped from Explorer.</summary>
+    // Where a folder really was when the list was read. A link in the list may lead anywhere, and the user sees that it is one.
+    private static string? Listed(PaneModel to, string? folder) =>
+        folder is null ? to.ListedFolder
+        : to.ListedFolder is { } listed && to.Rows.FirstOrDefault(r => !r.IsParent && !r.IsLink && to.Source!.Join(to.Path, r.Name) == folder) is { } row ? to.Source!.Join(listed, row.Name) : null;
+
     public bool Upload(IEnumerable<string> paths, string? folder = null)
     {
         if (Transfers.Queue is not { } queue || !Remote.IsInFolder) return false;
-        var requests = paths.Select(p => new TransferRequest(TransferDirection.Upload, p, PosixPath.Join(folder ?? Remote.Path, Local.Source!.LastComponent(p)), System.IO.Directory.Exists(p), TargetFolder: folder is null ? Remote.ListedFolder : null))
+        var listedTo = Listed(Remote, folder);
+        var requests = paths.Select(p => new TransferRequest(TransferDirection.Upload, p, PosixPath.Join(folder ?? Remote.Path, Local.Source!.LastComponent(p)), System.IO.Directory.Exists(p), TargetFolder: listedTo))
                             .Where(r => PosixPath.IsSafeName(PosixPath.LastComponent(r.RemotePath)) && !r.RemotePath.EndsWith(":\\")).ToList();
         return requests.Count > 0 && queue.Enqueue(requests).Count > 0;
     }

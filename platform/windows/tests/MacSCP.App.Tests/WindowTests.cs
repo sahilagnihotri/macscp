@@ -249,6 +249,17 @@ public sealed class WindowTests : IDisposable
     });
 
     [Fact]
+    public Task A_screen_reader_hears_why_a_name_is_refused() => WithAsync(async (w, _, _) =>
+    {
+        var asked = w.Dispatcher.InvokeAsync(() => new Dialogs(w).AskText("Rename", "New name", "a", "Rename", n => n == "a?" ? "a question mark is not allowed" : null));
+        await Ui.UntilAsync(() => w.OwnedWindows.Count == 1 && w.OwnedWindows[0]!.IsLoaded, "the question");
+        var ask = w.OwnedWindows[0]!;
+        try { Assert.Equal("A question mark is not allowed.", await HeardAsync(ask, () => { All<TextBox>(ask).Single().Text = "a?"; return Task.CompletedTask; })); }
+        finally { ask.Close(); }
+        Assert.Null(await asked);
+    });
+
+    [Fact]
     public Task Buttons_are_on_only_when_they_can_do_something() => WithAsync((w, list, pane) =>
     {
         Button Find(string id) => All<Button>(w).Single(b => AutomationProperties.GetAutomationId(b) == id);

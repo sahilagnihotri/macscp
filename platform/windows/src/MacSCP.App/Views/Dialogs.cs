@@ -95,7 +95,9 @@ public sealed class Dialogs(Window owner, Action? come = null) : IDialogs
         void Check()
         {
             var p = input.Text.Length == 0 ? "" : problem(input.Text);
+            var before = why.Text;
             why.Text = string.IsNullOrEmpty(p) ? "" : char.ToUpper(p[0]) + p[1..] + ".";
+            if (why.Text != before) why.Announce();
             yes.IsEnabled = p is null;
         }
         input.TextChanged += (_, _) => Check();
