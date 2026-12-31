@@ -388,6 +388,28 @@ public sealed class MainTests(TestServer server) : IClassFixture<TestServer>
         }, s => s with { Port = proxy.Port });
     }
 
+    [Fact]
+    public Task Leaving_with_a_paused_transfer_asks_first_but_not_with_a_failed_one() => WithAsync(async (m, _) =>
+    {
+        _dialogs.OnConfirm = _ => false;
+        var file = Path.Combine(m.Local.Path, "gone");
+        File.WriteAllText(file, "");
+        await m.Local.RefreshAsync();
+        File.Delete(file);
+        m.Transfer(m.Local, [Row(m.Local, "gone")]);
+        await IdleAsync(m);
+        Assert.Equal(TransferState.Failed, m.Transfers.Rows[0].Job.State);
+        Assert.True(m.ConfirmLeaving("Quit"));
+        using (var big = File.Create(Path.Combine(m.Local.Path, "big"))) big.SetLength(200_000_000);
+        await m.Local.RefreshAsync();
+        m.Transfer(m.Local, [Row(m.Local, "big")]);
+        await Ui.UntilAsync(() => m.Transfers.Rows.Count == 2, "the second transfer");
+        m.Transfers.Pause([m.Transfers.Rows[1]]);
+        await Ui.UntilAsync(() => m.Transfers.Rows[1].Job.State == TransferState.Paused, "the pause");
+        Assert.False(m.ConfirmLeaving("Quit"));
+        Assert.StartsWith("Transfers are not finished|", Assert.Single(_dialogs.Said));
+    });
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

@@ -153,7 +153,7 @@ public sealed class MainModel : Observable
 
     /// <summary>False when the user would rather let the transfers finish.</summary>
     public bool ConfirmLeaving(string action) =>
-        Transfers.Queue is null or { IsIdle: true } || _dialogs.Confirm("Transfers are still running", "They stop now. What has arrived so far is kept, and starting the same transfer again continues from there.", action, danger: true);
+        Transfers.Queue?.Snapshot().Any(j => j.State.IsActive() || j.State == TransferState.Paused) != true || _dialogs.Confirm("Transfers are not finished", "They stop now. What has arrived so far is kept, and starting the same transfer again continues from there.", action, danger: true);
 
     public async Task DisconnectAsync()
     {
