@@ -357,7 +357,7 @@ scripts/build.sh             # debug build
 scripts/test.sh              # all tests, starts the test server when it is down
 ```
 
-`scripts/build.sh` alone fails on a fresh clone, because it does not call `build-deps.sh`. The two test scripts do.
+The other scripts call `build-deps.sh` themselves, so you can also start with `scripts/build.sh`.
 
 ### Package.swift
 
@@ -422,7 +422,7 @@ Git ignores `Vendor/prefix`, `Vendor/prefix-*` and `Vendor/build`. The archives 
 | Script | Needs | Does, in this order | Leaves |
 |---|---|---|---|
 | `scripts/deps/build-deps.sh` | `Vendor/archives`, CMake, Perl | See above | `Vendor/prefix*`, `Vendor/build`, headers in `Sources/CSSH/include` |
-| `scripts/build.sh` | `Vendor/prefix` | `swift build --disable-sandbox` with your arguments, such as `-c release` | `.build` |
+| `scripts/build.sh` | `Vendor/archives`, CMake, Perl | `build-deps.sh`, then `swift build --disable-sandbox` with your arguments, such as `-c release` | `.build` |
 | `scripts/test.sh` | Docker | 1. `build-deps.sh` 2. starts the test server when it is down 3. debug tests 4. release tests 5. `test-x86.sh`. Stops at the first failure | `.build`, the running test server |
 | `scripts/test-x86.sh` | The test server running, Rosetta, Xcode | 1. checks for Rosetta 2. `build-deps.sh` 3. builds the tests for x86_64 4. checks that each bundle is x86_64 and runs it | `.build` |
 | `../../shared/test-server/sftp-server.sh` | Docker | Starts and stops the test server, see [docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md) | Image, container, keys |
@@ -521,6 +521,7 @@ synchronising. The Windows version is the model for these.
 |---|---|
 | Not run on a Mac | W1-mac-verify |
 | Faults fixed on Windows only | W-mac-apply-all, W-mac-parity, W-mac-part-mode, W-mac-review, W-mac-final-review |
+| Host keys, see below | W-mac-known-hosts |
 | Limits of the SFTP protocol | M1-rmrf-race, M1-part-race, M2-integrity, W-target-swap |
 | Origin of the libraries | S1 (M0.3-provenance), S2 (M0.3-gpg), S3 |
 | Without a test | M1-cov-rest, M2-cov-rest |

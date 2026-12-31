@@ -232,7 +232,7 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 | `Ui.cs` | `Ui`, `FakeDialogs`, `OnlyInside` | A UI thread for tests, dialogs that answer by themselves, and a remover that works only in the test folder |
 | `OwnDesktop.cs` | `OwnDesktop` | Runs these tests on a desktop nobody sees |
 | `MainTests.cs` | `MainTestBase`, `MainTests` | `MainModel` with the test server |
-| `EditSyncTests.cs` | `EditSyncTests` | Editing, comparing and synchronising on the models |
+| `EditSyncTests.cs` | `EditTestBase`, `EditSyncTests`, `OfflineEditTests` | Editing, comparing and synchronising on the models. The slow test without a connection has its own class, so that it runs beside the others |
 | `PaneTests.cs` | `PaneTests` | One file list without a window |
 | `LoginTests.cs` | `LoginTests` | `LoginModel` |
 | `ShellTests.cs` | `ShellTests` | Recycle Bin, remembered settings, number formats |
@@ -755,7 +755,7 @@ They find their files by their own place, so you can start them from any folder.
 | `publish.ps1` | The lock files | Deletes the last published folder, publishes, and returns the new folder. `-NoReadyToRun` to compare |
 | `certificate.ps1` | | Returns the thumbprint. Creates a certificate if there is none. `-Export FILE` writes the public part |
 | `installer.ps1` | Inno Setup, Windows SDK | Calls the two above. Empties `artifacts/installer` and fills it again. `-Timestamp` contacts a public service |
-| `test-installer.ps1` | The test server, a debug build of the app tests, Inno Setup | Installs and removes the app. Calls `installer.ps1` when there is no setup file. It does not notice that one is old. `-Setup FILE`, `-SkipEndToEnd`, `-Falsify` |
+| `test-installer.ps1` | The test server, a debug build of the app tests, Inno Setup | Installs and removes the app. Calls `installer.ps1` when the setup file is missing or older than the sources. `-Setup FILE`, `-SkipEndToEnd`, `-Falsify` |
 | `icon.ps1` | | Draws the icon into the file named with `-Out`. Only when the icon changes: `scripts/icon.ps1 -Out src/MacSCP.App/MacSCP.ico` |
 
 The order for a release is `test.ps1`, `falsify.py`, `installer.ps1`, `test-installer.ps1`. See [Making a release](#making-a-release).
@@ -804,7 +804,7 @@ Without `-Timestamp` the signatures end with the certificate. With it they stay 
 
 It is `<Version>` in `Directory.Build.props`. The program, the name of the setup file, the list of installed apps and the upgrade all take it from there. To raise it, change that one line.
 
-Use three numbers, such as `0.2.0`. `installer.ps1` refuses a text such as `0.2.0-beta`, and `test-installer.ps1` compares three numbers.
+Use three numbers, such as `0.2.0`. `installer.ps1` refuses anything else, such as `0.2` or `0.2.0-beta`.
 
 `app.manifest` has a version of its own, `0.1.0.0`. No script reads or changes it.
 

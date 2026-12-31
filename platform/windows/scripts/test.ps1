@@ -5,7 +5,7 @@
 .EXAMPLE
   scripts/test.ps1                        debug build, all tests
   scripts/test.ps1 -Release               optimised build (native calls can behave differently there)
-  scripts/test.ps1 -Coverage              also writes artifacts/coverage.xml
+  scripts/test.ps1 -Coverage              also writes artifacts/coverage-<test program>.xml
   scripts/test.ps1 -Filter "*Transfer*"   only classes that match
 #>
 param([switch]$Release, [switch]$Coverage, [string]$Filter)
@@ -26,7 +26,7 @@ if (-not $up) {
 dotnet build (Join-Path $root 'MacSCP.slnx') -c $configuration -v quiet -nologo
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-# Side by side: the end to end test mostly waits (2 s for each action, see OwnDesktop.cs), so it does not slow the others down.
+# Side by side: the end to end test mostly waits (about 2 s for each action), so it does not slow the others down.
 $results = Get-ChildItem (Join-Path $root 'tests') -Directory | ForEach-Object -Parallel {
     $exe = Get-ChildItem (Join-Path $_ "bin/$using:configuration") -Recurse -Filter "$($_.Name).exe" | Select-Object -First 1
     # A skipped test counts as a failure: it would otherwise look like a pass.

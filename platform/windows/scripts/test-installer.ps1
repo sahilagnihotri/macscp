@@ -4,7 +4,7 @@
   Installs MacSCP for real into a new temporary folder, tests it there, upgrades it, removes it, and checks each step.
   Stops before it touches anything when MacSCP is already installed. All windows open on a desktop that nobody sees.
 .EXAMPLE
-  scripts/test-installer.ps1                    tests artifacts/installer, builds it first when it is missing
+  scripts/test-installer.ps1                    tests artifacts/installer, builds it first when it is missing or older than the sources
   scripts/test-installer.ps1 -Falsify           builds broken installers and checks that this test refuses each of them
   scripts/test-installer.ps1 -Setup FILE        tests another installer. Its MacSCP.cer must lie next to it
   scripts/test-installer.ps1 -SkipEndToEnd      without the two end to end tests (90 s, needs the disposable SFTP container)
@@ -18,8 +18,8 @@ if (-not $appId) { throw 'No AppId in installer/MacSCP.iss.' }
 $entry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\${appId}_is1"
 $startMenu = Join-Path ([Environment]::GetFolderPath('Programs')) 'MacSCP.lnk'
 $desktopIcon = Join-Path ([Environment]::GetFolderPath('Desktop')) 'MacSCP.lnk'
-$iscc = Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 7\ISCC.exe'
-if (-not (Test-Path $iscc)) { $iscc = Join-Path $env:ProgramFiles 'Inno Setup 7\ISCC.exe' }
+$iscc = @("$env:LOCALAPPDATA\Programs", $env:ProgramFiles, ${env:ProgramFiles(x86)}) |
+    ForEach-Object { Join-Path $_ 'Inno Setup 7\ISCC.exe' } | Where-Object { Test-Path $_ } | Select-Object -First 1
 $ours = 'MacSCP.exe', 'MacSCP.dll', 'MacSCP.Core.dll'
 
 function Assert($condition, [string]$what) {
@@ -96,7 +96,9 @@ if ($Falsify) {
 
 if (-not $Setup) {
     $folder = Join-Path $root 'artifacts/installer'
-    if (-not (Get-ChildItem $folder -Filter 'MacSCP-*-setup.exe' -ErrorAction Ignore)) { & (Join-Path $PSScriptRoot 'installer.ps1') }
+    $built = Get-ChildItem $folder -Filter 'MacSCP-*-setup.exe' -ErrorAction Ignore | Select-Object -First 1
+    $newest = (git -C $root ls-files src installer Directory.Build.props | ForEach-Object { Get-Item (Join-Path $root $_) } | Measure-Object LastWriteTimeUtc -Maximum).Maximum
+    if (-not $built -or $built.LastWriteTimeUtc -lt $newest) { & (Join-Path $PSScriptRoot 'installer.ps1') }
     $Setup = (Get-ChildItem $folder -Filter 'MacSCP-*-setup.exe' | Select-Object -First 1).FullName
     foreach ($line in Get-Content "$folder/SHA256SUMS.txt") {
         $sum, $name = $line -split '  ', 2

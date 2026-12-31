@@ -76,7 +76,7 @@ public sealed record TransferJob(Guid Id, TransferRequest Request)
 
 public sealed record ConflictInfo(string Name, TransferDirection Direction, long SourceSize, DateTimeOffset SourceModified, long DestinationSize, DateTimeOffset DestinationModified);
 public enum ConflictAction { Overwrite, Skip, KeepBoth, Cancel }
-/// <param name="ApplyToAll">Use the same action for every later clash in this queue.</param>
+/// <param name="ApplyToAll">Use the same action for every later clash among the files that were queued together with this one.</param>
 public sealed record ConflictDecision(ConflictAction Action, bool ApplyToAll = false);
 public enum ConflictPolicy { Ask, Overwrite, Skip, KeepBoth }
 

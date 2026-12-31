@@ -23,7 +23,7 @@ if (-not $signtool) { throw 'signtool.exe is missing. Install the Windows SDK wi
 $payload = & (Join-Path $PSScriptRoot 'publish.ps1')
 # From the one place that has it, Directory.Build.props.
 $version = dotnet msbuild (Join-Path $root 'src/MacSCP.App/MacSCP.App.csproj') -getProperty:Version
-if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+(\.\d+){1,3}$') { throw "No usable version: $version" }
+if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') { throw "No usable version: $version" }
 
 # Results of an earlier run must not pass for those of this one.
 New-Item -ItemType Directory -Force $out | Out-Null
