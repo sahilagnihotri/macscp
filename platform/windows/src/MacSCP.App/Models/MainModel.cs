@@ -258,19 +258,18 @@ public sealed class MainModel : Observable
     {
         rows = [.. rows.Where(r => !r.IsParent)];
         if (rows.Count == 0 || !pane.IsInFolder) return;
-        var (source, path) = (pane.Source!, pane.Path);
+        var (source, path, folder) = (pane.Source!, pane.Path, pane.RealPath);
         bool folders = rows.Any(r => r.Entry.IsDirectory);
-        var folder = await PinAsync(source, path);
         var text = (folders ? "Folders are deleted with everything in them. " : "") + (pane.Side == Side.Local ? "Files go to the Recycle Bin." : "The server has no recycle bin, so this cannot be undone.");
         // While a folder is emptied, someone who can write next to it could swap it for a link. DEFER(M1-rmrf-race)
-        if (folders && source is RemoteSource && await IsSharedAsync(source, path))
+        if (folders && source is RemoteSource && await IsSharedAsync(source, folder))
             text += "\n\nOther users of the server can write to this folder. If one of them replaces files while the delete runs, it can reach files elsewhere.";
         if (!_dialogs.Confirm(Ask("Delete", rows), text, "Delete", danger: true)) return;
 
         var failed = new List<string>();
         foreach (var row in rows)
         {
-            var target = source.Join(path, row.Name);
+            var target = source.Join(folder, row.Name);
             try { await EnsureSameAsync(source, path, folder); await (row.Entry.IsDirectory ? source.RemoveRecursiveAsync(target) : source.RemoveFileAsync(target)); }
             catch (MacScpException e)
             {
@@ -282,16 +281,10 @@ public sealed class MainModel : Observable
         if (pane.Path == path && !IsLost) await pane.RefreshAsync();
     }
 
-    /// <summary>Where a folder on the server really is before a question, so that a folder swapped for a link meanwhile is noticed.</summary>
-    private static async Task<string?> PinAsync(IFileSource source, string path)
+    /// <summary>Notices a folder on the server that was swapped for a link since it was listed.</summary>
+    private static async Task EnsureSameAsync(IFileSource source, string path, string folder)
     {
-        try { return source is RemoteSource ? await source.RealFolderAsync(path) : null; }
-        catch (MacScpException) { return ""; }   // Matches nothing, so nothing is changed.
-    }
-
-    private static async Task EnsureSameAsync(IFileSource source, string path, string? folder)
-    {
-        if (folder is not null && await source.RealFolderAsync(path) != folder) throw MacScpException.Local("The folder is no longer the one the list shows. Refresh and look again.");
+        if (source is RemoteSource && await source.RealFolderAsync(path) != folder) throw MacScpException.Local("The folder is no longer the one the list shows. Refresh and look again.");
     }
 
     private static async Task<bool> IsSharedAsync(IFileSource source, string path)
@@ -304,7 +297,7 @@ public sealed class MainModel : Observable
     {
         rows = [.. rows.Where(r => !r.IsParent)];
         if (rows.Count == 0 || !pane.IsInFolder) return;
-        var (source, path) = (pane.Source!, pane.Path);
+        var (source, path, folder) = (pane.Source!, pane.Path, pane.RealPath);
         var first = rows[0].Entry;
         string? link = null;
         if (rows.Count == 1 && first.Kind == FileKind.Symlink)
@@ -312,14 +305,13 @@ public sealed class MainModel : Observable
         // Changing the rights of a link would change the file it points at, so links are left out.
         var targets = pane.Side == Side.Remote ? rows.Where(x => !x.IsLink).ToList() : [];
         var kinds = first.Kind switch { FileKind.Directory => "Folder", FileKind.Symlink => "Link", FileKind.File => "File", _ => "Special file" };
-        var folder = await PinAsync(source, path);
         var answer = _dialogs.Properties(rows.Count == 1
             ? new(first.Name, pane.PathText, kinds, first.Kind == FileKind.File ? $"{Format.Size(first.Size)} ({first.Size:N0} bytes)" : "", Format.Time(first.Modified), link, targets.Count > 0 ? first.Permissions : null)
             : new($"{rows.Count:N0} items", pane.PathText, "", Format.Size(rows.Sum(x => x.Entry.Size)), "", null, targets.Count > 0 ? targets[0].Entry.Permissions : null));
         if (answer is not { } mode || source is not RemoteSource remote) return;
         foreach (var t in targets)
         {
-            var target = source.Join(path, t.Name);
+            var target = source.Join(folder, t.Name);
             if (!await RunAsync(pane, $"Cannot change the rights of \"{t.Name}\"", async () =>
             {
                 // SFTP v3 changes what a link points at, and it may have become one since the list was read.

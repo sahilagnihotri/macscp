@@ -137,14 +137,14 @@ public partial class PaneView : UserControl
 
     private async void OnPathKey(object s, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape) { ShowPath(); FocusList(); e.Handled = true; }
+        if (e.Key == Key.Escape) { FocusList(); e.Handled = true; }
         if (e.Key != Key.Enter) return;
         e.Handled = true;
-        if (await _pane.GoToTypedAsync(PathBox.Text)) { ShowPath(); FocusList(); }
+        if (await _pane.GoToTypedAsync(PathBox.Text)) FocusList();
     }
 
-    private void OnPathLeft(object s, KeyboardFocusChangedEventArgs e) => ShowPath();
-    private void ShowPath() => PathBox.GetBindingExpression(TextBox.TextProperty)?.UpdateTarget();
+    /// <summary>What was typed and not opened is not where the pane is.</summary>
+    private void OnPathLeft(object s, KeyboardFocusChangedEventArgs e) => PathBox.GetBindingExpression(TextBox.TextProperty)?.UpdateTarget();
 
     // The name takes the room the other columns leave.
     private void OnListSize(object s, SizeChangedEventArgs e)
@@ -197,7 +197,10 @@ public partial class PaneView : UserControl
     }
 
     private bool Accepts(DragEventArgs e) =>
-        _pane.IsInFolder && (e.Data.GetData(Dragged) is PaneModel from ? from == _main.Other(_pane) : _pane.Side == Side.Remote && e.Data.GetDataPresent(DataFormats.FileDrop));
+        _pane.IsInFolder && (IsNeighbour(e, out _) || _pane.Side == Side.Remote && e.Data.GetDataPresent(DataFormats.FileDrop));
+
+    /// <summary>From the other pane of this window. Files from the PC side of another window come in as files from Explorer do.</summary>
+    private bool IsNeighbour(DragEventArgs e, out PaneModel from) => (from = (e.Data.GetData(Dragged) as PaneModel)!) is not null && from == _main.Other(_pane);
 
     private void OnDragOver(object s, DragEventArgs e)
     {
@@ -228,7 +231,7 @@ public partial class PaneView : UserControl
         var folder = _dropRow?.Content is Row r ? r.IsParent ? _pane.Source!.Parent(_pane.Path) : _pane.Source!.Join(_pane.Path, r.Name) : null;
         MarkDrop(null);
         if (!Accepts(e)) return;
-        if (e.Data.GetData(Dragged) is PaneModel from) _main.Transfer(from, from.Selected, folder);
+        if (IsNeighbour(e, out var from)) _main.Transfer(from, from.Selected, folder);
         else if (e.Data.GetData(DataFormats.FileDrop) is string[] paths) _main.Upload(paths, folder);
     }
 }

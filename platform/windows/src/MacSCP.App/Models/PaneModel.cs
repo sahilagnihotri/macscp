@@ -36,6 +36,8 @@ public sealed partial class PaneModel(Side side) : Observable
     public string Title { get; private set => Set(ref field, value); } = side == Side.Local ? "This PC" : "Not connected";
     public string Path { get; private set { if (Set(ref field, value)) Raise(nameof(PathText)); } } = "";
     /// <summary>The path as shown and typed. The list of drives has no path of its own.</summary>
+    /// <summary>Where the rows were read, without links on the way. The same as Path on this PC.</summary>
+    public string RealPath { get; private set; } = "";
     public string PathText => Side == Side.Local && _loaded && Path == LocalSource.Drives ? "Drives" : Path;
     public IReadOnlyList<Row> Rows { get; private set => Set(ref field, value); } = [];
     public string? Error { get; set => Set(ref field, value); }
@@ -150,7 +152,9 @@ public sealed partial class PaneModel(Side side) : Observable
         IsBusy = true;
         try
         {
-            var (entries, hidden) = await source.ListCountingAsync(path, mine.Token);
+            // On a server the list is read from where the folder really is, and commands work there too, so a link put in its place later is not followed.
+            var real = source is RemoteSource ? await source.RealFolderAsync(path, mine.Token) : path;
+            var (entries, hidden) = await source.ListCountingAsync(real, mine.Token);
             if (_loading != mine) return false;   // The user went somewhere else meanwhile.
             if (remember && _loaded && path != Path)
             {
@@ -159,7 +163,7 @@ public sealed partial class PaneModel(Side side) : Observable
             }
             bool drives = !_loaded;
             (_entries, _unsafeNames, _loaded, Error) = (entries, hidden, true, null);
-            Path = path;
+            (Path, RealPath) = (path, real);
             if (drives) Raise(nameof(PathText));
             var names = select ?? [.. Selected.Select(r => r.Name)];
             Selected = [];

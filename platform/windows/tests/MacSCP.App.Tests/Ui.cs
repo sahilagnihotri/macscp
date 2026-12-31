@@ -16,8 +16,9 @@ internal static class Ui
         var ready = new TaskCompletionSource<Dispatcher>();
         var t = new System.Threading.Thread(() =>
         {
-            var app = new App { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+            var app = new App { OnlyResources = true };
             app.InitializeComponent();
+            app.ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown;   // After App.xaml, which sets another.
             ready.SetResult(Dispatcher.CurrentDispatcher);
             Dispatcher.Run();
         }) { IsBackground = true };

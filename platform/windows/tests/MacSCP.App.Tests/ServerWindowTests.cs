@@ -1,0 +1,113 @@
+using System.Reflection;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using MacSCP.App.Models;
+using MacSCP.App.Views;
+using MacSCP.Core.Sites;
+using MacSCP.Core.Tests;
+
+namespace MacSCP.App.Tests;
+
+/// <summary>The real window and the real dialogs with the disposable server.</summary>
+public sealed class ServerWindowTests(TestServer server) : IClassFixture<TestServer>
+{
+    private string New(string name) => Directory.CreateDirectory(Path.Combine(server.Local, name)).FullName;
+
+    private Site Site(string files) => new() { Name = "Test", Host = TestServer.Host, Port = TestServer.Port, Username = TestServer.User, Auth = SiteAuth.Password, LocalDirectory = files, RemoteDirectory = server.Remote };
+
+    private static async Task<Window> DialogAsync(string title)
+    {
+        Window? found = null;
+        await Ui.UntilAsync(() => (found = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.IsLoaded && w is not MainWindow && (WindowTests.All<TextBlock>(w).Any(t => t.Text.Contains(title)) || WindowTests.All<TextBox>(w).Any(t => t.Text.Contains(title))))) is not null, title);
+        return found!;
+    }
+
+    /// <summary>Waits for something that a dialog may hold up, and says which one did.</summary>
+    private static async Task<bool> EndAsync(Task<bool> task)
+    {
+        if (await Task.WhenAny(task, Task.Delay(15_000)) == task) return await task;
+        var open = Application.Current.Windows.OfType<Window>().Where(w => w is not MainWindow).ToList();
+        var said = string.Join(" / ", open.SelectMany(w => WindowTests.All<TextBlock>(w)).Select(t => t.Text));
+        open.ForEach(w => w.Close());
+        throw new TimeoutException("Held up by: " + said);
+    }
+
+    private static void Click(Window w, string id) => WindowTests.All<Button>(w).Single(b => AutomationProperties.GetAutomationId(b) == id).RaiseEvent(new(ButtonBase.ClickEvent));
+
+    [Fact]
+    public Task Asks_for_a_missing_password_and_takes_files_that_are_dropped() => WindowTests.WithAsync(New("profile"), async (w, list, _) =>
+    {
+        var files = New("files"); var away = New("away");
+        File.WriteAllText(Path.Combine(files, "a.txt"), "a"); File.WriteAllText(Path.Combine(away, "b.txt"), "b");
+        TestServer.Shell($"mkdir {server.Remote}/into");
+        var m = (MainModel)w.DataContext;
+        var connecting = w.Dispatcher.InvokeAsync(() => m.ConnectAsync(Site(files), null, false)).Task.Unwrap();   // Posted, because a dialog holds up its caller.
+        var ask = await DialogAsync("Password for tester@127.0.0.1");
+        var box = WindowTests.All<PasswordBox>(ask).Single();
+        Assert.True(box.IsKeyboardFocused);
+        box.Password = "wrong";
+        Click(ask, "AnswerLogin");
+        Click(await DialogAsync("SHA256:"), "AnswerTrustonce");
+        await Ui.UntilAsync(() => !ask.IsLoaded, "the first question to close");
+        ask = await DialogAsync("Password for tester@127.0.0.1");
+        WindowTests.All<PasswordBox>(ask).Single().Password = TestServer.Password;
+        Click(ask, "AnswerLogin");
+        Assert.True(await EndAsync(connecting));
+
+        // From the pane beside it, onto a folder.
+        var there = (ListView)w.RemoteView.FindName("List");
+        await Ui.UntilAsync(() => m.Remote.Rows.Count > 1 && there.ItemContainerGenerator.ContainerFromIndex(1) is not null && m.Local.Rows.Any(r => r.Name == "a.txt"), "both folders");
+        list.SelectedItem = m.Local.Rows.Single(r => r.Name == "a.txt");
+        var folder = (ListViewItem)there.ItemContainerGenerator.ContainerFromItem(m.Remote.Rows.Single(r => r.Name == "into"));
+        var beside = new DataObject("MacSCP.Pane", m.Local);
+        Assert.Equal(DragDropEffects.Copy, Drag(folder, DragDrop.DragOverEvent, beside));
+        Assert.True(PaneView.GetIsDropTarget(folder));
+        Drag(folder, DragDrop.DropEvent, beside);
+        Assert.False(PaneView.GetIsDropTarget(folder));
+        // From Explorer, onto the empty part of the list. The PC side takes nothing from there.
+        var explorer = new DataObject(DataFormats.FileDrop, new[] { Path.Combine(away, "b.txt") });
+        Assert.Equal(DragDropEffects.None, Drag(list, DragDrop.DragOverEvent, explorer));
+        Drag(there, DragDrop.DragOverEvent, explorer);
+        Drag(there, DragDrop.DropEvent, explorer);
+        await Ui.UntilAsync(() => m.Transfers.Rows.Count == 2 && m.Transfers.Rows.All(r => r.Job.State == Core.Transfers.TransferState.Done), "both uploads");
+        Assert.Equal("a b", TestServer.Shell($"cd {server.Remote} && echo $(cat into/a.txt) $(cat b.txt)"));
+
+        // A pane is no target for itself, and the PC side of another window counts as files.
+        Assert.Equal(DragDropEffects.None, Drag(there, DragDrop.DragOverEvent, new DataObject("MacSCP.Pane", m.Remote)));
+        var other = new DataObject("MacSCP.Pane", new PaneModel(Side.Local));
+        Assert.Equal(DragDropEffects.None, Drag(there, DragDrop.DragOverEvent, other));
+        other.SetData(DataFormats.FileDrop, new[] { Path.Combine(away, "b.txt") });
+        Assert.Equal(DragDropEffects.Copy, Drag(there, DragDrop.DragOverEvent, other));
+
+        // A second server gets a second window, and the first one stays connected.
+        var pressing = w.Dispatcher.InvokeAsync(() => w.Press(Key.N, ModifierKeys.Control));
+        LoginWindow? login = null;
+        await Ui.UntilAsync(() => (login = Application.Current.Windows.OfType<LoginWindow>().SingleOrDefault(l => l.IsLoaded)) is not null, "the login window");
+        var model = (LoginModel)login!.DataContext;
+        (model.Host, model.Port, model.Username, model.RemoteDirectory) = (TestServer.Host, TestServer.Port.ToString(), TestServer.User, server.Remote);
+        WindowTests.All<PasswordBox>(login).Single().Password = TestServer.Password;
+        Click(login, "Login");
+        Assert.True(await EndAsync(pressing.Task));
+        Click(await DialogAsync("SHA256:"), "AnswerTrustonce");
+        var second = Application.Current.Windows.OfType<MainWindow>().Single(x => x != w);
+        try
+        {
+            await Ui.UntilAsync(() => ((MainModel)second.DataContext).Remote.Rows.Any(r => r.Name == "into"), "the second window");
+            Assert.True(m.IsConnected);
+        }
+        finally { second.Close(); }
+    });
+
+    /// <summary>Real mouse drags need the mouse of the PC, so the events are raised here. WPF keeps their constructor to itself.</summary>
+    private static DragDropEffects Drag(UIElement target, RoutedEvent e, IDataObject data)
+    {
+        var args = (DragEventArgs)typeof(DragEventArgs).GetConstructors(BindingFlags.NonPublic | BindingFlags.Instance).Single()
+            .Invoke([data, DragDropKeyStates.LeftMouseButton, DragDropEffects.Copy, target, new Point(5, 5)]);
+        args.RoutedEvent = e;
+        target.RaiseEvent(args);
+        return args.Effects;
+    }
+}

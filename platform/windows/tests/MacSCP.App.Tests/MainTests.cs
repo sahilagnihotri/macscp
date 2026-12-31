@@ -145,17 +145,35 @@ public sealed class MainTests(TestServer server) : IClassFixture<TestServer>
         Assert.Equal("755", TestServer.Shell($"stat -c %a {m.Remote.Path}/renamed"));
     });
 
+    [Fact]
+    public Task Works_in_a_folder_that_was_opened_through_a_link() => WithAsync(async (m, _) =>
+    {
+        var root = m.Remote.Path;
+        TestServer.Shell($"cd {root} && mkdir real && touch real/a real/b && chmod 644 real/a && ln -s real way");
+        await m.Remote.GoAsync(root + "/way");
+        Assert.Equal((root + "/way", root + "/real"), (m.Remote.Path, m.Remote.RealPath));
+        _dialogs.OnConfirm = _ => true;
+        _dialogs.OnProperties = _ => Convert.ToInt32("600", 8);
+        await m.PropertiesAsync(m.Remote, [Row(m.Remote, "a")]);
+        await m.DeleteAsync(m.Remote, [Row(m.Remote, "b")]);
+        Assert.Empty(_dialogs.Errors);
+        Assert.Equal("a 600", TestServer.Shell($"cd {root}/real && stat -c '%n %a' *"));
+    });
+
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public Task Nothing_changes_in_a_folder_that_was_swapped_during_the_question(bool delete) => WithAsync(async (m, _) =>
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public Task Nothing_changes_in_a_folder_that_was_swapped_since_it_was_listed(bool delete, bool duringTheQuestion) => WithAsync(async (m, _) =>
     {
         var root = m.Remote.Path;
         TestServer.Shell($"cd {root} && mkdir open private && touch open/f private/f && chmod 644 private/f");
         await m.Remote.GoAsync(root + "/open");
         void Swap() => TestServer.Shell($"cd {root} && mv open old && ln -s private open");
-        _dialogs.OnConfirm = _ => { Swap(); return true; };
-        _dialogs.OnProperties = _ => { Swap(); return Convert.ToInt32("777", 8); };
+        _dialogs.OnConfirm = _ => { if (duringTheQuestion) Swap(); return true; };
+        _dialogs.OnProperties = _ => { if (duringTheQuestion) Swap(); return Convert.ToInt32("777", 8); };
+        if (!duringTheQuestion) Swap();
         await (delete ? m.DeleteAsync(m.Remote, [Row(m.Remote, "f")]) : m.PropertiesAsync(m.Remote, [Row(m.Remote, "f")]));
         Assert.Equal("644", TestServer.Shell($"stat -c %a {root}/private/f"));
         Assert.Contains("no longer the one the list shows", Assert.Single(_dialogs.Errors));

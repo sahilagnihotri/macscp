@@ -30,7 +30,8 @@ internal static class OwnDesktop
             throw new InvalidOperationException("The tests did not start: " + Marshal.GetLastPInvokeErrorMessage());
         AssignProcessToJobObject(job, child.Process);
         ResumeThread(child.Thread);
-        WaitForSingleObject(child.Process, -1);
+        // A dialog nobody answers holds up the UI thread, and then the tests' own time limit does not end the process.
+        if (WaitForSingleObject(child.Process, 6 * 60_000) != 0) { Console.Error.WriteLine("The tests hang: stopped after 6 minutes."); Environment.Exit(99); }
         GetExitCodeProcess(child.Process, out int code);
         Environment.Exit(code);
     }

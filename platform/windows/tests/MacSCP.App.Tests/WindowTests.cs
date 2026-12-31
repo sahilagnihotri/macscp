@@ -25,21 +25,25 @@ public sealed class WindowTests : IDisposable
 
     private static readonly SemaphoreSlim OneWindow = new(1);   // Two windows would take the focus from each other.
 
-    private Task WithAsync(Func<MainWindow, ListView, PaneModel, Task> test) => Ui.RunAsync(async () =>
+    private Task WithAsync(Func<MainWindow, ListView, PaneModel, Task> test) => WithAsync(_root, test);
+
+    internal static Task WithAsync(string root, Func<MainWindow, ListView, PaneModel, Task> test) => Ui.RunAsync(async () =>
     {
         await OneWindow.WaitAsync();
         MainWindow? w = null;
         try
         {
-            w = new MainWindow(new Profile(_root), askLogin: false) { ShowActivated = false, ShowInTaskbar = false };
+            w = new MainWindow(new Profile(root), askLogin: false) { ShowActivated = false, ShowInTaskbar = false };
             w.Show();
             var list = (ListView)w.LocalView.FindName("List");
             var pane = ((MainModel)w.DataContext).Local;
             await Ui.UntilAsync(() => pane.Rows.Count > 0 && list.ItemContainerGenerator.ContainerFromIndex(0) is not null, "the first folder");
+            Assert.Equal([w], Application.Current.Windows.Cast<Window>());
             w.LocalView.FocusList();
             Assert.True(list.IsKeyboardFocusWithin, "The list did not take the keyboard");
             await test(w, list, pane);
         }
+        catch (Exception e) { Console.Error.WriteLine(e); throw; }   // Now, in case a dialog that nobody answers keeps the test from ending.
         finally { w?.Close(); OneWindow.Release(); }
     });
 
@@ -107,6 +111,30 @@ public sealed class WindowTests : IDisposable
         foreach (var key in new[] { Key.Delete, Key.Back, Key.F8, Key.Insert, Key.Enter, Key.F2 }) Assert.False(w.Press(key, 0), key.ToString());
         Assert.False(w.Press(Key.A, ModifierKeys.Control));
         return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task A_typed_path_is_opened_and_a_wrong_one_is_explained() => WithAsync(async (w, list, pane) =>
+    {
+        var box = (TextBox)w.LocalView.FindName("PathBox");
+        void Type(string text, Key key)
+        {
+            w.Press(Key.L, ModifierKeys.Control);
+            if (!box.IsKeyboardFocusWithin) box.Focus();
+            box.SetCurrentValue(TextBox.TextProperty, text);   // As typing does: it leaves the binding alone.
+            box.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(box)!, 0, key) { RoutedEvent = Keyboard.KeyDownEvent });
+        }
+        Type("sub", Key.Enter);
+        await Ui.UntilAsync(() => pane.Path.EndsWith("sub") && box.Text == pane.Path && list.IsKeyboardFocusWithin, "the typed folder");
+        Type("nowhere", Key.Enter);
+        await Ui.UntilAsync(() => pane.Error is not null, "an explanation");
+        Assert.EndsWith("sub", pane.Path);
+        Assert.Equal("nowhere", box.Text);   // It can be corrected.
+        Type("other", Key.Escape);
+        Assert.Equal(pane.Path, box.Text);
+        Assert.True(list.IsKeyboardFocusWithin);
+        All<Button>(w.LocalView).Single(b => AutomationProperties.GetName(b) == "Close message").RaiseEvent(new(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        Assert.Null(pane.Error);
     });
 
     [Fact]
@@ -180,7 +208,7 @@ public sealed class WindowTests : IDisposable
 
     private static void Pump() => System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 
-    private static IEnumerable<T> All<T>(DependencyObject o) where T : DependencyObject
+    internal static IEnumerable<T> All<T>(DependencyObject o) where T : DependencyObject
     {
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++)
         {

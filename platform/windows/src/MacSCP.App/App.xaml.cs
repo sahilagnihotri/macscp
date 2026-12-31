@@ -8,9 +8,13 @@ namespace MacSCP.App;
 
 public partial class App : Application
 {
+    /// <summary>For tests, which need the resources but must never open the profile of this PC.</summary>
+    internal bool OnlyResources { get; init; }
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (OnlyResources) return;
         string? folder = null;
         for (int i = 0; i < e.Args.Length; i++)
             if (e.Args[i] == "--profile" && i + 1 < e.Args.Length) folder = e.Args[++i];
