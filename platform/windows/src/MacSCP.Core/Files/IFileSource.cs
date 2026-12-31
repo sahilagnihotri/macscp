@@ -14,6 +14,8 @@ public interface IFileSource
     Task<IReadOnlyList<FileEntry>> ListAsync(string path, CancellationToken ct = default);
     /// <summary>Like <see cref="ListAsync"/>, and how many entries were left out because their names cannot be used safely.</summary>
     async Task<(IReadOnlyList<FileEntry> Entries, int Hidden)> ListCountingAsync(string path, CancellationToken ct = default) => (await ListAsync(path, ct).ConfigureAwait(false), 0);
+    /// <summary>Where a folder really is, with every link on the way resolved.</summary>
+    Task<string> RealFolderAsync(string path, CancellationToken ct = default);
     /// <summary>Follows links. False when nothing is there or a link leads nowhere.</summary>
     Task<bool> IsFolderAsync(string path, CancellationToken ct = default);
     /// <summary>Never follows a final link. Null when nothing is there.</summary>

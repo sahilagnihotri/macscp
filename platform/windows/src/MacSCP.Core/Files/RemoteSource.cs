@@ -30,6 +30,7 @@ public sealed class RemoteSource(SftpSession session, string displayName, Func<s
         catch (MacScpException e) when (e.Kind is ErrorKind.NoSuchFile) { return false; }
     }
 
+    public Task<string> RealFolderAsync(string path, CancellationToken ct = default) => Session.RealPathAsync(path, ct);
     public Task RemoveEmptyFolderAsync(string path, CancellationToken ct = default) => Session.RemoveDirectoryAsync(path, ct);
 
     public Task<FileEntry?> FindAsync(string path, CancellationToken ct = default) => Session.FindAsync(path, ct);

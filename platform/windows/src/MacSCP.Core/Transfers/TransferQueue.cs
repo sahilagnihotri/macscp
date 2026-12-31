@@ -253,7 +253,7 @@ public sealed class TransferQueue : IAsyncDisposable
                 case Outcome.CancelledByUser: Move(entry, TransferState.Cancelled); break;
                 case Outcome.Expanded x:
                     foreach (var child in x.Children)
-                        Add(new TransferJob(Guid.NewGuid(), child.Request) { Root = entry.Job.Root, State = child.SkipReason is null ? TransferState.Queued : TransferState.Skipped, Reason = child.SkipReason });
+                        Add(new TransferJob(Guid.NewGuid(), child.Request) { Root = entry.Job.Root, SourceFolder = child.SourceFolder, State = child.SkipReason is null ? TransferState.Queued : TransferState.Skipped, Reason = child.SkipReason });
                     Move(entry, TransferState.Done);
                     break;
                 default:

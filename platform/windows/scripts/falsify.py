@@ -46,6 +46,8 @@ M=[
 ('move deletes a changed original',R,'now.Size != copied.Size || now.Modified != copied.Modified','false','*QueueTests'),
 ('move leaves originals',R,'await source.RemoveFileAsync(path).ConfigureAwait(false);','','*QueueTests'),
 ('move leaves empty folders',Q,'if (outcome is not null && entry.Job.Request.Move)','if (false)','*QueueTests'),
+('move deletes through a swapped folder',R,'folder is null || await source.RealFolderAsync(source.Parent(path)).ConfigureAwait(false) == folder','await Task.FromResult(true)','*QueueTests'),
+('names that differ in case collide',R,'taken.Add(child.Name) ?','taken.Add(child.Name) || true ?','*QueueTests'),
 ('hidden names not counted','Files/RemoteSource.cs','all.Count - safe.Count','0','*QueueTests'),
 ('links in folders transferred',R,'FileKind.Symlink => "link, not followed",','','*QueueTests'),
 ('damaged site file overwritten',I,'File.Move(path, aside, overwrite: false);','','*SiteTests'),

@@ -3,7 +3,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace MacSCP.Core.Files;
 
-/// <summary>The two file calls .NET has no equivalent for: open without following a link, and link count.</summary>
+/// <summary>The file calls .NET has no equivalent for: open without following a link, link count, and where a path really leads.</summary>
 internal static partial class NativeFile
 {
     private const uint GenericWrite = 0x40000000, FileReadAttributes = 0x80, OpenExisting = 3;
@@ -36,6 +36,21 @@ internal static partial class NativeFile
         if (GetFileInformationByHandle(handle, out var info) && (info.Attributes & unwanted) == 0 && info.Links == 1) return handle;
         handle.Dispose();
         return null;
+    }
+
+    [LibraryImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", SetLastError = true)]
+    private static unsafe partial uint GetFinalPathName(SafeFileHandle file, char* buffer, uint length, uint flags);
+
+    /// <summary>The path of a folder with junctions and links resolved, in the "\\\\?\\" form.</summary>
+    public static unsafe string RealFolder(string path)
+    {
+        const uint shareAll = 7, backupSemantics = 0x02000000;
+        using var handle = CreateFile(Extended(path), FileReadAttributes, shareAll, 0, OpenExisting, backupSemantics, 0);
+        var buffer = stackalloc char[1024];
+        uint n = handle.IsInvalid ? 0 : GetFinalPathName(handle, buffer, 1024, 0);
+        if (n == 0) throw new IOException(new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError()).Message);
+        if (n < 1024) return new(buffer, 0, (int)n);
+        fixed (char* large = new char[n]) return new(large, 0, (int)GetFinalPathName(handle, large, n, 0));
     }
 
     // Lifts the 260 character limit, which only managed file calls lift by themselves.

@@ -49,6 +49,8 @@ public sealed class LocalSource(ILocalRemover remover, string? home = null) : IF
 
     public Task<bool> IsFolderAsync(string path, CancellationToken ct = default) => RunAsync(path, () => path == Drives || Directory.Exists(path), ct);
 
+    public Task<string> RealFolderAsync(string path, CancellationToken ct = default) => RunAsync(path, () => NativeFile.RealFolder(Checked(path)), ct);
+
     public Task RemoveEmptyFolderAsync(string path, CancellationToken ct = default) => RunAsync(path, () =>
     {
         Directory.Delete(Checked(path), recursive: false);

@@ -148,18 +148,6 @@ public sealed class QueueTests(TestServer server) : IClassFixture<TestServer>
     }
 
     [Fact]
-    public async Task Names_that_differ_only_in_case_are_a_clash_not_a_silent_overwrite()
-    {
-        TestServer.Shell($"mkdir {R("case")} && cd {R("case")} && printf upper > README && printf lower > readme");
-        var resolver = new Resolver(ConflictAction.KeepBoth);
-        await using var q = Queue(resolver, workers: 1);
-        q.Enqueue(Down(R("case"), L("case"), true));
-        await Settle(q);
-        Assert.Single(resolver.Asked);
-        Assert.Equal(["lower", "upper"], Directory.GetFiles(L("case")).Select(File.ReadAllText).Order());
-    }
-
-    [Fact]
     public async Task A_folder_in_the_way_fails_instead_of_asking()
     {
         Remote("w", "x"); Directory.CreateDirectory(L("w"));
@@ -422,5 +410,50 @@ public sealed class QueueTests(TestServer server) : IClassFixture<TestServer>
         Assert.False(await source.IsFolderAsync(d + "/ok"));
         Assert.Equal((0, true), ((await ((IFileSource)new LocalSource(new PermanentRemover())).ListCountingAsync(server.Local)).Hidden, await new LocalSource(new PermanentRemover()).IsFolderAsync(server.Local)));
         await Assert.ThrowsAsync<MacScpException>(() => new LocalSource(new PermanentRemover()).RemoveEmptyFolderAsync(L("not-there")));
+    }
+
+    [Theory]
+    [InlineData(TransferDirection.Upload)]
+    [InlineData(TransferDirection.Download)]
+    public async Task Move_deletes_nothing_through_a_folder_that_was_swapped_for_a_link(TransferDirection direction)
+    {
+        bool up = direction == TransferDirection.Upload;
+        // "sub" is swapped for a link to "victim", which has a file of the same name, size and time.
+        var date = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        foreach (var (folder, file) in new[] { (@"swap\sub", "f"), ("victim", "f") })
+        {
+            Directory.CreateDirectory(L(folder)); File.WriteAllBytes(Path.Combine(L(folder), file), TestServer.Bytes(8_000_000)); File.SetLastWriteTimeUtc(Path.Combine(L(folder), file), date);
+            if (up) continue;
+            var remote = R(folder.Replace('\\', '/'));
+            TestServer.Shell($"mkdir -p {remote}");
+            await server.Session.UploadAsync(Path.Combine(L(folder), file), remote + "/" + file);
+        }
+        await using var q = Mover();
+        bool swapped = false;
+        q.Changed += (_, j) =>
+        {
+            // The folder was read, its file has not started. Windows would not let go of a folder with an open file.
+            if (swapped || j.Name != "sub" || j.State != TransferState.Done) return;
+            swapped = true;
+            if (up) { Directory.Move(L(@"swap\sub"), L("was-sub")); Junction.Create(L(@"swap\sub"), L("victim")); }
+            else TestServer.Shell($"mv {R("swap")}/sub {R("was-sub")} && ln -s {R("victim")} {R("swap")}/sub");
+        };
+        q.Enqueue(up ? new TransferRequest(direction, L("swap"), R("swapped"), true, Move: true) : new(direction, L("swapped"), R("swap"), true, Move: true));
+        await Settle(q);
+        Assert.True(swapped);
+        Assert.Equal("f", up ? string.Join(' ', Directory.GetFiles(L("victim")).Select(Path.GetFileName)) : TestServer.Shell($"ls {R("victim")}"));
+        Assert.Contains(q.Snapshot(), j => j.Reason?.Contains("folder was replaced") == true);
+    }
+
+    [Fact]
+    public async Task Names_that_differ_only_in_case_never_replace_each_other()
+    {
+        TestServer.Shell($"mkdir {R("case")} && cd {R("case")} && printf upper > A && printf lower > a");
+        await using var q = new TransferQueue(_ => server.ConnectAsync(), policy: ConflictPolicy.Overwrite, remover: new OnlyInside(server.Local));
+        q.Enqueue(new TransferRequest(TransferDirection.Download, L("case"), R("case"), true, Move: true));
+        await Settle(q);
+        Assert.Equal("upper", File.ReadAllText(L(@"case\A")));
+        Assert.Equal("lower", TestServer.Shell($"cat {R("case")}/a"));
+        Assert.Contains("upper and lower case", q.Snapshot().Single(j => j.State == TransferState.Skipped).Reason);
     }
 }

@@ -6,7 +6,7 @@ using MacSCP.Core.Sftp;
 
 namespace MacSCP.Core.Transfers;
 
-internal sealed record ChildPlan(TransferRequest Request, string? SkipReason);
+internal sealed record ChildPlan(TransferRequest Request, string? SkipReason, string? SourceFolder = null);
 
 internal abstract record Outcome
 {
@@ -102,14 +102,15 @@ internal static class TransferRunner
         }
         await (job.Request.Direction == TransferDirection.Upload ? session.UploadAsync(from, to, resume, overwrite, id, Report, ct)
                                                                  : session.DownloadAsync(from, to, resume, overwrite, id, Report, ct)).ConfigureAwait(false);
-        return new Outcome.Done(job.Request.Move ? await RemoveOriginalAsync(source, from, src).ConfigureAwait(false) : null);
+        return new Outcome.Done(job.Request.Move ? await RemoveOriginalAsync(source, from, src, job.SourceFolder).ConfigureAwait(false) : null);
     }
 
     // Not cancellable: the copy is complete, so the job is done whatever happens to the original.
-    private static async Task<string?> RemoveOriginalAsync(IFileSource source, string path, FileEntry copied)
+    private static async Task<string?> RemoveOriginalAsync(IFileSource source, string path, FileEntry copied, string? folder)
     {
         try
         {
+            if (!await IsStillInAsync(source, path, folder).ConfigureAwait(false)) return "copied, original kept because its folder was replaced meanwhile";
             var now = await source.FindAsync(path).ConfigureAwait(false);
             if (now is null || now.Kind != FileKind.File || now.Size != copied.Size || now.Modified != copied.Modified) return "copied, original kept because it changed meanwhile";
             await source.RemoveFileAsync(path).ConfigureAwait(false);
@@ -118,6 +119,11 @@ internal static class TransferRunner
         catch (MacScpException e) { return "copied, but the original is still there: " + e.Message; }
     }
 
+    // Someone who can write to the source could swap a folder for a link while the move runs, and so steer the
+    // delete somewhere else. SFTP v3 and Windows paths leave a short moment between this check and the delete.
+    private static async Task<bool> IsStillInAsync(IFileSource source, string path, string? folder) =>
+        folder is null || await source.RealFolderAsync(source.Parent(path)).ConfigureAwait(false) == folder;
+
     /// <summary>After a move: removes the source folders, deepest first. One that still has something in it stays.</summary>
     public static async Task<List<TransferJob>> RemoveEmptiedAsync(IReadOnlyList<TransferJob> folders, SftpSession session, LocalSource local)
     {
@@ -125,7 +131,7 @@ internal static class TransferRunner
         foreach (var job in folders.OrderByDescending(f => f.Request.LocalPath.Length))
         {
             var (source, from, _, _) = Sides(job, session, local);
-            try { await source.RemoveEmptyFolderAsync(from).ConfigureAwait(false); gone.Add(job); }
+            try { if (!await IsStillInAsync(source, from, job.SourceFolder).ConfigureAwait(false)) continue; await source.RemoveEmptyFolderAsync(from).ConfigureAwait(false); gone.Add(job); }
             catch (MacScpException e) { if (e.Kind == ErrorKind.NoSuchFile) gone.Add(job); }
         }
         return gone;
@@ -139,6 +145,13 @@ internal static class TransferRunner
         var src = await source.FindAsync(from, ct).ConfigureAwait(false) ?? throw MacScpException.NoSuchFile(from);
         if (!src.IsDirectory) throw MacScpException.Local(src.Kind == FileKind.Symlink ? $"{from} is a link, which is not followed" : $"{from} is not a folder");
 
+        string? real = null;
+        if (job.Request.Move)
+        {
+            real = await source.RealFolderAsync(from, ct).ConfigureAwait(false);
+            if (job.SourceFolder is { } around && real != source.Join(around, source.LastComponent(from))) throw MacScpException.Local($"{from} was replaced while it was being moved");
+        }
+
         if (await target.FindAsync(to, ct).ConfigureAwait(false) is { } existing)
         {
             if (!existing.IsDirectory) throw MacScpException.AlreadyExists(to);
@@ -147,6 +160,7 @@ internal static class TransferRunner
 
         var children = new List<ChildPlan>();
         bool upload = job.Request.Direction == TransferDirection.Upload;
+        var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var child in (await source.ListAsync(from, ct).ConfigureAwait(false)).OrderBy(c => c.Name, StringComparer.Ordinal))
         {
             string s = source.Join(from, child.Name), d = target.Join(to, child.Name);
@@ -155,8 +169,9 @@ internal static class TransferRunner
             {
                 FileKind.Symlink => "link, not followed",
                 FileKind.Other => "not a regular file",
-                _ => upload ? null : WindowsNames.Problem(child.Name),
-            }));
+                // "A" and "a" are two files on the server and one here. The second would replace the first.
+                _ => upload ? null : WindowsNames.Problem(child.Name) ?? (taken.Add(child.Name) ? null : "differs from another name only in upper and lower case"),
+            }, real));
         }
         return new Outcome.Expanded(children);
     }
