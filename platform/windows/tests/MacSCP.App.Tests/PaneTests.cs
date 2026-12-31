@@ -164,6 +164,7 @@ public sealed class PaneTests : IDisposable
         var gate = new TaskCompletionSource();
         slow.Gates.Enqueue(gate);
         var first = _pane.GoAsync(Path.Combine(_root, "sub"));
+        await Ui.UntilAsync(() => slow.Gates.Count == 0, "the first folder to be read");   // Or the gate would stop the second one.
         Assert.True(await _pane.GoAsync(Path.Combine(_root, "sub", "deep")));
         gate.SetResult();
         Assert.False(await first);
