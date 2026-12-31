@@ -552,4 +552,106 @@ public sealed class QueueTests(TestServer server) : IClassFixture<TestServer>
         await Settle(q);
         Assert.Equal(TransferState.Done, q.Snapshot()[^1].State);
     }
+
+    [Theory]
+    [InlineData(false)] [InlineData(true)]
+    public async Task A_folder_says_what_it_left_out(bool move)
+    {
+        var d = R("left" + move);
+        TestServer.Shell($"mkdir {d} && printf 1 > {d}/ok && printf 2 > \"$(printf '{d}/bad\\nname')\"");
+        await using var q = Mover();
+        var id = q.Enqueue(new TransferRequest(TransferDirection.Download, L("left" + move), d, true, move))[0];
+        await Settle(q);
+        Assert.Equal(TransferState.Done, q.Find(id)!.State);
+        Assert.StartsWith("1 left out", q.Find(id)!.Reason);
+        Assert.Equal("2", TestServer.Shell($"cat {d}/bad*"));
+    }
+
+    [Fact]
+    public async Task A_transfer_that_gets_further_each_time_is_not_given_up()
+    {
+        using var proxy = new CuttableProxy();
+        var data = TestServer.Bytes(50_000_000);
+        File.WriteAllBytes(L("far"), data);
+        await using var q = Queue(connect: Through(server, proxy), workers: 1);
+        long mark = 0; int cuts = 0;
+        q.Changed += (_, j) => { if (cuts < 4 && j.BytesDone > mark + 6_000_000) { mark = j.BytesDone; cuts++; ThreadPool.QueueUserWorkItem(_ => proxy.Cut()); } };
+        var id = q.Enqueue(Up(L("far"), R("far")))[0];
+        await Settle(q);
+        Assert.Equal((4, TransferState.Done), (cuts, q.Find(id)!.State));   // Two tries in a row are the limit.
+        await server.Session.DownloadAsync(R("far"), L("far-back"));
+        Assert.True(data.AsSpan().SequenceEqual(File.ReadAllBytes(L("far-back"))));
+    }
+
+    [Theory]
+    [InlineData(ErrorKind.ConnectionFailed, 3)] [InlineData(ErrorKind.AuthenticationFailed, 1)]
+    public async Task Without_a_connection_the_other_jobs_wait(ErrorKind kind, int most)
+    {
+        int calls = 0; bool up = false;
+        for (int i = 0; i < 6; i++) File.WriteAllText(L("w" + i), "x");
+        await using var q = Queue(connect: _ => { Interlocked.Increment(ref calls); return up ? server.ConnectAsync() : throw new MacScpException(kind, "away"); }, workers: 1);
+        q.Enqueue(Enumerable.Range(0, 6).Select(i => Up(L("w" + i), R($"{kind}{i}"))));
+        await Settle(q);
+        Assert.Equal(most, calls);
+        Assert.Equal([TransferState.Failed, .. Enumerable.Repeat(TransferState.Paused, 5)], q.Snapshot().Select(j => j.State));
+        Assert.All(q.Snapshot(), j => Assert.Equal("away", j.Reason));
+        up = true;
+        foreach (var j in q.Snapshot()) { q.Resume(j.Id); q.Retry(j.Id); }
+        await Settle(q);
+        Assert.All(q.Snapshot(), j => Assert.Equal((TransferState.Done, (string?)null), (j.State, j.Reason)));
+    }
+
+    [Fact]
+    public async Task A_server_that_takes_one_session_only_still_gets_everything()
+    {
+        int calls = 0;
+        await using var q = Queue(connect: _ => Interlocked.Increment(ref calls) == 1 ? server.ConnectAsync() : throw new MacScpException(ErrorKind.AuthenticationFailed, "one is enough"));
+        File.WriteAllBytes(L("one"), TestServer.Bytes(20_000_000));
+        q.Enqueue(Enumerable.Range(0, 6).Select(i => Up(L("one"), R("one" + i))));
+        await Settle(q);
+        Assert.All(q.Snapshot(), j => Assert.Equal((TransferState.Done, (string?)null), (j.State, j.Reason)));
+        Assert.Equal(2, calls);
+    }
+
+    [Theory]
+    [InlineData(false, 1)] [InlineData(true, 2)]
+    public async Task The_answer_overwrite_holds_after_a_cut_unless_the_file_changed(bool changed, int asked)
+    {
+        using var proxy = new CuttableProxy();
+        File.WriteAllBytes(L("ans"), TestServer.Bytes(30_000_000));
+        var remote = R("ans" + changed);
+        TestServer.Shell($"printf old > {remote}");
+        var resolver = new Resolver(ConflictAction.Overwrite);
+        await using var q = Queue(resolver, Through(server, proxy), workers: 1);
+        bool cut = false;
+        q.Changed += (_, j) =>
+        {
+            if (cut || j.BytesDone < 3_000_000) return;
+            cut = true;
+            if (changed) TestServer.Shell($"printf newer > {remote}");
+            ThreadPool.QueueUserWorkItem(_ => proxy.Cut());
+        };
+        var id = q.Enqueue(Up(L("ans"), remote))[0];
+        await Settle(q);
+        Assert.Equal((TransferState.Done, 2), (q.Find(id)!.State, q.Find(id)!.Attempts));
+        Assert.Equal(asked, resolver.Asked.Count);
+    }
+
+    [Fact]
+    public async Task Cancel_for_all_ends_the_batch_and_nothing_else()
+    {
+        for (int i = 0; i < 5; i++) { Remote("ca" + i, "old"); File.WriteAllText(L("ca" + i), "new"); }
+        Remote("other", "old");
+        var resolver = new Resolver(ConflictAction.Cancel, all: true);
+        await using var q = Queue(resolver, workers: 1);
+        var ids = q.Enqueue(Enumerable.Range(0, 5).Select(i => Up(L("ca" + i), R("ca" + i))));
+        var free = q.Enqueue(Up(L("ca0"), R("free")))[0];
+        await Settle(q);
+        Assert.Single(resolver.Asked);
+        Assert.All(ids, id => Assert.Equal(TransferState.Cancelled, q.Find(id)!.State));
+        Assert.Equal(TransferState.Done, q.Find(free)!.State);
+        q.Retry(ids[3]);   // Started again by hand, so the question comes again.
+        await Settle(q);
+        Assert.Equal(2, resolver.Asked.Count);
+    }
 }

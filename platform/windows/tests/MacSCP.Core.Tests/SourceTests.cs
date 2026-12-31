@@ -61,6 +61,29 @@ public sealed class LocalSourceTests : IDisposable
         Assert.Empty(_recorder.Asked);
     }
 
+    // Linux tools and network drives can leave such names. Windows itself takes "x." for "x".
+    [Fact]
+    public async Task A_name_ending_with_a_dot_or_space_never_acts_on_another_file()
+    {
+        const string raw = @"\\?\";
+        File.WriteAllText(P("x"), "plain"); File.WriteAllText(raw + P("x."), "dot"); File.WriteAllText(raw + P("x "), "space"); Directory.CreateDirectory(P("d")); File.WriteAllText(P(@"d\in"), "");
+        try
+        {
+            Assert.Equal(["d", "x", "x ", "x."], (await Real.ListAsync(_dir)).Select(e => e.Name).Order(StringComparer.Ordinal));
+            foreach (var name in new[] { "x.", "x " })
+            {
+                await Expect.Error(ErrorKind.Local, () => Real.FindAsync(P(name)));
+                await Expect.Error(ErrorKind.Local, () => Real.RemoveFileAsync(P(name)));
+                await Expect.Error(ErrorKind.Local, () => Real.RemoveRecursiveAsync(P(name)));
+                await Expect.Error(ErrorKind.Local, () => Real.RenameAsync(P(name), P("y")));
+            }
+            await Expect.Error(ErrorKind.Local, () => Real.ListAsync(P("d.")));
+            await Expect.Error(ErrorKind.Local, () => Real.IsFolderAsync(P("d ")));
+            Assert.Equal("plain", File.ReadAllText(P("x")));
+        }
+        finally { File.Delete(raw + P("x.")); File.Delete(raw + P("x ")); }
+    }
+
     [Fact]
     public async Task Make_and_rename()
     {

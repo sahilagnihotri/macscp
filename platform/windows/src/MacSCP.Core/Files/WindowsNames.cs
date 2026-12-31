@@ -6,8 +6,7 @@ namespace MacSCP.Core.Files;
 /// </summary>
 public static class WindowsNames
 {
-    // A finished file is written under this name plus the part suffix first, and NTFS allows 255 characters.
-    internal static readonly int MaxLength = 255 - Sftp.SftpSession.PartPath("", new string('0', Transfers.TransferRunner.PartIdLength)).Length;
+    internal const int MaxLength = 255;   // Of NTFS. The name of a part file is shortened to fit.
 
     private static readonly HashSet<string> Devices = new(StringComparer.OrdinalIgnoreCase)
     {

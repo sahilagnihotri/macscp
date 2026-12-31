@@ -13,7 +13,7 @@ internal abstract record Outcome
     public sealed record Done(string? Remark = null) : Outcome;
     public sealed record Skipped(string Reason) : Outcome;
     public sealed record CancelledByUser : Outcome;
-    public sealed record Expanded(IReadOnlyList<ChildPlan> Children) : Outcome;
+    public sealed record Expanded(IReadOnlyList<ChildPlan> Children, string? Remark = null) : Outcome;
 }
 
 /// <summary>What the runner may call back into while a job runs.</summary>
@@ -104,9 +104,11 @@ internal static class TransferRunner
             last = now;
             hooks.Progress(done, total, meter.BytesPerSecond(now), meter.Remaining(Math.Max(0, total - done), now));
         }
-        await (job.Request.Direction == TransferDirection.Upload ? session.UploadAsync(from, to, resume, overwrite, id, Report, around, ct)
-                                                                 : session.DownloadAsync(from, to, resume, overwrite, id, Report, ct)).ConfigureAwait(false);
-        return new Outcome.Done(job.Request.Move ? await RemoveOriginalAsync(source, from, src, around).ConfigureAwait(false) : null);
+        string? remark = null;
+        if (job.Request.Direction == TransferDirection.Upload) remark = await session.UploadAsync(from, to, resume, overwrite, id, Report, around, ct).ConfigureAwait(false);
+        else await session.DownloadAsync(from, to, resume, overwrite, id, Report, ct).ConfigureAwait(false);
+        var kept = job.Request.Move ? await RemoveOriginalAsync(source, from, src, around).ConfigureAwait(false) : null;
+        return new Outcome.Done(remark is null || kept is null ? remark ?? kept : $"{remark}; {kept}");
     }
 
     // A plain download has no need to know: a server can send what it likes under any name.
@@ -180,7 +182,7 @@ internal static class TransferRunner
         var children = new List<ChildPlan>();
         bool upload = job.Request.Direction == TransferDirection.Upload;
         var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var found = await source.ListAsync(from, ct).ConfigureAwait(false);
+        var (found, hidden) = await source.ListCountingAsync(from, ct).ConfigureAwait(false);
         if (real is not null && await source.RealFolderAsync(from, ct).ConfigureAwait(false) != real) throw Replaced(from);
         foreach (var child in found.OrderBy(c => c.Name, StringComparer.Ordinal))
         {
@@ -194,7 +196,7 @@ internal static class TransferRunner
                 _ => upload ? null : WindowsNames.Problem(child.Name) ?? (taken.Add(child.Name) ? null : "differs from another name only in upper and lower case"),
             }, real));
         }
-        return new Outcome.Expanded(children);
+        return new Outcome.Expanded(children, hidden == 0 ? null : $"{hidden:N0} left out, because the {(hidden == 1 ? "name contains" : "names contain")} a line break or another character that cannot be used");
     }
 
     private static void RefuseBadLocalName(TransferJob job, string to)

@@ -32,7 +32,7 @@ public sealed class LocalSource(ILocalRemover remover, string? home = null) : IF
             return [.. DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Network || d.IsReady).Select(d => new FileEntry(d.Name, FileKind.Directory, 0, DateTimeOffset.MinValue))];
         var result = new List<FileEntry>();
         var options = new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false, ReturnSpecialDirectories = false };
-        foreach (var item in new DirectoryInfo(path).EnumerateFileSystemInfos("*", options))
+        foreach (var item in new DirectoryInfo(Checked(path)).EnumerateFileSystemInfos("*", options))
         {
             ct.ThrowIfCancellationRequested();
             result.Add(Entry(item));
@@ -47,7 +47,7 @@ public sealed class LocalSource(ILocalRemover remover, string? home = null) : IF
         return file.Attributes.HasFlag(FileAttributes.Directory) ? Entry(new DirectoryInfo(path)) : Entry(file);
     }, ct);
 
-    public Task<bool> IsFolderAsync(string path, CancellationToken ct = default) => RunAsync(path, () => path == Drives || Directory.Exists(path), ct);
+    public Task<bool> IsFolderAsync(string path, CancellationToken ct = default) => RunAsync(path, () => path == Drives || Directory.Exists(Checked(path)), ct);
 
     public Task<string> RealFolderAsync(string path, CancellationToken ct = default) => RunAsync(path, () => NativeFile.RealFolder(Checked(path)), ct);
 
@@ -99,7 +99,7 @@ public sealed class LocalSource(ILocalRemover remover, string? home = null) : IF
         // Changing only the case of a name is a rename too, although the new name then "exists".
         if (!string.Equals(from, to, StringComparison.OrdinalIgnoreCase) && Exists(Checked(to))) throw MacScpException.AlreadyExists(to);
         if (WindowsNames.Problem(LastComponent(to)) is { } problem) throw MacScpException.Local($"Cannot use the name \"{LastComponent(to)}\": {problem}");
-        var attributes = new FileInfo(from).Attributes;
+        var attributes = new FileInfo(Checked(from)).Attributes;
         if ((int)attributes == -1) throw MacScpException.NoSuchFile(from);
         if (attributes.HasFlag(FileAttributes.Directory)) Directory.Move(from, to); else File.Move(from, to, overwrite: false);
         return true;
@@ -107,8 +107,11 @@ public sealed class LocalSource(ILocalRemover remover, string? home = null) : IF
 
     private static bool Exists(string path) => (int)new FileInfo(path).Attributes != -1;
 
+    // Windows drops a dot or space at the end of a name, so "x." would act on "x". Linux tools can create such names here.
     private static string Checked(string path) =>
-        Path.IsPathFullyQualified(path) ? path : throw MacScpException.Local($"{path} is not a full path");
+        !Path.IsPathFullyQualified(path) ? throw MacScpException.Local($"{path} is not a full path")
+        : path.Split('\\', '/').Any(n => n.Length > 0 && n[^1] is '.' or ' ') ? throw MacScpException.Local($"{path}: a name that ends with a dot or a space means another file to Windows, so it is left alone")
+        : path;
 
     /// <summary>
     /// Whether a recursive delete may start here. Refuses anything that is not a full, normalised path at least

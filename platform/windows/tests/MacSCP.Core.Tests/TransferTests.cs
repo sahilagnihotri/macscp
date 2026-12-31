@@ -315,4 +315,93 @@ public sealed partial class TransferTests(TestServer server) : IClassFixture<Tes
         await Expect.Error(ErrorKind.AlreadyExists, () => server.Session.UploadAsync(source, target, progress: (d, _) => { Assert.False(before, "bytes were sent for nothing"); if (d == 0) TestServer.Shell($"printf theirs > {target}"); }));
         Assert.Equal("theirs", TestServer.Shell($"cat {target}"));
     }
+
+    // Every step of the end of an upload takes a while here, so the cancels hit before, between and after them.
+    [Fact]
+    public async Task Cancelling_an_upload_never_leaves_the_server_without_the_file()
+    {
+        using var proxy = new CuttableProxy(delay: 250);
+        async Task<(string State, string Content)> Try(SftpSession s, int after)
+        {
+            string remote = R("cancel"), source = L("cancel");
+            await File.WriteAllTextAsync(source, "new"); TestServer.Shell($"printf old > {remote}");
+            using var cancel = new CancellationTokenSource();
+            try { await s.UploadAsync(source, remote, overwrite: true, progress: (d, _) => { if (d == 3) cancel.CancelAfter(after); }, ct: cancel.Token); }
+            catch (OperationCanceledException) { return ("cancelled", TestServer.Shell($"cat {remote} 2>/dev/null || echo gone")); }
+            return ("done", TestServer.Shell($"cat {remote} 2>/dev/null || echo gone"));
+        }
+        var sessions = new List<SftpSession>();
+        try
+        {
+            for (int i = 0; i < 12; i++) { var s = new SftpSession(server.Settings() with { Port = proxy.Port }); sessions.Add(s); await s.ConnectAsync(); }
+            var results = await Task.WhenAll(sessions.Select((s, i) => Try(s, 1 + i * 180)));
+            Assert.All(results, r => Assert.Equal(r.State == "done" ? "new" : "old", r.Content));
+            Assert.Contains(results, r => r.State == "cancelled");
+            Assert.Contains(results, r => r.State == "done");
+        }
+        finally { foreach (var s in sessions) await s.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task An_upload_survives_a_server_that_refuses_times_and_rights()
+    {
+        await using var s = new SftpSession(server.Settings() with { Username = "limited" });
+        await s.ConnectAsync();
+        string source = L(), remote = "/home/limited/" + Guid.NewGuid().ToString("N");
+        File.WriteAllText(source, "x");
+        try
+        {
+            Assert.Equal("the server did not take over its rights and date", await s.UploadAsync(source, remote));
+            Assert.Equal([Path.GetFileName(remote)], (await s.ListAsync("/home/limited")).Select(e => e.Name).Where(n => n.StartsWith(Path.GetFileName(remote))));
+        }
+        finally { await s.RemoveFileAsync(remote); }
+    }
+
+    [Theory]
+    [InlineData(1969, false)] [InlineData(1970, true)] [InlineData(2050, true)] [InlineData(2110, false)]
+    public async Task A_date_sftp_cannot_hold_is_left_out(int year, bool fits)
+    {
+        string source = L(), remote = R();
+        File.WriteAllText(source, "x"); File.SetLastWriteTimeUtc(source, new(year, 5, 1, 0, 0, 0, DateTimeKind.Utc));
+        Assert.Equal(fits ? null : "the server did not take over its date", await server.Session.UploadAsync(source, remote));
+        Assert.Equal(fits ? year : DateTime.UtcNow.Year, (await server.Session.LstatAsync(remote)).Modified.UtcDateTime.Year);
+    }
+
+    [Theory]
+    [InlineData("read only")] [InlineData("open")] [InlineData("hidden")]
+    public async Task A_target_that_cannot_be_replaced_is_noticed_before_the_download(string state)
+    {
+        string remote = R(), local = L();
+        await PutAsync(remote, [1, 2, 3]);
+        File.WriteAllText(local, "old");
+        if (state == "hidden") File.SetAttributes(local, FileAttributes.Hidden);
+        if (state == "read only") File.SetAttributes(local, FileAttributes.ReadOnly);
+        bool began = false;
+        Task Get() => server.Session.DownloadAsync(remote, local, overwrite: true, progress: (_, _) => began = true);
+        if (state == "hidden")
+        {
+            await Get();
+            Assert.Equal([1, 2, 3], File.ReadAllBytes(local));
+            Assert.True(File.GetAttributes(local).HasFlag(FileAttributes.Hidden));
+            return;
+        }
+        using (state == "open" ? File.Open(local, FileMode.Open, FileAccess.Read, FileShare.Read) : null)
+            Assert.Contains(local, (await Expect.Error(ErrorKind.Local, Get)).Message);
+        Assert.False(began);
+        File.SetAttributes(local, FileAttributes.Normal);
+        Assert.Equal("old", File.ReadAllText(local));
+    }
+
+    [Fact]
+    public async Task The_longest_names_go_both_ways()
+    {
+        foreach (var name in new[] { new string('a', 255), new string('\u6F22', 83) + ".txt" })
+        {
+            string source = L(), remote = server.Remote + "/" + name, local = Path.Combine(server.Local, name);
+            File.WriteAllText(source, name);
+            await server.Session.UploadAsync(source, remote, partId: "0123456789abcdef");
+            await server.Session.DownloadAsync(remote, local, partId: "0123456789abcdef");
+            Assert.Equal(name, File.ReadAllText(local));
+        }
+    }
 }

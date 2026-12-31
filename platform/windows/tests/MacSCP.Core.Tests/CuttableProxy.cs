@@ -9,11 +9,14 @@ public sealed class CuttableProxy : IDisposable
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly List<TcpClient> _clients = [];
     private volatile bool _frozen;
+    private readonly int _delay;
     public int Port { get; }
     public int Connections { get; private set; }
 
-    public CuttableProxy()
+    /// <param name="delay">Milliseconds everything the client sends is held back.</param>
+    public CuttableProxy(int delay = 0)
     {
+        _delay = delay;
         _listener.Start();
         Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
         _ = AcceptAsync();
@@ -29,13 +32,13 @@ public sealed class CuttableProxy : IDisposable
                 var b = new TcpClient();
                 await b.ConnectAsync(TestServer.Host, TestServer.Port);
                 lock (_clients) { _clients.Add(a); _clients.Add(b); Connections++; }
-                _ = PumpAsync(a, b); _ = PumpAsync(b, a);
+                _ = PumpAsync(a, b, _delay); _ = PumpAsync(b, a, 0);
             }
         }
         catch (Exception e) when (e is SocketException or ObjectDisposedException) { }
     }
 
-    private async Task PumpAsync(TcpClient from, TcpClient to)
+    private async Task PumpAsync(TcpClient from, TcpClient to, int delay)
     {
         var buffer = new byte[65536];
         try
@@ -44,6 +47,7 @@ public sealed class CuttableProxy : IDisposable
             while ((n = await from.GetStream().ReadAsync(buffer)) > 0)
             {
                 while (_frozen) await Task.Delay(20);
+                if (delay > 0) await Task.Delay(delay);
                 await to.GetStream().WriteAsync(buffer.AsMemory(0, n));
             }
         }

@@ -18,6 +18,9 @@ public sealed class TransferQueue : IAsyncDisposable
         public DateTime NotBefore;
         public bool Finishing;               // Its work is done, only the bookkeeping is left.
         public string? Claim;                // The destination file, while the job runs.
+        public int Failures;                 // Network errors in a row without a new byte in between.
+        public long Furthest;
+        public ConflictInfo? Replace;        // The user said to replace this file. Holds for another try, while it is still the same file.
     }
 
     private readonly Lock _lock = new();
@@ -32,6 +35,8 @@ public sealed class TransferQueue : IAsyncDisposable
     private readonly CancellationTokenSource _shutdown = new();
     private readonly List<Task> _workers = [];
     private readonly int _maxConcurrent;
+    private DateTime _offlineUntil;                          // No connection at all: nobody tries before this.
+    private int _working, _connected;                        // Workers, and those with an open session.
     private TaskCompletionSource _work = NewSignal(), _idle = NewSignal();
     private readonly Dictionary<Guid, ConflictAction> _answers = [];   // "Do the same for all", per batch.
     private ConflictPolicy _policy;
@@ -70,7 +75,8 @@ public sealed class TransferQueue : IAsyncDisposable
             if (_shutdown.IsCancellationRequested) return [];
             var batch = Guid.NewGuid();
             var added = requests.Select(r => Add(new TransferJob(Guid.NewGuid(), r) { Batch = batch, SourceFolder = sourceFolder })).ToList();
-            while (_workers.Count < _maxConcurrent) _workers.Add(Task.Run(WorkAsync));
+            _workers.RemoveAll(w => w.IsCompleted);
+            for (; _working < _maxConcurrent; _working++) _workers.Add(Task.Run(WorkAsync));
             Wake();
             return added;
         }
@@ -113,7 +119,8 @@ public sealed class TransferQueue : IAsyncDisposable
         lock (_lock)
         {
             if (_shutdown.IsCancellationRequested || Get(id) is not { } e || !from.Contains(e.Job.State)) return;
-            e.NotBefore = default;
+            (e.NotBefore, e.Failures, e.Furthest, _offlineUntil) = (default, 0, 0, default);
+            if (_answers.GetValueOrDefault(e.Job.Batch) == ConflictAction.Cancel) _answers.Remove(e.Job.Batch);   // Changed their mind, so ask.
             Move(e, TransferState.Queued, j => j with { Attempts = 0, Reason = null, BytesPerSecond = 0, Remaining = null });
             Wake();
         }
@@ -174,6 +181,13 @@ public sealed class TransferQueue : IAsyncDisposable
     private async Task WorkAsync()
     {
         SftpSession? session = null;
+        async Task CloseAsync()
+        {
+            if (session is null) return;
+            lock (_lock) _connected--;
+            await session.DisposeAsync().ConfigureAwait(false);
+            session = null;
+        }
         while (!_shutdown.IsCancellationRequested)
         {
             Entry? entry = null;
@@ -188,8 +202,9 @@ public sealed class TransferQueue : IAsyncDisposable
                     // Two jobs for one file would share a part file and miss each other's result. The second waits, then
                     // finds the finished file and asks. The end of any job wakes the workers.
                     if (IsClaimed(DestinationOf(e.Job), e)) continue;
-                    if (e.NotBefore <= now) { entry = e; break; }
-                    if (wait == Timeout.InfiniteTimeSpan || e.NotBefore - now < wait) wait = e.NotBefore - now;
+                    var due = session is null && _offlineUntil > e.NotBefore ? _offlineUntil : e.NotBefore;
+                    if (due <= now) { entry = e; break; }
+                    if (wait == Timeout.InfiniteTimeSpan || due - now < wait) wait = due - now;
                 }
                 if (entry is not null)
                 {
@@ -201,7 +216,7 @@ public sealed class TransferQueue : IAsyncDisposable
             }
             if (entry is null)
             {
-                if (session is not null) { await session.DisposeAsync().ConfigureAwait(false); session = null; }
+                await CloseAsync().ConfigureAwait(false);
                 try { await news.WaitAsync(wait, _shutdown.Token).ConfigureAwait(false); }
                 catch (Exception e) when (e is TimeoutException or OperationCanceledException) { }
                 continue;
@@ -212,15 +227,20 @@ public sealed class TransferQueue : IAsyncDisposable
             var token = entry.Stop!.Token;
             try
             {
-                session ??= await _connect(token).ConfigureAwait(false);
+                if (session is null)
+                {
+                    session = await _connect(token).ConfigureAwait(false);
+                    lock (_lock) { _connected++; _offlineUntil = default; }
+                }
                 outcome = await TransferRunner.RunAsync(entry.Job, session, _local, new Hooks(this, entry), token).ConfigureAwait(false);
             }
             catch (Exception e) { error = e; }
             if (outcome is not null && entry.Job.Request.Move) await FinishMoveAsync(entry, outcome, session!).ConfigureAwait(false);
-            if (error is not null && session is not null && !token.IsCancellationRequested) { await session.DisposeAsync().ConfigureAwait(false); session = null; }
-            Finish(entry, outcome, error);
+            bool noConnection = session is null;
+            if (error is not null && !token.IsCancellationRequested) await CloseAsync().ConfigureAwait(false);
+            if (Finish(entry, outcome, error, noConnection)) return;
         }
-        if (session is not null) await session.DisposeAsync().ConfigureAwait(false);
+        await CloseAsync().ConfigureAwait(false);
     }
 
     // The last job of a moved folder removes the folders that are empty now.
@@ -242,8 +262,10 @@ public sealed class TransferQueue : IAsyncDisposable
         lock (_lock) _movedFolders.RemoveAll(f => gone.Exists(g => g.Id == f.Id));
     }
 
-    private void Finish(Entry entry, Outcome? outcome, Exception? error)
+    /// <returns>True when this worker is one too many for the server and should end.</returns>
+    private bool Finish(Entry entry, Outcome? outcome, Exception? error, bool noConnection)
     {
+        bool leave = false;
         lock (_lock)
         {
             bool stopped = entry.Stop!.IsCancellationRequested;
@@ -259,21 +281,37 @@ public sealed class TransferQueue : IAsyncDisposable
                 case Outcome.Expanded x:
                     foreach (var child in x.Children)
                         Add(new TransferJob(Guid.NewGuid(), child.Request) { Root = entry.Job.Root, Batch = entry.Job.Batch, SourceFolder = child.SourceFolder, State = child.SkipReason is null ? TransferState.Queued : TransferState.Skipped, Reason = child.SkipReason });
-                    Move(entry, TransferState.Done);
+                    Move(entry, TransferState.Done, j => j with { Reason = x.Remark });
                     break;
                 default:
                     if (stopped) Move(entry, entry.StopAs, j => j with { BytesPerSecond = 0, Remaining = null });
-                    else if (IsRetryable(error) && entry.Job.Attempts <= _maxRetries)
+                    else if (IsRetryable(error) && entry.Failures++ < _maxRetries)
                     {
                         entry.NotBefore = DateTime.UtcNow + _retryDelay;
+                        if (noConnection && _connected == 0) _offlineUntil = entry.NotBefore;   // Or the next job would knock at once.
                         Move(entry, TransferState.Queued, j => j with { BytesPerSecond = 0, Remaining = null });
                     }
-                    else Move(entry, TransferState.Failed, j => j with { Reason = error!.Message, BytesPerSecond = 0, Remaining = null });
+                    else if (noConnection && (_connected > 0 || _entries.Exists(e => e != entry && e.Stop is not null)))
+                    {
+                        // The server may take no more sessions. Another worker has one, or is about to find out, and can do this job as well.
+                        leave = true;
+                        _working--;
+                        Move(entry, TransferState.Queued);
+                    }
+                    else
+                    {
+                        Move(entry, TransferState.Failed, j => j with { Reason = error!.Message, BytesPerSecond = 0, Remaining = null });
+                        // Without a connection the others would fail one after the other, and a refused login repeated for each can lock the account.
+                        if (noConnection)
+                            foreach (var e in _entries.Where(e => e.Job.State == TransferState.Queued))
+                                Move(e, TransferState.Paused, j => j with { Reason = error!.Message });
+                    }
                     break;
             }
             Wake();
             SignalIdle();
         }
+        return leave;
     }
 
     /// <summary>The file a job writes, or null for a folder: two jobs may fill one folder.</summary>
@@ -327,12 +365,17 @@ public sealed class TransferQueue : IAsyncDisposable
         public void SetTotal(long bytes) { lock (queue._lock) queue.Update(entry, j => j with { TotalBytes = bytes }); }
         public void Progress(long done, long total, double speed, TimeSpan? remaining)
         {
-            lock (queue._lock) queue.Update(entry, j => j with { BytesDone = done, TotalBytes = total, BytesPerSecond = speed, Remaining = remaining });
+            lock (queue._lock)
+            {
+                if (done > entry.Furthest) (entry.Furthest, entry.Failures) = (done, 0);
+                queue.Update(entry, j => j with { BytesDone = done, TotalBytes = total, BytesPerSecond = speed, Remaining = remaining });
+            }
         }
 
         public async Task<ConflictDecision> DecideAsync(ConflictInfo info, CancellationToken ct)
         {
             if (FromPolicy() is { } known) return known;
+            if (entry.Replace is { } r && r.DestinationSize == info.DestinationSize && r.DestinationModified == info.DestinationModified) return new(ConflictAction.Overwrite);
             if (queue._resolver is null) return new(ConflictAction.Skip);   // Nobody to ask: never overwrite on our own.
             await queue._prompt.WaitAsync(ct).ConfigureAwait(false);
             try
@@ -343,8 +386,18 @@ public sealed class TransferQueue : IAsyncDisposable
                 ConflictDecision decision;
                 try { decision = await queue._resolver.ResolveAsync(info, ct).ConfigureAwait(false); }
                 finally { lock (queue._lock) queue.Move(entry, TransferState.Running); }
-                if (decision.ApplyToAll && decision.Action != ConflictAction.Cancel)
-                    lock (queue._lock) queue._answers[entry.Job.Batch] = decision.Action;
+                if (decision.Action == ConflictAction.Overwrite) entry.Replace = info;
+                if (decision.ApplyToAll)
+                {
+                    List<Guid> rest = [];
+                    lock (queue._lock)
+                    {
+                        queue._answers[entry.Job.Batch] = decision.Action;
+                        if (decision.Action == ConflictAction.Cancel)
+                            rest = [.. queue._entries.Where(e => e != entry && e.Job.Batch == entry.Job.Batch && (e.Job.State.IsActive() || e.Job.State == TransferState.Paused)).Select(e => e.Job.Id)];
+                    }
+                    foreach (var id in rest) queue.Cancel(id);
+                }
                 return decision;
             }
             finally { queue._prompt.Release(); }

@@ -8,7 +8,10 @@ RUN apk add --no-cache openssh-server openssh-sftp-server \
  && chown -R tester:tester /home/tester \
  && sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config \
  && echo 'Subsystem sftp internal-sftp' >> /etc/ssh/sshd_config \
- && echo 'MaxStartups 200' >> /etc/ssh/sshd_config
+ && echo 'MaxStartups 200' >> /etc/ssh/sshd_config \
+ && adduser -D -s /bin/sh limited \
+ && echo 'limited:testpass' | chpasswd \
+ && printf 'Match User limited\n  ForceCommand internal-sftp -P setstat,fsetstat\n' >> /etc/ssh/sshd_config
 COPY authorized_keys /home/tester/.ssh/authorized_keys
 RUN chown tester:tester /home/tester/.ssh/authorized_keys && chmod 600 /home/tester/.ssh/authorized_keys
 EXPOSE 22

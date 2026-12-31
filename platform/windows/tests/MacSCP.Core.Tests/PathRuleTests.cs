@@ -91,9 +91,22 @@ public class PathRuleTests
     public void Names_windows_cannot_hold(string name) => Assert.NotNull(WindowsNames.Problem(name));
 
     [Fact]
-    public void Name_length_leaves_room_for_the_part_suffix()
+    public void Names_may_be_as_long_as_ntfs_allows()
     {
         Assert.Null(WindowsNames.Problem(new string('a', WindowsNames.MaxLength)));
         Assert.NotNull(WindowsNames.Problem(new string('a', WindowsNames.MaxLength + 1)));
+        Assert.Equal(255, WindowsNames.MaxLength);
+    }
+
+    [Theory]
+    [InlineData("/d/", "a", 255)] [InlineData("/d/", "\u6F22", 255)] [InlineData(@"C:\d\", "\U0001F600", 255)]
+    public void The_part_name_of_a_long_name_fits_and_stays_whole(string folder, string letter, int limit)
+    {
+        var part = Sftp.SftpSession.PartPath(folder + string.Concat(Enumerable.Repeat(letter, 300 / letter.Length)), "0123456789abcdef");
+        Assert.StartsWith(folder + letter, part);
+        Assert.EndsWith(".0123456789abcdef" + Sftp.SftpSession.PartSuffix, part);
+        int bytes = new System.Text.UTF8Encoding(false, throwOnInvalidBytes: true).GetByteCount(part[folder.Length..]);   // Throws for half a letter.
+        Assert.InRange(bytes, limit - 3, limit);
+        Assert.Equal("/a/b.0123456789abcdef" + Sftp.SftpSession.PartSuffix, Sftp.SftpSession.PartPath("/a/b", "0123456789abcdef"));
     }
 }

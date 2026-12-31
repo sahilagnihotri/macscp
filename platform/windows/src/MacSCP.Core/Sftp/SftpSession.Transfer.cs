@@ -27,6 +27,8 @@ public sealed partial class SftpSession
         if (Directory.Exists(local) || !overwrite && File.Exists(local)) throw MacScpException.AlreadyExists(local);
         long total = info.Size;
         var part = PartPath(local, partId);
+        var replaced = File.Exists(local) ? File.GetAttributes(local) : 0;
+        if (replaced != 0) CheckReplaceable(local, replaced);   // Now, not after gigabytes have arrived.
 
         using var source = await RunAsync(remote, async (c, t) => await c.OpenFileAsync(remote, FileAccess.Read, null, t.Token).ConfigureAwait(false), ct).ConfigureAwait(false)
             ?? throw MacScpException.NoSuchFile(remote);
@@ -52,6 +54,9 @@ public sealed partial class SftpSession
             }
             try { File.Move(part, local, overwrite); }
             catch (IOException) when (!overwrite && File.Exists(local)) { throw MacScpException.AlreadyExists(local); }
+            if ((replaced & FileAttributes.Hidden) != 0)
+                try { File.SetAttributes(local, File.GetAttributes(local) | FileAttributes.Hidden); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // The file has arrived. That counts.
         }
         catch (Exception e) when (e is not SftpException && e is IOException or UnauthorizedAccessException)
         {
@@ -62,9 +67,10 @@ public sealed partial class SftpSession
     /// <summary>
     /// Uploads through <c>remote.macscp-part</c>, same rules as <see cref="DownloadAsync"/>. An existing file is
     /// replaced only after the whole file arrived. SFTP v3 cannot rename over a file, so it is removed first and
-    /// there is a short moment without it.
+    /// there is a short moment without it. Cancelling does not interrupt that moment.
     /// </summary>
-    public async Task UploadAsync(string local, string remote, bool resume = false, bool overwrite = false, string? partId = null, Action<long, long>? progress = null, string? folder = null, CancellationToken ct = default)
+    /// <returns>What the server did not accept although the file arrived, or null.</returns>
+    public async Task<string?> UploadAsync(string local, string remote, bool resume = false, bool overwrite = false, string? partId = null, Action<long, long>? progress = null, string? folder = null, CancellationToken ct = default)
     {
         SafeFileHandle input;
         try { input = File.OpenHandle(local, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, FileOptions.Asynchronous | FileOptions.SequentialScan); }
@@ -129,14 +135,32 @@ public sealed partial class SftpSession
             (at, buffer) => { progress?.Invoke(at + buffer.Length, total); return ValueTask.CompletedTask; }, ct).ConfigureAwait(false);
 
         // On the open handle, not by path. The file is private until this point.
-        await RunAsync(part, (_, t) => output.SetAttributesAsync(permissions: mode, times: (modified, modified), cancellationToken: t), ct).ConfigureAwait(false);
+        // Some servers refuse this, and SFTP v3 has no dates before 1970 or after 2106. Neither is worth losing the upload.
+        var refused = new List<string>();
+        if (!await TrySetAsync((_, t) => output.SetAttributesAsync(permissions: mode, cancellationToken: t)).ConfigureAwait(false)) refused.Add("rights");
+        if (modified.ToUnixTimeSeconds() is < 0 or > uint.MaxValue || !await TrySetAsync((_, t) => output.SetAttributesAsync(times: (modified, modified), cancellationToken: t)).ConfigureAwait(false)) refused.Add("date");
+        async Task<bool> TrySetAsync(Func<SftpClient, CancellationToken, ValueTask> set)
+        {
+            try { await RunAsync(part, set, ct).ConfigureAwait(false); return true; }
+            catch (MacScpException e) when (e.Kind is ErrorKind.PermissionDenied or ErrorKind.Sftp) { return false; }
+        }
         await RunAsync(part, (_, t) => output.CloseAsync(t), ct).ConfigureAwait(false);
         if (await FindAsync(remote, ct).ConfigureAwait(false) is not null)
         {
             if (!overwrite) throw MacScpException.AlreadyExists(remote);
+            ct.ThrowIfCancellationRequested();
+            // From here on it goes to the end, or a cancel would leave neither the old file nor the new one under this name.
+            ct = CancellationToken.None;
             await RemoveFileAsync(remote, ct).ConfigureAwait(false);
         }
         await RenameAsync(part, remote, ct).ConfigureAwait(false);
+        return refused.Count == 0 ? null : $"the server did not take over its {string.Join(" and ", refused)}";
+    }
+
+    private static void CheckReplaceable(string local, FileAttributes attributes)
+    {
+        if (attributes.HasFlag(FileAttributes.ReadOnly)) throw MacScpException.Local($"{local} is read only");
+        if (NativeFile.WhyNotReplaceable(local) is { } reason) throw MacScpException.Local($"Cannot replace {local}: {reason}");
     }
 
     // Keeps up to Window chunks in flight and hands them on strictly in order, so what was reported or written

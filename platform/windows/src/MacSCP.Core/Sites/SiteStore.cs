@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -28,9 +30,30 @@ public sealed class SiteStore(string path, ISecretStore secrets)
         Converters = { new GuidUpper(), new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) },
     };
 
-    private readonly Lock _lock = new();
-    private List<Site>? _sites;
+    // Two windows, or two copies of the app, share the file. So each change reads it again and writes it before anybody else may.
+    private readonly string _mutex = @"Local\MacSCP-sites-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(path).ToUpperInvariant())));
     private long? _newer;
+
+    private sealed class Turn : IDisposable
+    {
+        private readonly Mutex _mutex;
+        public Turn(string name)
+        {
+            // One of the two copies may run as administrator. Then the other cannot open the mutex while it is in use, which is never long.
+            for (var end = DateTime.UtcNow.AddSeconds(10); ; Thread.Sleep(20))
+                try { _mutex = new(false, name); break; }
+                catch (UnauthorizedAccessException) when (DateTime.UtcNow < end) { }
+                catch (UnauthorizedAccessException) { throw Busy(); }
+            bool mine;
+            try { mine = _mutex.WaitOne(TimeSpan.FromSeconds(10)); }
+            catch (AbandonedMutexException) { mine = true; }   // The other one ended in the middle. The file is replaced in one step, so it is whole.
+            if (mine) return;
+            _mutex.Dispose();
+            throw Busy();
+        }
+        private static MacScpException Busy() => MacScpException.Local("Another MacSCP window is using the saved sites. Try again.");
+        public void Dispose() { _mutex.ReleaseMutex(); _mutex.Dispose(); }
+    }
 
     public static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MacSCP", "sites.json");
 
@@ -39,7 +62,7 @@ public sealed class SiteStore(string path, ISecretStore secrets)
 
     public IReadOnlyList<Site> All()
     {
-        lock (_lock)
+        using (new Turn(_mutex))
             return [.. Load().OrderBy(s => s.Folder, StringComparer.CurrentCultureIgnoreCase).ThenBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase)];
     }
 
@@ -47,7 +70,7 @@ public sealed class SiteStore(string path, ISecretStore secrets)
 
     public void Add(Site site, string? secret = null)
     {
-        lock (_lock)
+        using (new Turn(_mutex))
         {
             var sites = Writable();
             Check(site, sites);
@@ -61,7 +84,7 @@ public sealed class SiteStore(string path, ISecretStore secrets)
     /// <param name="secret">Null keeps what is saved, "" deletes it, anything else replaces it.</param>
     public void Update(Site site, string? secret = null)
     {
-        lock (_lock)
+        using (new Turn(_mutex))
         {
             var sites = Writable();
             int i = sites.FindIndex(s => s.Id == site.Id);
@@ -78,7 +101,7 @@ public sealed class SiteStore(string path, ISecretStore secrets)
 
     public void Remove(Guid id)
     {
-        lock (_lock)
+        using (new Turn(_mutex))
         {
             var sites = Writable();
             var gone = sites.Find(s => s.Id == id) ?? throw MacScpException.Local("The site no longer exists.");
@@ -90,7 +113,7 @@ public sealed class SiteStore(string path, ISecretStore secrets)
     /// <summary>Adds many. Names that exist in the folder are skipped, so importing twice duplicates nothing.</summary>
     public (int Added, int Skipped) AddImported(IEnumerable<Site> imported)
     {
-        lock (_lock)
+        using (new Turn(_mutex))
         {
             var before = Writable();
             var sites = new List<Site>(before);
@@ -127,19 +150,19 @@ public sealed class SiteStore(string path, ISecretStore secrets)
 
     private List<Site> Load()
     {
-        if (_sites is not null) return _sites;
+        _newer = null;
         string text;
         try { text = File.ReadAllText(path); }
-        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return _sites = []; }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return []; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw MacScpException.Local($"Cannot read {path}: {e.Message}", e); }
         try
         {
             var root = JsonNode.Parse(text) as JsonObject ?? throw new JsonException("not an object");
             // The version first: a newer file is recognised even if its sites mean nothing to us.
             long version = root["version"] is JsonValue v && v.TryGetValue(out long n) ? n : throw new JsonException("no version");
-            if (version > FormatVersion) { _newer = version; return _sites = []; }
+            if (version > FormatVersion) { _newer = version; return []; }
             var sites = root["sites"].Deserialize<List<Site>>(Json) ?? throw new JsonException("no sites");
-            return _sites = sites.Contains(null!) ? throw new JsonException("an empty site") : sites;
+            return sites.Contains(null!) ? throw new JsonException("an empty site") : sites;
         }
         catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException or ArgumentException)   // The last one: a key given twice.
         {
@@ -147,7 +170,7 @@ public sealed class SiteStore(string path, ISecretStore secrets)
             try { File.Move(path, aside, overwrite: false); }
             catch (Exception m) when (m is IOException or UnauthorizedAccessException) { throw MacScpException.Local($"{path} is damaged and could not be moved aside: {m.Message}", m); }
             RecoveredFrom = aside;
-            return _sites = [];
+            return [];
         }
     }
 
@@ -165,7 +188,6 @@ public sealed class SiteStore(string path, ISecretStore secrets)
                 file.Flush(flushToDisk: true);
             }
             File.Move(temporary, path, overwrite: true);
-            _sites = sites;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

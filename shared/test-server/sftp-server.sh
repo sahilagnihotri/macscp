@@ -2,13 +2,14 @@
 # Disposable OpenSSH/SFTP server for integration tests. Only ever a container, never the host.
 # Usage: sftp-server.sh start|stop|status|reset
 # Listens on 127.0.0.1:$PORT (default 2222). User: tester / password: testpass, or key in $KEYDIR.
+# User limited, same password: a server that refuses to set times and permissions.
 # Self-healing: generates the test keys and builds the image when either is missing. Used by both platforms
 # (on Windows run it from Git Bash).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 NAME="macscp-test-sftp"
 # Raise the tag when the Dockerfile changes, so that old images are rebuilt.
-IMAGE="macscp-test-sftp:2"
+IMAGE="macscp-test-sftp:3"
 PORT="${PORT:-2222}"
 KEYDIR="${KEYDIR:-$HERE/.keys}"
 

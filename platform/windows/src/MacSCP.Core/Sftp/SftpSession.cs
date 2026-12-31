@@ -8,7 +8,19 @@ public sealed partial class SftpSession(ConnectionSettings settings) : IAsyncDis
 {
     public const string PartSuffix = ".macscp-part";
     /// <summary>Where a transfer to <paramref name="destination"/> collects its bytes.</summary>
-    public static string PartPath(string destination, string? partId = null) => destination + (partId is null ? "" : "." + partId) + PartSuffix;
+    public static string PartPath(string destination, string? partId = null)
+    {
+        if (partId is null) return destination + PartSuffix;
+        var suffix = "." + partId + PartSuffix;
+        // File systems allow 255 bytes or characters. The id alone tells two part files apart, so a long name can lose its end.
+        int start = destination.LastIndexOf(destination.StartsWith('/') ? '/' : '\\') + 1, bytes = suffix.Length, end = start;
+        foreach (var rune in destination.AsSpan(start).EnumerateRunes())
+        {
+            if ((bytes += rune.Utf8SequenceLength) > 255) break;
+            end += rune.Utf16SequenceLength;
+        }
+        return destination[..end] + suffix;
+    }
 
     private SftpClient? _client;
     private string? _acceptedKey;

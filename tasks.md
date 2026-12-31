@@ -9,6 +9,7 @@
 | W7 | Signed installer (worker "installer") | platform/windows/installer/, scripts/{publish,certificate,installer,test-installer}.ps1 | awaiting-verification | |
 | W8 | Independent review (worker "reviewer") | none, works on a copy | in-progress | |
 | W9 | README, shared test vectors (worker "docs-parity") | platform/windows/README.md, shared/test-vectors/ | awaiting-verification | W-mac-parity |
+| W10 | Fixes from the review: core (lead), window (worker "reviewer") | src/MacSCP.Core, tests/MacSCP.Core.Tests (lead); src/MacSCP.App without Views/Dialogs.cs, tests/MacSCP.App.Tests without EndToEndTests.cs and OwnDesktop.cs (reviewer) | in-progress | |
 
 ## 2026-12-13
 | ID | Goal | Owned paths | Status | TODO |

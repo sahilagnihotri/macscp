@@ -34,6 +34,19 @@ public sealed class SiteTests : IDisposable
         Assert.Equal(["sites.json"], Directory.GetFiles(Path.GetDirectoryName(FilePath)!).Select(Path.GetFileName));
     }
 
+    [Fact]
+    public async Task Two_copies_of_the_app_lose_nothing()
+    {
+        SiteStore a = Store(), b = Store();
+        a.All(); b.All();
+        await Task.WhenAll(new[] { a, b, Store(), Store() }.Select((s, n) => Task.Run(() => { for (int i = 0; i < 15; i++) s.Add(New($"{n}-{i}")); })));
+        Assert.Equal(60, a.All().Count);
+        var one = b.All()[0];
+        a.Remove(one.Id);
+        Assert.DoesNotContain(one, b.All());
+        Assert.Throws<MacScpException>(() => b.Update(one));
+    }
+
     // Written out by hand in the layout Swift's JSONEncoder uses (pretty printed, sorted keys, nil left out).
     [Fact]
     public void Reads_the_mac_file_and_writes_the_same_fields()

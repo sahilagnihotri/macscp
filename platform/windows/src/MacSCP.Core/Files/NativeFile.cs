@@ -38,6 +38,14 @@ internal static partial class NativeFile
         return null;
     }
 
+    /// <summary>Why the file cannot be replaced by another one now (in use, no right to), or null. Changes nothing.</summary>
+    public static string? WhyNotReplaceable(string path)
+    {
+        const uint delete = 0x00010000, shareAll = 7;
+        using var handle = CreateFile(Extended(path), delete, shareAll, 0, OpenExisting, OpenReparsePoint, 0);
+        return handle.IsInvalid ? new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError()).Message : null;
+    }
+
     [LibraryImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", SetLastError = true)]
     private static unsafe partial uint GetFinalPathName(SafeFileHandle file, char* buffer, uint length, uint flags);
 
