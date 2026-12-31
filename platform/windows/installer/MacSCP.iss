@@ -37,6 +37,8 @@ SignedUninstaller=yes
 [Messages]
 ; MacSCP refuses to close while something is unfinished, and asks the user in its own window.
 ErrorCloseApplications=MacSCP is still open. It may be asking whether to stop its transfers: answer that question in the window of MacSCP, then choose Try again.
+; The usual text says that everything is removed, and that is not so.
+ConfirmUninstall=Do you want to remove %1 from this PC?%n%nYour settings, saved sites and passwords stay, for a later installation.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked

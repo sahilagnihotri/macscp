@@ -391,7 +391,7 @@ archives, as `COPYING` (libssh2) and `LICENSE.txt` (OpenSSL).
 
 ### Where the archives come from
 
-`scripts/deps/check-origin.py` downloads both releases again, checks the signatures of the authors, and compares file by file. Result
+`python3 scripts/deps/check-origin.py` downloads both releases again, checks the signatures of the authors, and compares file by file. Result
 of 2026-12-31, on a Windows PC:
 
 | | libssh2 1.11.1 | OpenSSL 3.5.10 |
@@ -442,7 +442,7 @@ Git ignores `Vendor/prefix`, `Vendor/prefix-*` and `Vendor/build`. The archives 
 | Script | Needs | Does, in this order | Leaves |
 |---|---|---|---|
 | `scripts/deps/build-deps.sh` | `Vendor/archives`, CMake, Perl | See above | `Vendor/prefix*`, `Vendor/build`, headers in `Sources/CSSH/include` |
-| `scripts/deps/check-origin.py` | Python 3, curl, gpg, the internet | See above | Nothing. With `--downloads FOLDER`, the downloads |
+| `python3 scripts/deps/check-origin.py` | Python 3, curl, gpg, the internet | See above | Nothing. With `--downloads FOLDER`, the downloads |
 | `scripts/build.sh` | `Vendor/archives`, CMake, Perl | `build-deps.sh`, then `swift build --disable-sandbox` with your arguments, such as `-c release` | `.build` |
 | `scripts/test.sh` | Docker | 1. `build-deps.sh` 2. starts the test server when it is down 3. debug tests 4. release tests 5. `test-x86.sh`. Stops at the first failure | `.build`, the running test server |
 | `scripts/test-x86.sh` | The test server running, Rosetta, Xcode | 1. checks for Rosetta 2. `build-deps.sh` 3. builds the tests for x86_64 4. checks that each bundle is x86_64 and runs it | `.build` |

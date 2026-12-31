@@ -16,3 +16,10 @@
 - Tests: `EndingTests`, the stage "Upgrading during a transfer" in `test-installer.ps1`, and one more broken installer in `-Falsify` (11 installers, all judged correctly). Four defects for `EndingTests` were all noticed.
 - Not tried: "Ignore the error and continue" in the visible setup.
 - Pictures of windows on the hidden desktop come out blank, also of windows this change does not touch. The question was therefore worked by UI Automation, but not seen in a picture.
+
+## W-installer-seen: the wizard on Windows 11 (2026-12-31)
+- Every page was looked at in pictures of the setup window: folder, desktop icon, ready, installing, end page with "Launch MacSCP". Names, texts and icon are right, the desktop icon points to the program, the app starts. The removal refuses while the app runs, then leaves nothing.
+- Changed: the removal said that everything goes. It now says that settings, sites and passwords stay.
+- `installer.ps1 -Timestamp` works. The setup, MacSCP.exe, MacSCP.dll and MacSCP.Core.dll carry a DigiCert timestamp. That setup was a trial in `artifacts/own/checks` and is gone, the standard output folder was not touched.
+- SmartScreen: open. A copy marked as downloaded (ZoneId=3) was made but not started, because Windows then asks Microsoft about the file. So the warning in README.md is still not confirmed by sight.
+- Open: Windows 10. The picture in the wizard is the plain box of Inno Setup, only a matter of looks.
