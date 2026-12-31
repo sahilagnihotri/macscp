@@ -38,7 +38,7 @@ Design: docs/superpowers/specs/2026-12-31-windows-version-design.md. Plan: docum
 - [ ] W-otp-sessions DEFER(W-otp-sessions): on a server with `MaxSessions 1`, dragging a file to Explorer during a transfer would probably get the message "allows only one session for each login". Not tested. Transfers themselves work there after one more login.
 - [ ] W-otp-real DEFER(W-otp-real): logins with one time codes were tried only against the PAM container in shared/test-server/otp, not with a real Duo, Google Authenticator or Windows OpenSSH server.
 - [ ] W-queue-kept DEFER(W-queue-kept): the queue is not kept between runs. Part files stay and are continued when the same transfer is started again.
-- [ ] W-part-orphans DEFER(W-part-orphans): when the source changed, its old part file is not used and not removed.
+- [ ] W-part-orphans-old DEFER(W-part-orphans-old): part files of versions before 2027-01-01 have another name, so they are neither continued nor removed.
 - [ ] W-motw DEFER(W-motw): downloads do not get the mark of the web, so SmartScreen does not check programs that were downloaded over SFTP.
 - [ ] W-arm64 DEFER(W-arm64): only x64 is built. It should run emulated on ARM PCs, which is not tested.
 - [ ] W-installer-seen DEFER(W-installer-seen): every page of the wizard was looked at on Windows 11. Not seen: the SmartScreen warning on a downloaded copy (Windows would ask Microsoft about the file), Windows 10, "Ignore the error and continue" in the setup, and a real sign-out during a transfer.

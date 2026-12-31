@@ -11,6 +11,7 @@
 - Installer (90cac75): the removal says that settings, sites and passwords stay. `-Timestamp` was tried and works.
 - W-queue-speed (4a95ca2): the work for one transfer no longer grows with the length of the queue. Pausing 20,000 transfers one by one: from 80 s to 0.2 s.
 - W-link-target (d6b0f9b): the question about a taken name says when a link would be replaced.
+- W-part-orphans (fb37ede): when a source changed and its new version has arrived, the part file of the old version is removed. On the server only a private file of the same user that did not change for two minutes, on the PC only one that no program has open.
 - `scripts/falsify.py` runs the tests that noticed something once more without a defect. Before, a broken test server made every defect look noticed. That happened when a defect followed a link out of its test and changed the rights of the home folder of the test server. The tests wait up to four minutes now, because the PC can be very busy.
 - Files from Explorer can be dropped on the pane of this PC, and Windows copies them with its own window (20075b0).
 - Connecting can be stopped with Esc or a button (20075b0).
