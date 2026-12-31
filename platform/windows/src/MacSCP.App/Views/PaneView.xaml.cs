@@ -67,7 +67,12 @@ public partial class PaneView : UserControl
         _main.Active = _pane;
         if (e.NewFocus is ListViewItem { Content: Row row }) _cursor = (_pane.Path, row.Name, List.Items.IndexOf(row));
     }
-    private void OnListMouseDown(object s, MouseButtonEventArgs e) { if (!List.IsKeyboardFocusWithin) FocusList(); }
+    // A row that is clicked takes the keyboard itself. Nothing may scroll before that, or the click lands on another row.
+    private void OnListMouseDown(object s, MouseButtonEventArgs e)
+    {
+        _main.Active = _pane;
+        if (!List.IsKeyboardFocusWithin && RowAt(e.OriginalSource) is null) List.Focus();
+    }
 
     /// <summary>The row with the cursor, which is not always a selected one.</summary>
     public Row? Current => (Keyboard.FocusedElement as ListViewItem)?.Content as Row ?? List.SelectedItem as Row;

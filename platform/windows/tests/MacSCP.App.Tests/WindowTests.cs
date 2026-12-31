@@ -113,6 +113,37 @@ public sealed class WindowTests : IDisposable
         return Task.CompletedTask;
     });
 
+    private static void MouseDown(UIElement target)
+    {
+        foreach (var kind in new[] { Mouse.PreviewMouseDownEvent, Mouse.MouseDownEvent })
+            target.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left) { RoutedEvent = kind });
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task A_click_takes_the_row_under_the_mouse_and_scrolls_nothing(bool onRow) => WithAsync(async (w, list, pane) =>
+    {
+        for (int i = 0; i < 300; i++) File.WriteAllText(Path.Combine(Files, "sub", $"n{i}"), "");
+        await pane.GoAsync(Path.Combine(Files, "sub"));
+        list.ScrollIntoView(pane.Rows[^1]);
+        Pump();
+        w.LocalView.FocusPath();
+        var m = (MainModel)w.DataContext;
+        m.Active = m.Remote;
+        var scroll = All<ScrollViewer>(list).First();
+        double before = scroll.VerticalOffset;
+        Assert.True(before > 200);
+        MouseDown(onRow ? All<ListViewItem>(list).Single(r => (r.Content as Row)?.Name == "n296") : scroll);
+        Pump();
+        Assert.Equal(before, scroll.VerticalOffset);
+        Assert.True(list.IsKeyboardFocusWithin);
+        Assert.True(pane.IsActive);
+        if (!onRow) return;
+        Assert.Equal(["n296"], pane.Selected.Select(r => r.Name));
+        Assert.Equal("n296", Cursor);
+    });
+
     [Fact]
     public Task A_typed_path_is_opened_and_a_wrong_one_is_explained() => WithAsync(async (w, list, pane) =>
     {
