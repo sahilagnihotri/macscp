@@ -4,15 +4,10 @@
 | ID | Goal | Owned paths | Status | TODO |
 |----|------|-------------|--------|------|
 | W1 | Folder split | platform/osx/, shared/ | awaiting-verification (needs a Mac run) | W1-mac-verify |
-| W2 to W5 | Core, sites, app, end to end test | platform/windows/src/, tests/ | verified (see Fixed.md) | |
-| W6 | Full falsification, release run, security review | platform/windows/tests/, scripts/falsify.py | in-progress | |
-| W7 | Signed installer (worker "installer") | platform/windows/installer/, scripts/{publish,certificate,installer,test-installer}.ps1 | awaiting-verification | |
-| W8 | Independent review (worker "reviewer") | none, works on a copy | in-progress | |
-| W9 | README, shared test vectors (worker "docs-parity") | platform/windows/README.md, shared/test-vectors/ | awaiting-verification | W-mac-parity |
-| W10 | Fixes from the review: core (lead), window (worker "reviewer") | src/MacSCP.Core, tests/MacSCP.Core.Tests (lead); src/MacSCP.App without Views/Dialogs.cs, tests/MacSCP.App.Tests without EndToEndTests.cs and OwnDesktop.cs (reviewer) | in-progress | |
-| W11 | Edit, core and model (lead) | src/MacSCP.Core/Editing, src/MacSCP.App/Models/EditModel.cs | in-progress | W-edit |
-| W12 | Compare and synchronise, core (lead) | src/MacSCP.Core/Sync | in-progress | W-sync |
-| W13 | Tabs, after W10 | src/MacSCP.App/Views/MainWindow*, SessionView* | queued | W-tabs |
+| W14 | Deliberate defects for tabs, edit, synchronise (lead) | platform/windows/scripts/falsify.py | in-progress | |
+| W15 | README for the new features (worker "readme") | platform/windows/README.md, README.md | in-progress | |
+| W16 | Independent review of the new features (worker "final-review") | none, works on a copy | in-progress | |
+| W17 | Final gates: release run, coverage, new installer and its test (lead) | platform/windows/ | in-progress | |
 
 ## 2026-12-13
 | ID | Goal | Owned paths | Status | TODO |
