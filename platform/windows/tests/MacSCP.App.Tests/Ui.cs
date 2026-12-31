@@ -31,10 +31,13 @@ internal static class Ui
     /// <summary>Runs a whole test on the UI thread, awaits included.</summary>
     public static Task RunAsync(Func<Task> test) => Thread.Value.InvokeAsync(test).Task.Unwrap();
 
+    /// <summary>Seconds. Shorter in scripts/falsify.py, where most waits are in vain on purpose.</summary>
+    public static readonly int Patience = int.TryParse(Environment.GetEnvironmentVariable("MACSCP_PATIENCE"), out var s) ? s : 240;
+
     /// <summary>The limit is only for a real hang. A PC that is busy with other work can need many times the usual time.</summary>
-    public static async Task UntilAsync(Func<bool> done, string what, int seconds = 60)
+    public static async Task UntilAsync(Func<bool> done, string what, int seconds = 0)
     {
-        for (var end = DateTime.UtcNow.AddSeconds(seconds); !done(); await Task.Delay(20))
+        for (var end = DateTime.UtcNow.AddSeconds(Math.Max(seconds, Patience)); !done(); await Task.Delay(20))
             if (DateTime.UtcNow > end) Assert.Fail("Waited in vain for: " + what);
     }
 }
@@ -46,7 +49,7 @@ internal sealed partial class FakeDialogs : IDialogs
     public Func<string, bool> OnConfirm = t => throw new InvalidOperationException("Unexpected question: " + t);
     public Func<Func<string, string?>, string?> OnText = _ => throw new InvalidOperationException("Unexpected question for a text");
     public Func<string?, (string, bool)?> OnSecret = r => throw new InvalidOperationException("Unexpected question for a password: " + r);
-    public Func<FileProperties, int?> OnProperties = _ => null;
+    public Func<FileProperties, Rights?> OnProperties = _ => null;
     public Func<ConflictInfo, ConflictDecision> OnConflict = i => throw new InvalidOperationException("Unexpected conflict: " + i.Name);
     public HostKeyDecision HostKey = HostKeyDecision.TrustOnce;
     public int HostKeysAsked;
@@ -60,7 +63,7 @@ internal sealed partial class FakeDialogs : IDialogs
     public List<SyncModel> Synchronised { get; } = [];
     public void Synchronise(SyncModel model) => Synchronised.Add(model);
     public void Error(string title, string text) => Errors.Add($"{title}: {text}");
-    public int? Properties(FileProperties properties) => OnProperties(properties);
+    public Rights? Properties(FileProperties properties) => OnProperties(properties);
     public Task<HostKeyDecision> DecideAsync(HostKeyInfo info, CancellationToken ct) { Interlocked.Increment(ref HostKeysAsked); return Task.FromResult(HostKey); }
     public Task<ConflictDecision> ResolveAsync(ConflictInfo info, CancellationToken ct) => Task.FromResult(OnConflict(info));
 }

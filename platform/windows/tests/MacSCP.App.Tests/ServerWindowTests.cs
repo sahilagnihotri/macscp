@@ -15,7 +15,7 @@ using MacSCP.Core.Transfers;
 namespace MacSCP.App.Tests;
 
 /// <summary>The real window and the real dialogs with the disposable server.</summary>
-public sealed class ServerWindowTests(TestServer server) : IClassFixture<TestServer>
+public sealed partial class ServerWindowTests(TestServer server) : IClassFixture<TestServer>
 {
     private string New(string name) => Directory.CreateDirectory(Path.Combine(server.Local, name)).FullName;
 
@@ -31,7 +31,7 @@ public sealed class ServerWindowTests(TestServer server) : IClassFixture<TestSer
     /// <summary>Waits for something that a dialog may hold up, and says which one did.</summary>
     private static async Task<bool> EndAsync(Task<bool> task)
     {
-        if (await Task.WhenAny(task, Task.Delay(90_000)) == task) return await task;
+        if (await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(Ui.Patience))) == task) return await task;
         var open = Application.Current.Windows.OfType<Window>().Where(w => w is not MainWindow).ToList();
         var said = string.Join(" / ", open.SelectMany(w => WindowTests.All<TextBlock>(w)).Select(t => t.Text));
         open.ForEach(w => w.Close());

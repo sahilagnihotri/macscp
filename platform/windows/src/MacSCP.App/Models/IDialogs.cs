@@ -22,8 +22,21 @@ public partial interface IDialogs : IHostKeyPrompter, IConflictResolver
     void Synchronise(SyncModel model);
     void Error(string title, string text);
     /// <summary>Shows the properties and returns new permissions, or null when nothing should change.</summary>
-    int? Properties(FileProperties properties);
+    Rights? Properties(FileProperties properties);
 }
 
 /// <param name="Permissions">Null when they do not apply: on this PC, or for a link.</param>
-public sealed record FileProperties(string Name, string Location, string Kind, string Size, string Modified, string? LinkTarget, int? Permissions);
+public sealed record FileProperties(string Name, string Location, string Kind, string Size, string Modified, string? LinkTarget, int? Permissions)
+{
+    /// <summary>Adds up what is in the folders and tells how far it is. Null when there is no folder.</summary>
+    public Func<Action<string>, CancellationToken, Task>? Measure { get; init; }
+    /// <summary>There are folders whose contents can get new rights too.</summary>
+    public bool HasInside { get; init; }
+}
+
+/// <summary>New rights.</summary>
+/// <param name="Inside">Also for everything in the folders.</param>
+public readonly record struct Rights(int Mode, bool Inside = false)
+{
+    public static implicit operator Rights(int mode) => new(mode);
+}

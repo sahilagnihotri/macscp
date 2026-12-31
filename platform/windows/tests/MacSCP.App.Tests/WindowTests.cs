@@ -47,7 +47,14 @@ public sealed class WindowTests : IDisposable
             Assert.True(list.IsKeyboardFocusWithin, "The list did not take the keyboard");
             await test(w, list, pane);
         }
-        catch (Exception e) { Console.Error.WriteLine(e); throw; }   // Now, in case a dialog that nobody answers keeps the test from ending.
+        catch (Exception e)
+        {
+            Console.Error.WriteLine(e);   // Now, in case something still keeps the test from ending.
+            // Without a connection and without dialogs the window closes and asks nothing.
+            foreach (var open in Application.Current.Windows.Cast<Window>().Where(o => o != w).ToList()) open.Close();
+            foreach (var s in w?.Sessions.ToList() ?? []) await Task.WhenAny(s.Model.DisconnectAsync(), Task.Delay(10_000));
+            throw;
+        }
         finally { w?.Close(); OneWindow.Release(); }
     });
 

@@ -175,12 +175,13 @@ public sealed partial class Dialogs(Window owner, Action? come = null) : IDialog
         box.Ask();
     }
 
-    public int? Properties(FileProperties p)
+    public Rights? Properties(FileProperties p)
     {
         var box = new Box(owner, "Properties", p.Name, null);
         var table = box.Table();
-        foreach (var (label, value) in new[] { ("Kind", p.Kind), ("Folder", p.Location), ("Size", p.Size), ("Modified", p.Modified), ("Points to", p.LinkTarget ?? "") })
+        foreach (var (label, value) in new[] { ("Kind", p.Kind), ("Folder", p.Location), ("Size", p.Measure is null ? p.Size : ""), ("Modified", p.Modified), ("Points to", p.LinkTarget ?? "") })
             if (value.Length > 0) box.Line(table, label, value);
+        if (p.Measure is { } measure) Count(box, table, measure);
         if (p.Permissions is not { } mode)
         {
             box.Answer("Close", () => box.DialogResult = true, isDefault: true, isCancel: true);
@@ -191,6 +192,8 @@ public sealed partial class Dialogs(Window owner, Action? come = null) : IDialog
         var grid = new UniformGrid { Columns = 3, HorizontalAlignment = HorizontalAlignment.Left };
         var octal = new TextBox { MaxLength = 4, Width = 72, HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 6, 0, 0) };
         AutomationProperties.SetAutomationId(octal, "Octal"); AutomationProperties.SetName(octal, "Rights as a number");
+        var inside = new CheckBox { Content = "Also for everything inside", Margin = new(0, 6, 0, 0) };
+        AutomationProperties.SetAutomationId(inside, "Inside");
         var boxes = new CheckBox[9];
         bool busy = false;
         int before = mode;
@@ -209,6 +212,12 @@ public sealed partial class Dialogs(Window owner, Action? come = null) : IDialog
             box.Line(table, who[row], line);
         }
         box.Line(table, "As a number", octal);
+        if (p.HasInside)
+        {
+            box.Line(table, "", inside);
+            box.Line(table, "", "Folders inside can then also be opened by everyone who may read them.");
+            inside.Click += (_, _) => Show();
+        }
         set = box.Answer("Change rights", () => box.DialogResult = true, isDefault: true);
         box.Answer("Close", null, isCancel: true);
         void Show()
@@ -216,7 +225,7 @@ public sealed partial class Dialogs(Window owner, Action? come = null) : IDialog
             busy = true;
             for (int i = 0; i < 9; i++) boxes[i].IsChecked = (mode & (0x100 >> i)) != 0;
             octal.Text = Convert.ToString(mode, 8).PadLeft(3, '0');
-            set.IsEnabled = mode != before || p.Kind.Length == 0;
+            Allow();
             busy = false;
         }
         octal.TextChanged += (_, _) =>
@@ -229,10 +238,11 @@ public sealed partial class Dialogs(Window owner, Action? come = null) : IDialog
             for (int i = 0; i < 9; i++) boxes[i].IsChecked = (mode & (0x100 >> i)) != 0;
             busy = false;
             octal.CaretIndex = caret;
-            set.IsEnabled = mode != before || p.Kind.Length == 0;
+            Allow();
         };
+        void Allow() => set.IsEnabled = mode != before || p.Kind.Length == 0 || inside.IsChecked == true;
         Show();
-        return box.Ask() ? mode : null;
+        return box.Ask() ? new Rights(mode, inside.IsChecked == true) : null;
     }
 
     // ---- asked by the core, from its own threads

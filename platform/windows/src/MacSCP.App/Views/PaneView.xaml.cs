@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -140,6 +141,29 @@ public partial class PaneView : UserControl
     private async void OnUp(object s, RoutedEventArgs e) => await _pane.UpAsync();
     private async void OnHome(object s, RoutedEventArgs e) => await _pane.HomeAsync();
     private async void OnDrives(object s, RoutedEventArgs e) => await _pane.GoAsync(LocalSource.Drives);
+    private void OnBookmarks(object s, RoutedEventArgs e) => ShowBookmarks();
+
+    /// <summary>The remembered folders of this side, and an entry that remembers or forgets the one on screen.</summary>
+    public void ShowBookmarks()
+    {
+        if (!_pane.HasSource) return;
+        var known = _main.BookmarksOf(_pane);
+        var menu = new ContextMenu { PlacementTarget = BookmarksButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        var toggle = new MenuItem { Header = known.Contains(_pane.Path) ? "Forget this folder" : "Remember this folder", IsEnabled = _pane.IsInFolder };
+        toggle.Click += (_, _) => _main.ToggleBookmark(_pane);
+        menu.Items.Add(toggle);
+        if (known.Count > 0) menu.Items.Add(new Separator());
+        foreach (var folder in known)
+        {
+            var item = new MenuItem { Header = new TextBlock { Text = folder } };   // As plain text an underscore would become a shortcut.
+            AutomationProperties.SetName(item, folder);
+            item.Click += async (_, _) => { if (await _pane.GoAsync(folder)) FocusList(); };
+            menu.Items.Add(item);
+        }
+        BookmarksButton.ContextMenu = menu;
+        menu.IsOpen = true;
+    }
+
     private void OnCloseError(object s, RoutedEventArgs e) => _pane.Error = null;
     private void OnLogin(object s, RoutedEventArgs e) => LoginRequested?.Invoke();
     private void OnReconnect(object s, RoutedEventArgs e) => ReconnectRequested?.Invoke();

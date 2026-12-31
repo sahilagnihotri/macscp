@@ -16,7 +16,9 @@ server gets a tab of its own. The layout and the keys follow WinSCP Commander. W
   when everything has arrived.
 - Ask when a file exists: replace, keep both, skip or cancel, for one file or for the rest of the transfer.
 - Create, rename and delete, and change the rights of files on the server.
-- Drag files between the panes, from Explorer to the server, and from the PC pane to Explorer.
+- Drag files between the panes, from Explorer to either side, and from the PC pane to Explorer.
+- Move files to another folder on the same side, make empty files, select by name, count the size of folders, and change the rights of everything in a folder.
+- Bookmarks for folders, kept for each server.
 - Follow the light, dark or high contrast setting of Windows.
 
 What it does to be safe:
@@ -125,26 +127,32 @@ Good to know:
 | Ctrl+H | Home folder |
 | Alt+Left, Alt+Right | Back, forward |
 | Ctrl+L | Type a path. Enter goes there, Esc returns to the list |
+| Ctrl+B | Bookmarks: go to a folder you remembered, or remember this one |
 | Ins | Mark the row and go to the next |
 | Ctrl+A | Select all |
+| Num +, Num -, or Ctrl+Plus, Ctrl+Minus | Select or deselect by name, for example `*.log; *.txt`. `old*/` with a slash means folders |
+| Num *, or Ctrl+I | Invert the selection |
 | F2 | Rename |
 | Shift+F2 | Compare the two folders on screen |
 | F4 | Edit in your editor |
 | Shift+F4 | Edit, and choose the editor |
 | F5 | Copy to the other pane |
 | F6 | Move to the other pane |
+| Shift+F6 | Move to another folder on the same side. Never replaces a file |
 | F7 | New folder |
+| Shift+F7 | New empty file |
 | F8, Del | Delete |
 | F9, Alt+Enter | Properties and rights |
 | F10 | Quit |
 | Ctrl+R | Refresh |
-| Ctrl+Alt+H | Show or hide names that start with a dot |
+| Ctrl+Alt+H | Show or hide names that start with a dot, and files that Windows marks as hidden |
 | Ctrl+F3 to Ctrl+F7 | Sort by name, extension, date, size, rights. Again: the other way round |
 | Ctrl+S | Synchronise the two folders |
 | Ctrl+N | New session. When one is open, the next server gets its own tab |
 | Ctrl+Tab, Ctrl+Shift+Tab | Next tab, previous tab |
 | Ctrl+W | Close the tab. The last one only disconnects |
 | Ctrl+Shift+D | Disconnect |
+| Esc | Stop connecting |
 | Ctrl+Q | Go to the transfers. There Del cancels the selected ones, and Tab returns to the files |
 
 F5, F6, F8 and F9 act on the selected rows, or on the row with the cursor when none is selected.
@@ -157,6 +165,7 @@ While you type in a text box, these keys belong to the text box.
 |---|---|
 | Sites | `%APPDATA%\MacSCP\sites.json`, the same format as on the Mac. It never holds a password |
 | Window position, last folder on this PC, hidden files on or off, your editor | `%APPDATA%\MacSCP\state.json` |
+| Bookmarks | `%APPDATA%\MacSCP\bookmarks.json` |
 | Copies of files that are open in an editor | `%LOCALAPPDATA%\MacSCP\edit` |
 | Passwords and passphrases you chose to save | Windows Credential Manager, as `MacSCP/<site id>` |
 | Keys of known servers | `%USERPROFILE%\.ssh\known_hosts`, shared with `ssh`. `%ProgramData%\ssh\ssh_known_hosts` is read too, never written |
@@ -191,7 +200,6 @@ What it does in detail, and what the signature is worth: [installer/README.md](i
 - Recognise files that were deleted on one side when synchronising both ways. They are copied back.
 - Synchronise by itself when something changes.
 - Drag files from the server to Explorer.
-- Move files to another folder on the same server. Rename only changes the name.
 - Servers that ask for a one time code.
 - `Include` and `Match` in an OpenSSH config. They are skipped with a warning.
 - PuTTY keys (`.ppk`). Convert them with PuTTYgen first.

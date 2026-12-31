@@ -2,8 +2,10 @@
 
 Usage: python scripts/falsify.py [part of a defect name ...]
 Needs the test container (scripts/test.ps1 starts it). Works in five copies under artifacts/falsify, which are kept
-so the next run builds faster. Which test noticed a defect is remembered there too, and that test is asked first the next time.
+so the next run builds faster. At the end the tests that noticed something run once more without a defect: when one fails then too,
+the PC or the test server is at fault and the run proves nothing. Which test noticed a defect is remembered there too, and that test is asked first the next time.
 A failure only counts when it happens twice: with several builds at once, a test can also fail because the PC is slow. The real sources are never touched. Exit code 1 when a defect goes unnoticed.
+Never add a defect that can reach anything outside the folders of its test: the broken code really runs.
 """
 import json, msvcrt, os, queue, re, subprocess, sys, threading
 from concurrent.futures import ThreadPoolExecutor
@@ -246,7 +248,21 @@ M=[
 ('window: selected row invisible with a contrast theme','App/Themes/Contrast.xaml','"HereTint" Color="{DynamicResource {x:Static SystemColors.HighlightColorKey','"HereTint" Color="{DynamicResource {x:Static SystemColors.WindowColorKey','*WindowTests'),
 ('window: reason of a pause not shown','App/Models/TransfersModel.cs',' + (Job.Reason is { } why ? ": " + why : "")','','*WindowTests'),
 ('window: pause for a reason is no problem','App/Models/TransfersModel.cs','TransferState.Done or TransferState.Paused, Reason','TransferState.Done, Reason','*WindowTests'),
+('new file replaces one on the PC',L,'if (Exists(Checked(path))) throw MacScpException.AlreadyExists(path);\n        new FileStream(path, FileMode.CreateNew)','new FileStream(path, FileMode.Create)','*LocalSourceTests'),
+('move: into itself is tried','App/Models/MainModel.Commands.cs','cannot be moved into itself.")','x")','*CommandTests'),
+('move: folder may have been swapped','App/Models/MainModel.Commands.cs','await EnsureSameAsync(source, path, folder);\n                await source.RenameAsync','await source.RenameAsync','*CommandTests'),
+('move: goes to what Windows calls the real folder','App/Models/MainModel.Commands.cs','pane.Side == Side.Local ? there : real','real','*CommandTests'),
+('select: takes out instead of adding','App/Models/MainModel.Commands.cs','if (add) names.Add','if (!add) names.Add','*CommandTests'),
+('size: counts the folder itself','App/Models/MainModel.Commands.cs','rows.Count == 1 ? 1 : 0','0','*ServerWindowTests'),
+('size: links are followed','Files/FileTree.cs','if (e.IsDirectory) { open.Push','if (e.IsDirectory || e.Kind == FileKind.Symlink) { open.Push','*FileTreeTests'),
+('rights: links are followed','Files/FileTree.cs','entries.Where(e => e.Kind != FileKind.Symlink)','entries','*FileTreeTests'),
+('rights: folder shut too early','Files/FileTree.cs','bool first = !Shuts(mode);','bool first = true;','*FileTreeTests'),
+('rights: folder opened too late','Files/FileTree.cs','bool first = !Shuts(mode);','bool first = false;','*FileTreeTests'),
+('rights: the tree of a shared folder without a question','App/Models/MainModel.cs','if (inside && await IsSharedAsync','if (false && await IsSharedAsync','*CommandTests'),
+('bookmarks: written over when unreadable','App/Models/Bookmarks.cs','catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)','catch (Exception e) when (e is not JsonException)','*CommandTests'),
+('bookmarks: the same for every user','App/Models/Bookmarks.cs','$"{site.Username}@','$"@','*CommandTests'),
 ]
+os.environ['MACSCP_PATIENCE'] = '40'   # Below the time limit of the test program, so that a wait in vain names its test.
 slots = queue.Queue(); writing = threading.Lock()
 def prepare(n):
     slot = os.path.join(work, f'slot{n}')
@@ -259,9 +275,9 @@ def prepare(n):
 def copy(a, b):
     data = open(a, 'rb').read()
     if not os.path.exists(b) or open(b, 'rb').read() != data: open(b, 'wb').write(data)
-def failures(tests):
+def failures(tests, limit=120):
     p = subprocess.Popen(tests, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace')
-    try: out = p.communicate(timeout=120)[0]
+    try: out = p.communicate(timeout=limit)[0]
     except subprocess.TimeoutExpired:   # A window that waits for an answer can outlive the time limit of the test program.
         subprocess.run(['taskkill', '/T', '/F', '/PID', str(p.pid)], capture_output=True)
         p.communicate()
@@ -269,6 +285,19 @@ def failures(tests):
     if p.returncode == 3: return {'the tests hang'}, 3   # They reached their own time limit.
     if p.returncode not in (0, 2, 8): return {'the tests crash'}, p.returncode
     return set(re.findall(r'^failed MacSCP\.(?:Core|App)\.Tests\.(\S+?)(?:\(| \()', out, re.M)), p.returncode
+noticed = {'MacSCP.App.Tests': set(), 'MacSCP.Core.Tests': set()}
+def sound(suite):
+    """The tests that failed without any defect."""
+    if not noticed[suite]: return set()
+    slot = slots.get(); slots.put(slot)   # Nothing else runs any more.
+    t = os.path.join(slot, 'platform', 'windows', 'tests', suite)
+    b = subprocess.run(['dotnet', 'build', t, '-v', 'quiet', '-nologo', '-p:TreatWarningsAsErrors=false', '--disable-build-servers'], capture_output=True, text=True)
+    if b.returncode: return {'does not build'}
+    os.environ['MACSCP_PATIENCE'] = '120'
+    exe = [os.path.join(t, 'bin', 'Debug', 'net11.0-windows', *(['win-x64'] if 'App' in suite else []), suite + '.exe'), '--timeout', '5m', '--progress', 'off', '--parallel', 'all']
+    exe += ['--filter-method', *('*.' + x for x in noticed[suite])]
+    failed = failures(exe, 330)[0]
+    return failed and failures(exe, 330)[0] & failed
 def run(m):
     name, file, old, new, flt = m
     slot = slots.get()
@@ -293,6 +322,7 @@ def run(m):
                     known[name] = sorted(failed)[0]
                     with open(memory, 'w', encoding='utf-8') as f: json.dump(known, f, indent=0)
         finally: open(p, 'wb').write(original)
+        with writing: noticed[suite] |= failed - {'the tests hang', 'the tests crash'}
         return f'noticed   {name}: {len(failed)} ({", ".join(sorted(failed)[:3])})' if failed else f'NOT NOTICED {name} (exit {code})'
     finally: slots.put(slot)
 os.makedirs(work, exist_ok=True)
@@ -311,4 +341,6 @@ with ThreadPoolExecutor(copies) as ex:
     for line in ex.map(run, todo):
         bad += not line.startswith('noticed'); print(line, flush=True)
 print(f'{len(todo) - bad} of {len(todo)} defects noticed')
-sys.exit(bad > 0)
+wrong = set().union(*map(sound, noticed))
+if wrong: print('PROVES NOTHING: without a defect these fail too: ' + ', '.join(sorted(wrong)))
+sys.exit(bad > 0 or bool(wrong))

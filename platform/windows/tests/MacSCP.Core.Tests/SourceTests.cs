@@ -35,6 +35,16 @@ public sealed class LocalSourceTests : IDisposable
     }
 
     [Fact]
+    public async Task Makes_an_empty_file_and_replaces_none()
+    {
+        await Recorded.MakeFileAsync(P("new"));
+        Assert.Equal(0, new FileInfo(P("new")).Length);
+        File.WriteAllText(P("there"), "old");
+        await Expect.Error(ErrorKind.AlreadyExists, () => Recorded.MakeFileAsync(P("there")));
+        Assert.Equal("old", File.ReadAllText(P("there")));
+    }
+
+    [Fact]
     public async Task Drives_are_the_top()
     {
         var root = Path.GetPathRoot(_dir)!;

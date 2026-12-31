@@ -242,7 +242,7 @@ internal sealed partial class Driver : IDisposable
     public async Task<int> QuitAsync()
     {
         await ClickAsync("KeyQuit");
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(Ui.Patience));
         await _process.WaitForExitAsync(limit.Token);
         Assert.Equal("", await _errors);
         return _process.ExitCode;

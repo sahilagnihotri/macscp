@@ -66,7 +66,7 @@ running = []
 for name, sub in (('Core', ''), ('App', 'win-x64')):   # Side by side, like scripts/test.ps1.
     if one and '--' + name.lower() not in flags: continue
     exe = os.path.join(root, 'tests', f'MacSCP.{name}.Tests', 'bin', kind, 'net11.0-windows', sub, f'MacSCP.{name}.Tests.exe')
-    running.append(subprocess.Popen([exe, '--timeout', '12m', '--fail-skips', 'on', '--progress', 'off', '--parallel', 'all', *tests], stdout=subprocess.PIPE, stderr=subprocess.STDOUT))
+    running.append(subprocess.Popen([exe, '--timeout', '25m', '--fail-skips', 'on', '--progress', 'off', '--parallel', 'all', *tests], stdout=subprocess.PIPE, stderr=subprocess.STDOUT))
 codes = []
 for r in running:
     sys.stdout.write(r.communicate()[0].decode('utf-8', 'replace')); codes.append(r.returncode)

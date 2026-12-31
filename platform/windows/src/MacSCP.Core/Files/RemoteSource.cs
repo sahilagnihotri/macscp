@@ -35,6 +35,7 @@ public sealed class RemoteSource(SftpSession session, string displayName, Func<s
 
     public Task<FileEntry?> FindAsync(string path, CancellationToken ct = default) => Session.FindAsync(path, ct);
     public Task MakeDirectoryAsync(string path, CancellationToken ct = default) => Session.MakeDirectoryAsync(path, ct);
+    public Task MakeFileAsync(string path, CancellationToken ct = default) => Session.TouchAsync(path, ct);
     public Task RemoveFileAsync(string path, CancellationToken ct = default) => Session.RemoveFileAsync(path, ct);
     public Task RenameAsync(string from, string to, CancellationToken ct = default) => Session.RenameAsync(from, to, ct);
 

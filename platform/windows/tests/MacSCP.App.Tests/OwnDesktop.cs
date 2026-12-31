@@ -31,7 +31,7 @@ internal static class OwnDesktop
         AssignProcessToJobObject(job, child.Process);
         ResumeThread(child.Thread);
         // A dialog nobody answers holds up the UI thread, and then the tests' own time limit does not end the process.
-        if (WaitForSingleObject(child.Process, 15 * 60_000) != 0) { Console.Error.WriteLine("The tests hang: stopped after 15 minutes."); Environment.Exit(99); }
+        if (WaitForSingleObject(child.Process, 30 * 60_000) != 0) { Console.Error.WriteLine("The tests hang: stopped after 30 minutes."); Environment.Exit(99); }
         GetExitCodeProcess(child.Process, out int code);
         Environment.Exit(code);
     }

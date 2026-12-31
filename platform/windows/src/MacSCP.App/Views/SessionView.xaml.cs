@@ -18,7 +18,7 @@ public partial class SessionView : UserControl
     private sealed record Command(string Label, string? Glyph, Key Key, ModifierKeys Modifiers, Func<bool> Can, Func<Task> Run, Func<bool>? IsOn = null)
     {
         public string Shortcut => Key == Key.None ? "" : (Modifiers.HasFlag(ModifierKeys.Control) ? "Ctrl+" : "") + (Modifiers.HasFlag(ModifierKeys.Alt) ? "Alt+" : "") + (Modifiers.HasFlag(ModifierKeys.Shift) ? "Shift+" : "")
-            + Key switch { Key.Delete => "Del", Key.Back => "Backspace", Key.OemPipe or Key.OemBackslash => "\\", Key.Insert => "Ins", var k => k.ToString() };
+            + Key switch { Key.Delete => "Del", Key.Back => "Backspace", Key.OemPipe or Key.OemBackslash => "\\", Key.Insert => "Ins", Key.Add => "Num +", Key.Subtract => "Num -", Key.Multiply => "Num *", var k => k.ToString() };
     }
 
     private readonly MainWindow _host;
@@ -58,6 +58,11 @@ public partial class SessionView : UserControl
         Command upload = new("Upload", "\uE898", Key.None, 0, () => LocalView.Chosen.Count > 0 && _model.Local.IsInFolder && _model.Remote.IsInFolder && !_model.IsLost, () => { _model.Transfer(_model.Local, LocalView.Chosen); return Task.CompletedTask; });
         Command download = new("Download", "\uE896", Key.None, 0, () => RemoteView.Chosen.Count > 0 && _model.Local.IsInFolder && !_model.IsLost, () => { _model.Transfer(_model.Remote, RemoteView.Chosen); return Task.CompletedTask; });
         Command move = new("Move", null, Key.F6, 0, Both, () => { _model.Transfer(Pane, View.Chosen, move: true); return Task.CompletedTask; });
+        Command moveTo = new("Move to...", null, Key.F6, ModifierKeys.Shift, () => Some() && !(Pane.Side == Side.Remote && _model.IsLost), () => _model.MoveToAsync(Pane, View.Chosen));
+        Command newFile = new("New file", null, Key.F7, ModifierKeys.Shift, Folder, () => _model.NewFileAsync(Pane));
+        Command select = new("Select by name...", null, Key.Add, 0, () => Pane.HasSource, () => { _model.SelectByName(Pane, add: true); return Task.CompletedTask; });
+        Command deselect = new("Deselect by name...", null, Key.Subtract, 0, () => Pane.HasSource, () => { _model.SelectByName(Pane, add: false); return Task.CompletedTask; });
+        Command invert = new("Invert selection", null, Key.Multiply, 0, () => Pane.HasSource, () => { MainModel.InvertSelection(Pane); return Task.CompletedTask; });
         Command rename = new("Rename", "\uE8AC", Key.F2, 0, () => Folder() && View.Current is { IsParent: false }, () => _model.RenameAsync(Pane, View.Current!));
         Command folder = new("New folder", "\uE8F4", Key.F7, 0, Folder, () => _model.NewFolderAsync(Pane));
         Command delete = new("Delete", "\uE74D", Key.F8, 0, Some, () => _model.DeleteAsync(Pane, View.Chosen));
@@ -72,6 +77,10 @@ public partial class SessionView : UserControl
         _commands =
         [
             login, disconnect, closeTab, refresh, edit, editWith, compare, synchronise, copy, move, rename, folder, delete, properties, hidden, quit,
+            moveTo, newFile, select, deselect, invert,
+            // For keyboards without a block of numbers.
+            select with { Key = Key.OemPlus, Modifiers = ModifierKeys.Control }, deselect with { Key = Key.OemMinus, Modifiers = ModifierKeys.Control }, invert with { Key = Key.I, Modifiers = ModifierKeys.Control },
+            new("Bookmarks", null, Key.B, ModifierKeys.Control, () => Pane.HasSource, () => { View.ShowBookmarks(); return Task.CompletedTask; }),
             delete with { Key = Key.Delete }, properties with { Key = Key.Enter, Modifiers = ModifierKeys.Alt },
             new("Next tab", null, Key.Tab, ModifierKeys.Control, () => true, () => { host.Step(1); return Task.CompletedTask; }),
             new("Previous tab", null, Key.Tab, ModifierKeys.Control | ModifierKeys.Shift, () => true, () => { host.Step(-1); return Task.CompletedTask; }),
@@ -101,8 +110,8 @@ public partial class SessionView : UserControl
         foreach (var c in new[] { pause, resume, cancel, clear }) QueueButtons.Children.Add(Button(c, c.Label, c.Glyph, "Queue", new Thickness(7, 3, 7, 3)));
         foreach (var c in new[] { rename, edit, copy, move, folder, delete, properties, quit }) Keys.Children.Add(Button(c, $"{c.Shortcut} {c.Label}", null, "Key", new Thickness(4, 3, 4, 3)));
 
-        LocalView.List.ContextMenu = Menu(edit, editWith, null, upload, move, null, folder, rename, delete, properties, null, refresh);
-        RemoteView.List.ContextMenu = Menu(edit, editWith, null, download, move, null, folder, rename, delete, properties, null, refresh);
+        LocalView.List.ContextMenu = Menu(edit, editWith, null, upload, move, moveTo, null, folder, newFile, rename, delete, properties, null, select, deselect, invert, null, refresh);
+        RemoteView.List.ContextMenu = Menu(edit, editWith, null, download, move, moveTo, null, folder, newFile, rename, delete, properties, null, select, deselect, invert, null, refresh);
         this.Jobs.ContextMenu = Menu(pause, resume, cancel, null, clear);
         this.Jobs.KeyDown += (_, e) => { if (e.Key == Key.Delete) { _model.Transfers.Cancel(Picked); e.Handled = true; } };
 

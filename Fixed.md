@@ -1,6 +1,8 @@
 # Fixed
 
 ## 2026-12-31 Windows version, second round
+- W-remote-move and W-missing: move to another folder on the same side (Shift+F6), new empty file (Shift+F7), select, deselect and invert by name, the size of folders and the rights of everything inside them in the properties, bookmarks for each server (Ctrl+B). Rights never follow a link, and a folder that its owner can no longer open comes after what is in it.
+- `scripts/falsify.py` runs the tests that noticed something once more without a defect. Before, a broken test server made every defect look noticed. That happened when a defect followed a link out of its test and changed the rights of the home folder of the test server. The tests wait up to four minutes now, because the PC can be very busy.
 - Files from Explorer can be dropped on the pane of this PC, and Windows copies them with its own window (20075b0).
 - Connecting can be stopped with Esc or a button (20075b0).
 - Files that Windows marks as hidden count as hidden, `[::1]:2222` works as an address, an import of an ssh config says that ProxyJump and ProxyCommand are not used, and a refused delete near the root says why (20075b0).

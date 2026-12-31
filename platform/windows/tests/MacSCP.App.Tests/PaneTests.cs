@@ -135,6 +135,7 @@ public sealed class PaneTests : IDisposable
         public Task<string> RealFolderAsync(string path, CancellationToken ct = default) => inner.RealFolderAsync(path, ct);
         public Task MakeDirectoryAsync(string path, CancellationToken ct = default) => throw new NotSupportedException();
         public Task RenameAsync(string from, string to, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task MakeFileAsync(string path, CancellationToken ct = default) => throw new NotSupportedException();
         public Task RemoveFileAsync(string path, CancellationToken ct = default) => throw new NotSupportedException();
         public Task RemoveRecursiveAsync(string path, CancellationToken ct = default) => throw new NotSupportedException();
         public Task RemoveEmptyFolderAsync(string path, CancellationToken ct = default) => throw new NotSupportedException();

@@ -21,6 +21,8 @@ public interface IFileSource
     /// <summary>Never follows a final link. Null when nothing is there.</summary>
     Task<FileEntry?> FindAsync(string path, CancellationToken ct = default);
     Task MakeDirectoryAsync(string path, CancellationToken ct = default);
+    /// <summary>Creates an empty file. Fails with AlreadyExists when the name is taken.</summary>
+    Task MakeFileAsync(string path, CancellationToken ct = default);
     Task RemoveFileAsync(string path, CancellationToken ct = default);
     /// <summary>Fails when the folder has anything in it.</summary>
     Task RemoveEmptyFolderAsync(string path, CancellationToken ct = default);

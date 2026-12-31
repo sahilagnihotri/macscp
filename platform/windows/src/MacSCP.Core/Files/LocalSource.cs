@@ -72,6 +72,13 @@ public sealed class LocalSource(ILocalRemover remover, string? home = null) : IF
         return Directory.CreateDirectory(path);
     }, ct);
 
+    public Task MakeFileAsync(string path, CancellationToken ct = default) => RunAsync(path, () =>
+    {
+        if (Exists(Checked(path))) throw MacScpException.AlreadyExists(path);
+        new FileStream(path, FileMode.CreateNew).Dispose();
+        return true;
+    }, ct);
+
     public Task RemoveFileAsync(string path, CancellationToken ct = default) => RunAsync(path, () =>
     {
         var attributes = new FileInfo(Checked(path)).Attributes;

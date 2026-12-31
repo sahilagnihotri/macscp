@@ -20,6 +20,7 @@
                         <Button Style="{StaticResource OnBar}" Tag="&#xE74A;" ToolTip="Parent folder (Backspace)" AutomationProperties.Name="Parent folder" Click="OnUp"/>
                         <Button Style="{StaticResource OnBar}" Tag="&#xE80F;" ToolTip="Home folder (Ctrl+H)" AutomationProperties.Name="Home folder" Click="OnHome"/>
                         <Button x:Name="DrivesButton" Style="{StaticResource OnBar}" Tag="&#xEDA2;" ToolTip="Drives" AutomationProperties.Name="Drives" Click="OnDrives"/>
+                        <Button x:Name="BookmarksButton" Style="{StaticResource OnBar}" Tag="&#xE734;" ToolTip="Bookmarks (Ctrl+B)" AutomationProperties.Name="Bookmarks" Click="OnBookmarks"/>
                     </StackPanel>
                     <TextBlock DockPanel.Dock="Right" x:Name="TitleText" Text="{Binding Title}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="10,0,6,0" MaxWidth="260" TextTrimming="CharacterEllipsis" Foreground="{Binding Foreground, ElementName=Self}"/>
                     <TextBox x:Name="PathBox" AutomationProperties.Name="Path" Text="{Binding PathText, Mode=OneWay}" VerticalContentAlignment="Center" KeyDown="OnPathKey" LostKeyboardFocus="OnPathLeft"

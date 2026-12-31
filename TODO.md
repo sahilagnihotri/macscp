@@ -30,9 +30,7 @@ Design: docs/superpowers/specs/2026-12-31-windows-version-design.md. Plan: docum
 - [ ] W-delete-near-root DEFER(W-delete-near-root): folders directly below the root of a drive or server cannot be deleted. The guard is on purpose and Windows now says so, but it also hits servers whose root is the user's own folder (chroot). Same on the Mac, whose message does not say why.
 - [ ] W-queue-speed DEFER(W-queue-speed): the work per transfer grows with the length of the queue. Measured: 20,000 transfers cost 7.3 s in total beside the copying. Look up entries by id and keep the finished ones apart.
 - [ ] W-link-target DEFER(W-link-target): overwriting a link on the server replaces the link with a file. Writing to its target would let whoever made the link choose the file, so this stays, but the question should say it.
-- [ ] W-missing DEFER(W-missing): what a WinSCP user will miss, most wanted first: the size of a folder, rights for a whole tree, select by pattern, new empty file, bookmarks. In work.
 - [ ] W-drag-out DEFER(W-drag-out): files of the server cannot be dragged to Explorer. Needs a virtual file data object.
-- [ ] W-remote-move DEFER(W-remote-move): files cannot be moved to another folder on the server (Shift+F6 in WinSCP). Rename refuses a slash, so it only changes the name.
 - [ ] W-otp DEFER(W-otp): servers that ask for a one time code (keyboard interactive with more than a password) cannot be used.
 - [ ] W-queue-kept DEFER(W-queue-kept): the queue is not kept between runs. Part files stay and are continued when the same transfer is started again.
 - [ ] W-part-orphans DEFER(W-part-orphans): when the source changed, its old part file is not used and not removed.

@@ -119,25 +119,29 @@ public sealed partial class PaneModel(Side side) : Observable
         return true;
     }
 
-    /// <summary>What the user typed: "~", a relative path, "%TEMP%" or "Drives" work too.</summary>
+    /// <summary>Goes where the user typed.</summary>
     public async Task<bool> GoToTypedAsync(string text)
+    {
+        try { return await GoAsync(await ResolveAsync(text, Path)); }
+        catch (MacScpException e) { Report(e); return false; }
+    }
+
+    /// <summary>The folder the user means: "~", a relative path, "%TEMP%" or "Drives" work too. Nothing means the home folder on a server, and the drives here.</summary>
+    /// <param name="from">Where a relative path begins.</param>
+    public async Task<string> ResolveAsync(string text, string from)
     {
         text = text.Trim();
         if (Source is not RemoteSource remote)
         {
-            if (text.Length == 0 || text.Equals("Drives", StringComparison.OrdinalIgnoreCase)) return await GoAsync(LocalSource.Drives);
+            if (text.Length == 0 || text.Equals("Drives", StringComparison.OrdinalIgnoreCase)) return LocalSource.Drives;
             text = Environment.ExpandEnvironmentVariables(text.Trim('"'));
             if (text == "~" || text.StartsWith(@"~\") || text.StartsWith("~/")) text = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + text[1..];
-            try { return await GoAsync(System.IO.Path.GetFullPath(text.Length == 2 && text[1] == ':' ? text + @"\" : text, IsInFolder ? Path : @"C:\")); }
-            catch (Exception e) when (e is ArgumentException or System.IO.IOException or NotSupportedException) { Error = $"\"{text}\" is not a path."; return false; }
+            try { return System.IO.Path.GetFullPath(text.Length == 2 && text[1] == ':' ? text + @"\" : text, from == LocalSource.Drives ? @"C:\" : from); }
+            catch (Exception e) when (e is ArgumentException or System.IO.IOException or NotSupportedException) { throw MacScpException.Local($"\"{text}\" is not a path."); }
         }
-        if (text.Length == 0) return await HomeAsync();
-        try
-        {
-            if (text == "~" || text.StartsWith("~/")) text = PosixPath.Join(await remote.HomeDirectoryAsync(), text.Length > 2 ? text[2..] : ".");
-            return await GoAsync(await remote.Session.RealPathAsync(text.StartsWith('/') ? text : PosixPath.Join(Path, text)));
-        }
-        catch (MacScpException e) { Report(e); return false; }
+        if (text.Length == 0) return await remote.HomeDirectoryAsync();
+        if (text == "~" || text.StartsWith("~/")) text = PosixPath.Join(await remote.HomeDirectoryAsync(), text.Length > 2 ? text[2..] : ".");
+        return await remote.Session.RealPathAsync(text.StartsWith('/') ? text : PosixPath.Join(from, text));
     }
 
     /// <summary>Opens a folder, or a link that leads to one. False when the row is a file.</summary>

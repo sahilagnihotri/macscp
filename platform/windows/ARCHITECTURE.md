@@ -116,6 +116,8 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 |---|---|---|
 | `FileEntry.cs` | `FileEntry`, `FileKind` | One file, folder or link, the same for both sides |
 | `IFileSource.cs` | `IFileSource` | What a file list can do with its side: list, find, rename, delete, make folders |
+| `FileTree.cs` | `FileTree`, `TreeSize` | Counts the size of folders, and changes the rights of everything in one. Never follows a link |
+| `NamePattern.cs` | `NamePattern` | `*.txt; old*/`: which names a selection by name takes |
 | `LocalSource.cs` | `LocalSource`, `ILocalRemover`, `PermanentRemover` | The disk of this PC. Holds the guard for local deletes |
 | `NativeFile.cs` | `NativeFile` | Windows calls .NET has no equivalent for: open without following a link, count links, the real path of a folder |
 | `PosixPath.cs` | `PosixPath` | Path rules of the server, safe names, and the guard for deletes on the server |
@@ -160,7 +162,11 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 
 | File | Main types | Job |
 |---|---|---|
-| `MainModel.cs` | `MainModel` | One tab: connect, transfer, edit, compare, rename, delete, properties |
+| `MainModel.cs` | `MainModel` | One tab: connect, transfer, edit, compare, rename, delete, properties. The class goes on in the files below |
+| `MainModel.Commands.cs` | `MainModel` | New file, move to another folder, select by name, size of folders, bookmarks |
+| `MainModel.Connecting.cs` | `MainModel` | Stops an attempt to connect |
+| `MainModel.Files.cs` | `MainModel` | Copies files from Explorer to the folder of this PC |
+| `Bookmarks.cs` | `Bookmarks` | The remembered folders, one list for each server and user, and one for this PC |
 | `PaneModel.cs` | `PaneModel`, `Row`, `SortColumn`, `Side` | One file list: its folder, rows, order, marks and history |
 | `TransfersModel.cs` | `TransfersModel`, `TransferRow` | The transfer list. Brings news of the queue to the UI thread |
 | `EditsModel.cs` | `EditsModel`, `EditRow` | The files open in an editor. Looks at them every second |
@@ -177,6 +183,7 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 |---|---|---|
 | `FileIcons.cs` | `FileIcons`, `IconConverter` | The icons of Explorer, by file extension only |
 | `RecycleBin.cs` | `RecycleBin` | Local deletes go to the Recycle Bin |
+| `ShellOperation.cs` | `ShellOperation` | Lets Windows itself copy or recycle files, with its own window and questions |
 
 ### `src/MacSCP.App/Themes`
 
@@ -202,6 +209,7 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 | `SyncWindow.xaml` | | The window "Synchronise folders" |
 | `SyncWindow.xaml.cs` | `SyncWindow` | Joins it to `SyncModel` |
 | `Dialogs.cs` | `Dialogs` | All small dialogs, built in code. Brings questions of Core to the UI thread |
+| `Dialogs.Size.cs` | `Dialogs` | The line of the properties that counts the size of folders |
 | `FileList.cs` | `FileList` | A list that can select many rows at once |
 | `Announcer.cs` | `Announcer` | Has a screen reader say a text that changed |
 
@@ -888,6 +896,8 @@ python scripts/falsify.py "queue:"      # only those with this text in the name
 
 It works in five copies below `artifacts/falsify`. Your source is never changed. `noticed.json` there remembers which test noticed each defect, and that test runs first the next time. The exit code is 1 when any defect was not noticed.
 
+The broken code really runs, so a defect must not reach anything outside the folders of its test. This went wrong once: code that followed links changed the rights of the home folder of the test server, because the test had a link to it. Every later test failed, and so every defect looked noticed. Now the tests that noticed something run once more without a defect at the end. `PROVES NOTHING` means that one failed then too: repair the PC or the test server and run again.
+
 To add a defect, append a line to the list `M`. This one is in it already:
 
 ```python
@@ -934,4 +944,5 @@ There is no build server and no script that publishes. A release is made by hand
 | "MacSCP is installed on this PC" from `test-installer.ps1` | Remove the installed app first. The test will not touch it |
 | "Inno Setup 7 is missing" or "signtool.exe is missing" | Install them. The message says from where, or what to choose |
 | `BAD MUTATION` from `falsify.py` | The code of that defect was changed. Update its entry |
+| `PROVES NOTHING` from `falsify.py` | The tests fail without a defect too. Look at the test server first: `docker rm -f macscp-test-sftp`, and `scripts/test.ps1` starts a new one |
 | "Another run is at work in the same copies" from `falsify.py` | A second run. Wait for it. `artifacts/falsify/pid` holds its process number |
