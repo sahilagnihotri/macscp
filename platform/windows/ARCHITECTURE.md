@@ -13,8 +13,9 @@ All paths here start at `platform/windows` unless they start with `../`.
 5. [Safety rules](#5-safety-rules)
 6. [Where data is kept](#6-where-data-is-kept)
 7. [Common changes](#7-common-changes)
-8. [Tests, tools and releases](#8-tests-tools-and-releases)
-9. [Troubleshooting](#9-troubleshooting)
+8. [Build system](#8-build-system)
+9. [Tests, tools and releases](#9-tests-tools-and-releases)
+10. [Troubleshooting](#10-troubleshooting)
 
 ## 1. Overview
 
@@ -553,7 +554,7 @@ There is no log file.
 
 ## 7. Common changes
 
-After each change run the tests, and check that a new test fails without your change (see [section 8](#8-tests-tools-and-releases)).
+After each change run the tests, and check that a new test fails without your change (see [section 9](#9-tests-tools-and-releases)).
 
 ### Add a command with a key and a button
 
@@ -604,11 +605,229 @@ A column of the transfer list is in `SessionView.xaml` and shows a property of `
 
 A new colour must be in `Light.xaml`, `Dark.xaml` and `Contrast.xaml` under the same key. Use it with `DynamicResource`, or it does not change with the theme.
 
-## 8. Tests, tools and releases
+## 8. Build system
 
-### What you need
+There is no build tool of its own: `dotnet` builds, and PowerShell scripts in `scripts/` join the steps. This is the way from the source to the signed setup file:
 
-The .NET SDK named in `global.json`, PowerShell 7, Git for Windows, and Docker Desktop for the test server. Also Python for `falsify.py`, and Inno Setup 7 and the Windows SDK for the installer.
+```mermaid
+flowchart TD
+    src["src: MacSCP.Core and MacSCP.App"] --> publish
+    props["Directory.Build.props: version and settings"] --> publish
+    locks["packages.lock.json: exact packages"] --> publish
+    publish["publish.ps1: dotnet publish, Release, .NET included"] --> payload["artifacts/publish/publish/MacSCP.App/release_win-x64"]
+    store["Certificate store of the user"] <--> cert["certificate.ps1: find or create CN=MacSCP"]
+    cert --> cer["MacSCP.cer, the public part"]
+    payload --> sign["signtool: sign MacSCP.exe, MacSCP.dll, MacSCP.Core.dll"]
+    cert --> sign
+    sign --> list["write files.txt, the list of all files"]
+    list --> iscc["Inno Setup: installer/MacSCP.iss"]
+    props -->|"version"| iscc
+    cert -->|"signs setup and uninstaller"| iscc
+    iscc --> setup["MacSCP-version-setup.exe"]
+    setup --> sums["SHA256SUMS.txt"]
+    cer --> sums
+    setup --> test["test-installer.ps1"]
+```
+
+`installer.ps1` runs everything from `publish.ps1` to `SHA256SUMS.txt`. `test-installer.ps1` is a step of its own.
+
+### A fresh PC
+
+| Install | Version | Needed for |
+|---|---|---|
+| Windows, 64 bit Intel or AMD | 10 or later | Everything. The app is built for `win-x64` only |
+| .NET SDK | 11.0.100, or a later 11.0 SDK (`global.json`) | Everything |
+| PowerShell | 7 or later. The Windows PowerShell 5 that comes with Windows is refused | All scripts except `icon.ps1` and `falsify.py` |
+| Git for Windows | No version is set | The source, and its bash starts the test server |
+| Docker Desktop | No version is set. It must run Linux containers | All tests that use the server, `falsify.py`, `test-installer.ps1` |
+| Python | 3, no exact version is set | `falsify.py` |
+| Inno Setup | 7. The scripts look for a folder of that name | `installer.ps1`, `test-installer.ps1` |
+| Windows SDK with the signing tools | 10. The newest `signtool.exe` found is used | `installer.ps1`, `test-installer.ps1 -Falsify` |
+
+Visual Studio is not required. To build and run only, the .NET SDK is enough:
+
+```powershell
+dotnet build MacSCP.slnx
+dotnet run --project src/MacSCP.App -- --profile C:\Temp\macscp
+```
+
+The first build downloads packages, so it needs the internet.
+
+### The project files and their settings
+
+`MacSCP.slnx` lists the four projects and nothing else. `dotnet build MacSCP.slnx` builds them all.
+
+`global.json`:
+
+| Setting | What it is for |
+|---|---|
+| `sdk.version`, `rollForward: latestFeature` | Use SDK 11.0.100 or a later one with the same 11.0. Another main version is refused |
+| `test.runner` | `dotnet test` uses Microsoft.Testing.Platform, which the test projects are made for |
+
+`Directory.Build.props` applies to all four projects. There is no `Directory.Build.targets` and no central list of package versions.
+
+| Setting | What it is for |
+|---|---|
+| `TargetFramework` `net11.0-windows` | .NET 11 with the parts that exist only on Windows |
+| `Version` | The version of the app |
+| `Product`, `Company` | Shown in the file properties of the program |
+| `Nullable` | The compiler warns when `null` may be used by mistake |
+| `ImplicitUsings` | Common namespaces need no `using` |
+| `TreatWarningsAsErrors` | A warning stops the build |
+| `AllowUnsafeBlocks` | The calls to Windows functions use pointers |
+| `InvariantGlobalization` `false` | Numbers and sorting follow the language of the user |
+| `RestorePackagesWithLockFile` | Write and use `packages.lock.json` |
+
+The projects:
+
+| Project | Settings that matter |
+|---|---|
+| `MacSCP.Core.csproj` | The only package of the app, `Tmds.Ssh`. The brackets in `[0.91.0]` allow exactly this version. Lets the Core tests see internal types |
+| `MacSCP.App.csproj` | `WinExe` and `UseWPF`: a window program. `AssemblyName` makes it `MacSCP.exe`. `RuntimeIdentifier` `win-x64`. `SelfContained` `false`, so a normal build uses the installed .NET. `NoWarn` `WPF0001`, because `ThemeMode` is still marked experimental. `app.manifest` and `MacSCP.ico` |
+| `MacSCP.Core.Tests.csproj` | A program that runs its own tests. xUnit v3 and the coverage extension. `NoWarn` `xUnit1051`, which would ask for a cancellation token in every call |
+| `MacSCP.App.Tests.csproj` | The same with WPF and `win-x64`. Compiles two helper files of the Core tests |
+
+New `.cs` and `.xaml` files are found by themselves. You do not list them anywhere.
+
+### Packages and lock files
+
+Each project has a `packages.lock.json` with the exact version and hash of every package, also those that come along with another, such as BouncyCastle with Tmds.Ssh. It is in git.
+
+* **A normal build** uses the lock file, and writes it again when the packages in the project file have changed. Look at such a change before you commit it.
+* **`publish.ps1`** restores in locked mode (`RestoreLockedMode`). If a lock file does not fit the project, it fails. So a release has only packages that are in git.
+* The lock files do not list the .NET runtime that `publish.ps1` includes. That comes with the choice of the SDK, so build releases with an up to date SDK.
+
+To update a package:
+
+1. Change its version in the `.csproj`. The two test packages are in both test projects. Keep them the same.
+2. Run `dotnet restore MacSCP.slnx --force-evaluate`.
+3. Read the difference in all four lock files. A package you did not expect is worth a question.
+4. Run the tests, debug and release.
+5. Commit the project files and the lock files together.
+
+**The SSH library.** Read first what changed in it. Only `SftpSession.cs`, `SftpSession.Files.cs` and `SftpSession.Transfer.cs` should need changes. `ConnectionTests`, `AgentTests`, `FileOperationTests` and `TransferTests` check the behaviour the app relies on.
+
+**.NET.**
+
+1. For a later SDK of .NET 11, install it. `global.json` accepts it.
+2. For a new main version, change `global.json`, and `TargetFramework` in `Directory.Build.props`. Then change the folder name `net11.0-windows` in `scripts/falsify.py` and `scripts/test-installer.ps1`, and in this guide.
+3. Refresh the lock files, run all tests in both builds, then build and test the installer. The installer contains .NET, so a security update of .NET needs a new release of the app.
+
+### Output folders
+
+None of these is in git. All can be deleted.
+
+| Folder | What makes it |
+|---|---|
+| `src/MacSCP.App/bin/Debug/net11.0-windows/win-x64` | `dotnet build`, `dotnet run`, `test.ps1` |
+| `src/MacSCP.App/bin/Release/net11.0-windows/win-x64` | `test.ps1 -Release` |
+| `src/MacSCP.Core/bin/<build>/net11.0-windows` | The same. The library has no `win-x64` folder |
+| `tests/<project>/bin/<build>/net11.0-windows` | The test programs. Those of the app have `win-x64` below it |
+| `*/obj` | Files between the steps |
+| `artifacts/publish/publish/MacSCP.App/release_win-x64` | `publish.ps1`: the app as it is installed |
+| `artifacts/publish-jit` | `publish.ps1 -NoReadyToRun` |
+| `artifacts/installer` | `installer.ps1`: the three files to hand out |
+| `artifacts/falsify`, `artifacts/falsify-installer` | Working copies of the checks. The second is removed at the end |
+
+`publish.ps1` uses `--artifacts-path`, so it has its own `bin` and `obj` and does not disturb a normal build.
+
+### How the app is published
+
+| Option in `publish.ps1` | Why |
+|---|---|
+| `--self-contained true` | .NET and WPF are included, so users need not install .NET. The price is a larger setup file and that updates of .NET need a new release |
+| `PublishReadyToRun` | Code is compiled ahead, so less is compiled at the start. When measured, it added 3 MB to the setup (51.7 instead of 48.4 MB). The first start was faster, the later ones were not ([Fixed.md](../../Fixed.md)) |
+| `PublishTrimmed=false` | Nothing is cut out of .NET |
+| `RestoreLockedMode=true` | Only packages from the lock files |
+| `SatelliteResourceLanguages=en` | Leaves out the other languages of WPF. The app speaks English only |
+| `DebugType=none` | No `.pdb` files. They would contain folder names of the PC that built it |
+
+**Do not add `-r win-x64`.** The project names the runtime already. With `-r` the runtime would also be used for `MacSCP.Core`, and its `packages.lock.json` would change.
+
+### The scripts
+
+They find their files by their own place, so you can start them from any folder.
+
+| Script | Needs | Does and leaves |
+|---|---|---|
+| `test.ps1` | Docker, Git | Starts the test server if it is not up, builds the solution, runs both test programs. `-Release`, `-Coverage`, `-Filter`. The exit code is not 0 when a test failed or was skipped |
+| `falsify.py` | The test server, Python | Result on the screen. Exit code 1 when a defect was not noticed |
+| `publish.ps1` | The lock files | Deletes the last published folder, publishes, and returns the new folder. `-NoReadyToRun` to compare |
+| `certificate.ps1` | | Returns the thumbprint. Creates a certificate if there is none. `-Export FILE` writes the public part |
+| `installer.ps1` | Inno Setup, Windows SDK | Calls the two above. Empties `artifacts/installer` and fills it again. `-Timestamp` contacts a public service |
+| `test-installer.ps1` | The test server, a debug build of the app tests, Inno Setup | Installs and removes the app. Calls `installer.ps1` when there is no setup file. It does not notice that one is old. `-Setup FILE`, `-SkipEndToEnd`, `-Falsify` |
+| `icon.ps1` | | Draws the icon into the file named with `-Out`. Only when the icon changes: `scripts/icon.ps1 -Out src/MacSCP.App/MacSCP.ico` |
+
+The order for a release is `test.ps1`, `falsify.py`, `installer.ps1`, `test-installer.ps1`. See [Making a release](#making-a-release).
+
+### How the installer is put together
+
+`installer/MacSCP.iss` is the script for Inno Setup. It cannot be compiled alone, because `installer.ps1` passes the version (`/DAppVersion`), the folder with the app (`/DPayload`) and the command for signing (`--signtool`).
+
+| Part | What it does |
+|---|---|
+| `[Setup]` | Name, `AppId`, target folder, no administrator rights, `x64` only, compression, signing of setup and uninstaller |
+| `[Tasks]`, `[Icons]` | The start menu entry, and a desktop icon if the user wants one |
+| `[Files]` | `MacSCP.exe` first, then all the rest. If the program still runs, the installation stops before anything old is replaced |
+| `[Run]` | Offers to start the app at the end, but not in a silent installation |
+| `[Code]`, `RemoveStaleFiles` | After an upgrade, removes files that are in the `files.txt` of the old version and not in the new one. Other files stay |
+| `[Code]`, `InitializeUninstall` | The uninstaller does not start while the app runs |
+
+`installer.ps1` writes `files.txt` into the published folder just before Inno Setup runs.
+
+**Never change `AppId`.** Windows would treat the next version as another program and not replace the old one.
+
+`test-installer.ps1` installs into a temporary folder and stops when MacSCP is already installed on the PC. It checks the checksums, the signatures, the list of files, the upgrade from an older version and the removal, and runs the two end to end tests against the installed program. With `-Falsify` it builds ten installers, nine of them broken, and checks that each is judged correctly. That needs the files `installer.ps1` left.
+
+What the installer does for the user is in [installer/README.md](installer/README.md).
+
+### Signing and the certificate
+
+`certificate.ps1` looks in the certificate store of the current user (`Cert:\CurrentUser\My`) for `CN=MacSCP` with a private key and more than 30 days left. It takes the one that ends last. If there is none, it creates one: RSA with 3072 bits, SHA-256, five years.
+
+`installer.ps1` then signs with `signtool`:
+
+1. `MacSCP.exe`, `MacSCP.dll` and `MacSCP.Core.dll` in the published folder. The files of others are left as they are.
+2. The setup program and the uninstaller. Inno Setup calls `signtool` for these.
+
+The certificate is self-signed, so Windows does not know the publisher and warns. The signature shows only that a file has not changed, to someone who compares the thumbprint. No script makes the certificate trusted.
+
+Without `-Timestamp` the signatures end with the certificate. With it they stay valid.
+
+**Replacing the certificate** happens by itself in the next `installer.ps1` once the old one is gone or has 30 days or less left.
+
+* The private key cannot be exported. On another PC the script creates another certificate.
+* A new certificate has a new thumbprint. Users who compare it must be told, so publish it.
+* To use a certificate from an authority, change `certificate.ps1` to find it. `test-installer.ps1` must change too, because it expects a signature that Windows does not trust.
+
+### The version number
+
+It is `<Version>` in `Directory.Build.props`. The program, the name of the setup file, the list of installed apps and the upgrade all take it from there. To raise it, change that one line.
+
+Use three numbers, such as `0.2.0`. `installer.ps1` refuses a text such as `0.2.0-beta`, and `test-installer.ps1` compares three numbers.
+
+`app.manifest` has a version of its own, `0.1.0.0`. No script reads or changes it.
+
+### No CI
+
+There is no `.github` folder and no other CI file in the repository. Nothing is built or tested unless somebody does it.
+
+A CI job would have to:
+
+1. Use a Windows PC or runner with the tools of the table above. Docker there must run Linux containers, because the test server is one. The tests also call `docker exec` themselves, so a server on another machine is not enough.
+2. Run `scripts/test.ps1`, then `scripts/test.ps1 -Release`. Both give a usable exit code.
+3. Run `python scripts/falsify.py`. It takes long, so once a night may be better than for each change.
+4. Run `scripts/publish.ps1`, which also shows that the lock files fit.
+5. For a release, run `scripts/installer.ps1` and `scripts/test-installer.ps1`. The PC must not have MacSCP installed.
+
+Two things to solve first:
+
+* **The certificate.** A runner that starts empty each time would create a new certificate, with a new thumbprint, for each build. Sign on one PC that stays, or give the runner a certificate and keep its key secret.
+* **The desktop.** The app tests and the installer test open windows on a hidden desktop. Try whether this works for the account the runner uses.
+
+## 9. Tests, tools and releases
+
+What to install is in [section 8](#a-fresh-pc).
 
 ### Running the app while you work
 
@@ -677,54 +896,19 @@ The parts are: a name, the file, the text to find, the text to put there, and th
 
 Never add a defect that removes a guard while a real delete can follow. For this reason the check for wildcards in `RecycleBin` is not in the list.
 
-### The installer
-
-```powershell
-scripts/installer.ps1        # publish, sign, build the installer
-scripts/test-installer.ps1   # install, test, upgrade, remove
-```
-
-`installer.ps1` calls `publish.ps1` (the app with .NET inside) and `certificate.ps1`, signs the three files of the app, and lets Inno Setup build and sign the installer. The result in `artifacts/installer` is the setup program, `MacSCP.cer` and `SHA256SUMS.txt`.
-
-`test-installer.ps1` really installs, into a temporary folder. It stops when MacSCP is installed on the PC. It needs the test server and a debug build of the app tests, so run `test.ps1` first. With `-Falsify` it builds nine broken installers and checks that each is noticed.
-
-Never change `AppId` in `installer/MacSCP.iss`. Windows would treat the next version as another program and not replace the old one.
-
 ### Making a release
 
 There is no build server and no script that publishes. A release is made by hand:
 
-1. Raise `<Version>` in `Directory.Build.props`. It is the only place.
+1. Raise `<Version>` in `Directory.Build.props` ([more](#the-version-number)).
 2. Run `scripts/test.ps1` and `scripts/test.ps1 -Release`.
 3. Run `python scripts/falsify.py`.
-4. Run `scripts/installer.ps1`. With `-Timestamp` the signatures stay valid after the certificate has ended. This contacts a public service.
+4. Run `scripts/installer.ps1`, with `-Timestamp` if the signatures shall outlive the certificate.
 5. Run `scripts/test-installer.ps1`.
 6. Commit the new version and push.
 7. Hand out all three files from `artifacts/installer`.
 
-### Replacing the certificate
-
-`certificate.ps1` uses the newest certificate `CN=MacSCP` of the current user that is valid for more than 30 days. If there is none, it creates one for five years. So a replacement happens by itself in the next `installer.ps1`.
-
-* The private key cannot be exported. On another PC the script creates another certificate.
-* A new certificate has a new thumbprint. Users who compare it must be told, so publish it. [installer/README.md](installer/README.md) explains the check to them.
-* To use a certificate from an authority, `installer.ps1` and `certificate.ps1` must be changed to find it. The checks in `test-installer.ps1` expect a self-signed one.
-
-### Updating the SSH library
-
-1. Read what changed in Tmds.Ssh.
-2. Change the version in `src/MacSCP.Core/MacSCP.Core.csproj`. Keep the brackets: `[0.91.0]` means exactly this version.
-3. Run `dotnet restore MacSCP.slnx --force-evaluate`, and look at the changes in the four `packages.lock.json`.
-4. Only `SftpSession.cs`, `SftpSession.Files.cs` and `SftpSession.Transfer.cs` should need changes.
-5. Run all tests, debug and release. `ConnectionTests`, `AgentTests`, `FileOperationTests` and `TransferTests` check the behaviour of the library the app relies on.
-
-### Updating .NET
-
-1. A newer patch or feature band of .NET 11: install the SDK. `global.json` accepts it. Refresh the lock files as above.
-2. A new main version: change `global.json`, and `TargetFramework` in `Directory.Build.props`. Then change the folder name `net11.0-windows` in `scripts/falsify.py` and `scripts/test-installer.ps1`, and in this guide.
-3. Refresh the lock files, run all tests in both builds, then build and test the installer. The installer contains .NET, so a security update of .NET needs a new release of the app.
-
-## 9. Troubleshooting
+## 10. Troubleshooting
 
 | What you see | Where to look |
 |---|---|
