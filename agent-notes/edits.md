@@ -9,3 +9,15 @@
 - Left out on purpose: sending such a copy from the question. The question comes before the login, so there is no server to compare with yet. It would need a second question after the login to the same site. The user opens the folder and uploads the file, and the usual question about replacing comes.
 - Not tested: a delete from this question into the real Recycle Bin. The tests use a remover that works only in the test folder. The Recycle Bin itself has its own tests.
 - Not tested: the button "Open folder" with the real Explorer, because its window would open on the desktop of the user. A symbolic link to a file in a copy folder is not tested either (it needs special rights), a junction is.
+
+## W-editor-save (2026-12-31)
+- `scripts/check-editors.ps1` starts a Visual Studio Code of its own (temporary settings and extensions, on a desktop nobody sees) and presses Ctrl+S through its debugging port, so no key goes to Windows. Version 1.151.1: two saves, both reached the server, 3 of 3 runs. It writes into the same file and does not replace it. Without Ctrl+S the check fails, as it should.
+- Notepad was NOT checked. Notepad 11.2609.11.0 is one program for all its windows and opens the earlier tabs of the user again, also unsaved ones. A script cannot keep apart from them safely. To check by hand: F4 on a file of the server, save, look at the server.
+- The check is compiled only with EDITOR_CHECK, so the standard tests neither run nor skip it.
+- Four lines about the script for `README.md` and `ARCHITECTURE.md` are not in yet, because the claim on the shared files was held: `python artifacts/own/edits-shared2.py .` in `platform/windows` puts them in.
+
+## About the tests
+- With longer limits all 8 defects that had only "hung" or were unclear were noticed by a named test.
+- `falsify.py` counts "the tests hang" as noticed. For EditSyncTests that says little: opening its 300 MB file took 69 s on a busy PC, also without my change, and the limit for the class is 120 s. A second run that ends differently gives "NOT NOTICED (exit -1)", which says as little. For these defects use longer limits and look for the name of a test.
+- `OfflineEditTests.A_save_without_a_connection...` failed once in a full run under load (240 s) and then passed 7 of 7 with my change and 7 of 7 without. Cause not found.
+- A full release run printed "edit-me.txt The system cannot find the path specified." once. No test failed. Origin not looked into.
