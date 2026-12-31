@@ -381,12 +381,32 @@ The other scripts call `build-deps.sh` themselves, so you can also start with `s
 
 | File in `Vendor/archives` | What | Checksum |
 |---|---|---|
-| `libssh2-1.11.1.tar.gz` | libssh2 as published | Recorded when it was first fetched. The signature was not checked (S2 in `TODO.md`) |
-| `openssl-3.5.10-trimmed.tar.gz` | OpenSSL without `test/`, `fuzz/`, `demos/` and `doc/`, to save space | Of the trimmed file. The checksum of the original is in a comment in `SHA256SUMS` (S1 in `TODO.md`) |
+| `libssh2-1.11.1.tar.gz` | libssh2 as published, byte for byte | Of the published file, which its author signed |
+| `openssl-3.5.10-trimmed.tar.gz` | OpenSSL without `test/`, `fuzz/`, `demos/` and `doc/`, to save space. Every `build.info` in them is still there, because `Configure` reads them | Of the trimmed file. The checksum of the original is in a comment in `SHA256SUMS` |
 | `SHA256SUMS` | The checksums that `build-deps.sh` compares | |
 
-The checksums show that a file is the one that was committed. They do not prove that it came from the authors. The licences are inside the
+The checksums show that a file is the one that was committed. That it came from the authors is
+what `scripts/deps/check-origin.py` shows, see below. The licences are inside the
 archives, as `COPYING` (libssh2) and `LICENSE.txt` (OpenSSL).
+
+### Where the archives come from
+
+`scripts/deps/check-origin.py` downloads both releases again, checks the signatures of the authors, and compares file by file. Result
+of 2026-12-31, on a Windows PC:
+
+| | libssh2 1.11.1 | OpenSSL 3.5.10 |
+|---|---|---|
+| Release from | libssh2.org | The releases of openssl/openssl on GitHub |
+| SHA-256 of the release | `d9ec76cb...b658f7` | `809c7302...56ca03`, the same as in the published `.sha256` file |
+| Signed by | Daniel Stenberg, `27ED EAF2 2F3A BCEB 50DB 9A12 5CC9 08FD B71E 12C2` | OpenSSL, `B146 647E 45A7 B339 47AB 226B 2A2C 87D1 6169 2D40` |
+| Key confirmed at | daniel.haxx.se/address.html and curl.se/docs/verify.html | openssl-library.org/source and `doc/fingerprints.txt` in the source |
+| Our archive | Identical | 2526 files, all identical. 3259 files are left out, all of them in the four folders |
+
+Our OpenSSL archive also has 2726 small files `._NAME`. `tar` on a Mac adds them for attributes of files. All are the same 163 bytes and
+hold only `com.apple.provenance`. The script refuses any other content. It also compares the headers in `Sources/CSSH/include`.
+To avoid the `._` files in the next archive, set `COPYFILE_DISABLE=1` before `tar`.
+
+Run it after each change in `Vendor/archives`. `--falsify` changes copies of the archives and checks that each one is refused.
 
 ### What build-deps.sh does
 
@@ -422,6 +442,7 @@ Git ignores `Vendor/prefix`, `Vendor/prefix-*` and `Vendor/build`. The archives 
 | Script | Needs | Does, in this order | Leaves |
 |---|---|---|---|
 | `scripts/deps/build-deps.sh` | `Vendor/archives`, CMake, Perl | See above | `Vendor/prefix*`, `Vendor/build`, headers in `Sources/CSSH/include` |
+| `scripts/deps/check-origin.py` | Python 3, curl, gpg, the internet | See above | Nothing. With `--downloads FOLDER`, the downloads |
 | `scripts/build.sh` | `Vendor/archives`, CMake, Perl | `build-deps.sh`, then `swift build --disable-sandbox` with your arguments, such as `-c release` | `.build` |
 | `scripts/test.sh` | Docker | 1. `build-deps.sh` 2. starts the test server when it is down 3. debug tests 4. release tests 5. `test-x86.sh`. Stops at the first failure | `.build`, the running test server |
 | `scripts/test-x86.sh` | The test server running, Rosetta, Xcode | 1. checks for Rosetta 2. `build-deps.sh` 3. builds the tests for x86_64 4. checks that each bundle is x86_64 and runs it | `.build` |
@@ -442,9 +463,10 @@ lines without a test are in `TODO.md` under M1-cov-rest and M2-cov-rest.
 ### Updating libssh2 or OpenSSL
 
 1. Download the new version from its authors, and check it with their checksum or signature.
-2. For OpenSSL, remove `test/`, `fuzz/`, `demos/` and `doc/`, and pack it again. The top folder must be called `openssl-<version>`,
+2. For OpenSSL, remove `test/`, `fuzz/`, `demos/` and `doc/` except each `build.info` in them, and pack it again with `COPYFILE_DISABLE=1`. The top folder must be called `openssl-<version>`,
    because the script changes into it. libssh2 stays as it is.
-3. Put the archive into `Vendor/archives` and delete the old one. Update `SHA256SUMS` with its comments.
+3. Put the archive into `Vendor/archives` and delete the old one. Update `SHA256SUMS` with its comments. Put the new
+   names, checksums and, if they changed, keys into `check-origin.py` and run it.
 4. Change the version in `build-deps.sh`. It is in the names of the archives and of the folders below `Vendor/build`. For libssh2,
    change the comment in `CSSH.h` too.
 5. Run `scripts/deps/build-deps.sh --force` **without** `ARCHES`. With only one architecture, the old libraries of the other one stay
@@ -524,7 +546,7 @@ synchronising. The Windows version is the model for these.
 | Faults found while this guide was written | W-mac-guide-review |
 | Host keys, see below | W-mac-known-hosts |
 | Limits of the SFTP protocol | M1-rmrf-race, M1-part-race, M2-integrity, W-target-swap |
-| Origin and update of the libraries | S1 (M0.3-provenance), S2 (M0.3-gpg), S3, W-mac-deps-stale |
+| Origin and update of the libraries | S3, W-mac-deps-stale |
 | Without a test | M1-cov-rest, M2-cov-rest |
 | Import and Keychain | M3-include, M3-keychain-signed |
 | Intel Macs | M0.3-x86-deprec |
