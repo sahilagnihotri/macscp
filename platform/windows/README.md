@@ -200,7 +200,8 @@ What it does in detail, and what the signature is worth: [installer/README.md](i
 
 Not planned for the first version: FTP and other protocols, a text editor of its own, a terminal, scripting.
 
-Open work is in [TODO.md](../../TODO.md), the reasons behind the design in the
+How the code is put together, its files and classes, and how to change and release it is in
+[ARCHITECTURE.md](ARCHITECTURE.md). Open work is in [TODO.md](../../TODO.md), the reasons behind the design in the
 [design document](../../docs/superpowers/specs/2026-12-31-windows-version-design.md) and the one for
 [editing, synchronising and tabs](../../docs/superpowers/specs/2026-12-31-windows-edit-sync-tabs-design.md).
 

@@ -8,6 +8,9 @@ A native SFTP client with the WinSCP Commander layout, for macOS and Windows. Pr
 | `platform/windows` | .NET 11 and WPF. See `platform/windows/README.md` |
 | `shared/test-server` | Disposable SFTP server in Docker, used by both test suites |
 
+To work on the code, start with the [guide to the repository](docs/ARCHITECTURE.md): how it is put together, with diagrams, the
+files and classes, the build system and how to make common changes. It leads to one guide for each platform.
+
 Designs are in `docs/superpowers/specs/`, plans in `documentation/plans/`.
 
 Existing Mac clone from before the folder split: `platform/osx/scripts/test.sh` rebuilds the vendored libraries
