@@ -508,6 +508,24 @@ public sealed class QueueTests(TestServer server) : IClassFixture<TestServer>
     }
 
     [Fact]
+    public async Task A_plain_upload_does_not_read_a_folder_swapped_while_the_question_is_open()
+    {
+        foreach (var folder in new[] { "up-ask", "up-victim" }) { Directory.CreateDirectory(L(folder)); File.WriteAllText(Path.Combine(L(folder), "f"), folder); }
+        TestServer.Shell($"printf there > {R("up-ask-f")}");
+        var resolver = new Resolver((_, _) =>
+        {
+            Directory.Move(L("up-ask"), L("up-was")); Junction.Create(L("up-ask"), L("up-victim"));
+            return Task.FromResult(new ConflictDecision(ConflictAction.Overwrite));
+        });
+        await using var q = Queue(resolver);
+        var id = q.Enqueue(new TransferRequest(TransferDirection.Upload, L(@"up-ask\f"), R("up-ask-f")))[0];
+        await Settle(q);
+        Assert.Equal(TransferState.Failed, q.Find(id)!.State);
+        Assert.Contains("was replaced", q.Find(id)!.Reason);
+        Assert.Equal("there", TestServer.Shell($"cat {R("up-ask-f")}"));
+    }
+
+    [Fact]
     public async Task A_short_name_does_not_reach_another_file()
     {
         Directory.CreateDirectory(L("short"));

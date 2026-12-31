@@ -58,7 +58,7 @@ internal static class TransferRunner
         RefuseBadLocalName(job, to);
 
         var around = job.SourceFolder;
-        if (around is null && job.Request.Move) hooks.SetSourceFolder(around = await source.RealFolderAsync(source.Parent(from), ct).ConfigureAwait(false));
+        if (around is null && NeedsRealFolder(job)) hooks.SetSourceFolder(around = await source.RealFolderAsync(source.Parent(from), ct).ConfigureAwait(false));
         var src = await FindSourceFileAsync(source, from, around, ct).ConfigureAwait(false);
 
         bool overwrite = false;
@@ -108,6 +108,9 @@ internal static class TransferRunner
                                                                  : session.DownloadAsync(from, to, resume, overwrite, id, Report, ct)).ConfigureAwait(false);
         return new Outcome.Done(job.Request.Move ? await RemoveOriginalAsync(source, from, src, around).ConfigureAwait(false) : null);
     }
+
+    // A plain download has no need to know: a server can send what it likes under any name.
+    private static bool NeedsRealFolder(TransferJob job) => job.Request.Move || job.Request.Direction == TransferDirection.Upload;
 
     private static async Task<FileEntry> FindSourceFileAsync(IFileSource source, string path, string? folder, CancellationToken ct)
     {
@@ -160,8 +163,7 @@ internal static class TransferRunner
         if (!src.IsDirectory) throw MacScpException.Local(src.Kind == FileKind.Symlink ? $"{from} is a link, which is not followed" : $"{from} is not a folder");
 
         string? real = null;
-        // A plain download has no need to know: a server can send what it likes under any name.
-        if (job.Request.Move || job.Request.Direction == TransferDirection.Upload)
+        if (NeedsRealFolder(job))
         {
             real = await source.RealFolderAsync(from, ct).ConfigureAwait(false);
             if (job.SourceFolder is { } around && real != source.Join(around, source.LastComponent(from))) throw Replaced(from);
