@@ -640,7 +640,7 @@ public sealed class QueueTests(TestServer server) : IClassFixture<TestServer>
     [Fact]
     public async Task Cancel_for_all_ends_the_batch_and_nothing_else()
     {
-        for (int i = 0; i < 5; i++) { Remote("ca" + i, "old"); File.WriteAllText(L("ca" + i), "new"); }
+        for (int i = 0; i < 5; i++) { if (i != 4) Remote("ca" + i, "old"); File.WriteAllText(L("ca" + i), "new"); }   // The last one is not in the way of anything.
         Remote("other", "old");
         var resolver = new Resolver(ConflictAction.Cancel, all: true);
         await using var q = Queue(resolver, workers: 1);
