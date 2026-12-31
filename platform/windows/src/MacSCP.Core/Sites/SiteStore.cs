@@ -30,7 +30,7 @@ public sealed class SiteStore(string path, ISecretStore secrets)
 
     private readonly Lock _lock = new();
     private List<Site>? _sites;
-    private int? _newer;
+    private long? _newer;
 
     public static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MacSCP", "sites.json");
 
@@ -136,11 +136,12 @@ public sealed class SiteStore(string path, ISecretStore secrets)
         {
             var root = JsonNode.Parse(text) as JsonObject ?? throw new JsonException("not an object");
             // The version first: a newer file is recognised even if its sites mean nothing to us.
-            int version = root["version"] is JsonValue v && v.TryGetValue(out int n) ? n : throw new JsonException("no version");
+            long version = root["version"] is JsonValue v && v.TryGetValue(out long n) ? n : throw new JsonException("no version");
             if (version > FormatVersion) { _newer = version; return _sites = []; }
-            return _sites = root["sites"].Deserialize<List<Site>>(Json) ?? throw new JsonException("no sites");
+            var sites = root["sites"].Deserialize<List<Site>>(Json) ?? throw new JsonException("no sites");
+            return _sites = sites.Contains(null!) ? throw new JsonException("an empty site") : sites;
         }
-        catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException)
+        catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException or ArgumentException)   // The last one: a key given twice.
         {
             var aside = Path.Combine(Path.GetDirectoryName(path)!, $"sites.corrupt-{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}.json");
             try { File.Move(path, aside, overwrite: false); }

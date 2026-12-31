@@ -136,6 +136,8 @@ public sealed class SiteTests : IDisposable
     [InlineData("{\"version\":1,\"sites\":[{\"id\":\"zz\",\"name\":\"x\",\"host\":\"h\",\"username\":\"u\"}]}")]
     [InlineData("{\"version\":1,\"sites\":[{\"name\":null,\"host\":\"h\",\"username\":\"u\"}]}")]
     [InlineData("")]
+    [InlineData("{\"version\":1,\"sites\":[null]}")]
+    [InlineData("{\"version\":1,\"version\":1,\"sites\":[]}")]
     public void A_damaged_file_is_kept_aside(string content)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
@@ -147,11 +149,13 @@ public sealed class SiteTests : IDisposable
         Assert.Single(Store().All());
     }
 
-    [Fact]
-    public void A_newer_file_is_left_alone()
+    [Theory]
+    [InlineData("2")]
+    [InlineData("99999999999")]
+    public void A_newer_file_is_left_alone(string version)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-        const string newer = "{\"version\":2,\"sites\":{\"new\":\"layout\"}}";
+        string newer = "{\"version\":" + version + ",\"sites\":{\"new\":\"layout\"}}";
         File.WriteAllText(FilePath, newer);
         var store = Store();
         Assert.Empty(store.All());
