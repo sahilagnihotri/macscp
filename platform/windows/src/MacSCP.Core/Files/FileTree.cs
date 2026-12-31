@@ -64,8 +64,8 @@ public static class FileTree
             {
                 int before = (await SameAsync(path, FileKind.Directory).ConfigureAwait(false)).Permissions;
                 after = (special ?? before & 0xE00) | FolderMode(plain);
-                int during = WhileInside(before, after);
-                if (during != before) await source.Session.ChmodAsync(path, during, ct).ConfigureAwait(false);
+                // Also when nothing changes: a server refuses it for a folder of someone else, who could put a link in it, and then nothing in it is touched.
+                await source.Session.ChmodAsync(path, WhileInside(before, after), ct).ConfigureAwait(false);
             }).ConfigureAwait(false)) return;
             await TryAsync(() => InsideAsync(path)).ConfigureAwait(false);
             await ChangeAsync(path, FileKind.Directory, after).ConfigureAwait(false);

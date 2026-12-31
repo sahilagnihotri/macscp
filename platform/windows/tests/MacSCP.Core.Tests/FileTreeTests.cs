@@ -99,6 +99,22 @@ public sealed class FileTreeTests(TestServer server) : IClassFixture<TestServer>
     }
 
     [Fact]
+    public async Task A_folder_of_someone_else_is_not_entered()
+    {
+        var root = $"{server.Remote}/theirs";
+        TestServer.Shell($"mkdir -p {root}/theirs && touch {root}/theirs/mine && chmod 755 {root} {root}/theirs && chmod 600 {root}/theirs/mine");
+        TestServer.Shell($"chown root {root}/theirs", "root");   // Its owner could put a link in the place of the file at any time.
+        try
+        {
+            var (changed, problems) = await FileTree.ChangeRightsAsync(Source, root, Octal("755"));
+            Assert.Contains("theirs", Assert.Single(problems));
+            Assert.Equal(1, changed);
+            Assert.Equal("755 600", TestServer.Shell($"cd {root}/theirs && echo $(stat -c %a . mine)"));
+        }
+        finally { TestServer.Shell($"chown tester {root}/theirs", "root"); }
+    }
+
+    [Fact]
     public async Task Special_rights_of_a_folder_never_reach_a_file()
     {
         var root = $"{server.Remote}/special";
