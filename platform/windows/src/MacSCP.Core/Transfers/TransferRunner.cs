@@ -55,6 +55,9 @@ internal static class TransferRunner
         if (job.DestinationName is { } renamed) to = target.Join(target.Parent(to), renamed);
         RefuseBadLocalName(job, to);
 
+        var around = job.SourceFolder;
+        if (around is null && job.Request.Move) around = await source.RealFolderAsync(source.Parent(from), ct).ConfigureAwait(false);
+        if (!await IsStillInAsync(source, from, around).ConfigureAwait(false)) throw Replaced(from);
         var src = await source.FindAsync(from, ct).ConfigureAwait(false) ?? throw MacScpException.NoSuchFile(from);
         if (src.Kind != FileKind.File)
             throw MacScpException.Local(src.Kind == FileKind.Symlink ? $"{from} is a link, which is not followed" : $"{from} is not a regular file");
@@ -102,7 +105,7 @@ internal static class TransferRunner
         }
         await (job.Request.Direction == TransferDirection.Upload ? session.UploadAsync(from, to, resume, overwrite, id, Report, ct)
                                                                  : session.DownloadAsync(from, to, resume, overwrite, id, Report, ct)).ConfigureAwait(false);
-        return new Outcome.Done(job.Request.Move ? await RemoveOriginalAsync(source, from, src, job.SourceFolder).ConfigureAwait(false) : null);
+        return new Outcome.Done(job.Request.Move ? await RemoveOriginalAsync(source, from, src, around).ConfigureAwait(false) : null);
     }
 
     // Not cancellable: the copy is complete, so the job is done whatever happens to the original.
@@ -119,8 +122,10 @@ internal static class TransferRunner
         catch (MacScpException e) { return "copied, but the original is still there: " + e.Message; }
     }
 
+    private static MacScpException Replaced(string path) => MacScpException.Local($"{path} is no longer where it was, because a folder on the way was replaced");
+
     // Someone who can write to the source could swap a folder for a link while the move runs, and so steer the
-    // delete somewhere else. SFTP v3 and Windows paths leave a short moment between this check and the delete.
+    // read or the delete somewhere else. SFTP v3 and Windows paths leave a short moment between this check and the delete.
     private static async Task<bool> IsStillInAsync(IFileSource source, string path, string? folder) =>
         folder is null || await source.RealFolderAsync(source.Parent(path)).ConfigureAwait(false) == folder;
 
@@ -146,10 +151,11 @@ internal static class TransferRunner
         if (!src.IsDirectory) throw MacScpException.Local(src.Kind == FileKind.Symlink ? $"{from} is a link, which is not followed" : $"{from} is not a folder");
 
         string? real = null;
-        if (job.Request.Move)
+        // A plain download has no need to know: a server can send what it likes under any name.
+        if (job.Request.Move || job.Request.Direction == TransferDirection.Upload)
         {
             real = await source.RealFolderAsync(from, ct).ConfigureAwait(false);
-            if (job.SourceFolder is { } around && real != source.Join(around, source.LastComponent(from))) throw MacScpException.Local($"{from} was replaced while it was being moved");
+            if (job.SourceFolder is { } around && real != source.Join(around, source.LastComponent(from))) throw Replaced(from);
         }
 
         if (await target.FindAsync(to, ct).ConfigureAwait(false) is { } existing)

@@ -42,7 +42,7 @@ public sealed record TransferJob(Guid Id, TransferRequest Request)
     public TransferState State { get; init; }
     /// <summary>The job the user asked for. Everything found inside a folder has the same one.</summary>
     public Guid Root { get; init; } = Id;
-    /// <summary>For a move: where the folder around the original really was when it was read. Null for what the user picked.</summary>
+    /// <summary>Where the folder around the source really was when it was read. Null for what the user picked, and for a plain download.</summary>
     internal string? SourceFolder { get; init; }
     /// <summary>Why the job was skipped or failed, or a remark about a finished one.</summary>
     public string? Reason { get; init; }

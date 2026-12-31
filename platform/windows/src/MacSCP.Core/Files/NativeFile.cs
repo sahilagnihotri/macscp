@@ -46,11 +46,11 @@ internal static partial class NativeFile
     {
         const uint shareAll = 7, backupSemantics = 0x02000000;
         using var handle = CreateFile(Extended(path), FileReadAttributes, shareAll, 0, OpenExisting, backupSemantics, 0);
-        var buffer = stackalloc char[1024];
-        uint n = handle.IsInvalid ? 0 : GetFinalPathName(handle, buffer, 1024, 0);
+        var buffer = new char[32768];   // The longest path Windows has.
+        uint n = 0;
+        if (!handle.IsInvalid) fixed (char* b = buffer) n = GetFinalPathName(handle, b, (uint)buffer.Length, 0);
         if (n == 0) throw new IOException(new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError()).Message);
-        if (n < 1024) return new(buffer, 0, (int)n);
-        fixed (char* large = new char[n]) return new(large, 0, (int)GetFinalPathName(handle, large, n, 0));
+        return n < buffer.Length ? new(buffer, 0, (int)n) : throw new IOException($"The real path of {path} is too long");
     }
 
     // Lifts the 260 character limit, which only managed file calls lift by themselves.

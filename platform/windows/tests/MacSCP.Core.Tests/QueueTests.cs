@@ -442,7 +442,9 @@ public sealed class QueueTests(TestServer server) : IClassFixture<TestServer>
         await Settle(q);
         Assert.True(swapped);
         Assert.Equal("f", up ? string.Join(' ', Directory.GetFiles(L("victim")).Select(Path.GetFileName)) : TestServer.Shell($"ls {R("victim")}"));
-        Assert.Contains(q.Snapshot(), j => j.Reason?.Contains("folder was replaced") == true);
+        Assert.Contains(q.Snapshot(), j => j.State == TransferState.Failed && j.Reason!.Contains("was replaced"));
+        Assert.Equal("", TestServer.Shell($"ls {R("swapped")}/sub 2>/dev/null || true"));
+        Assert.False(File.Exists(L(@"swapped\sub\f")));
     }
 
     [Fact]
@@ -455,5 +457,43 @@ public sealed class QueueTests(TestServer server) : IClassFixture<TestServer>
         Assert.Equal("upper", File.ReadAllText(L(@"case\A")));
         Assert.Equal("lower", TestServer.Shell($"cat {R("case")}/a"));
         Assert.Contains("upper and lower case", q.Snapshot().Single(j => j.State == TransferState.Skipped).Reason);
+    }
+
+    [Fact]
+    public async Task Move_deletes_nothing_when_the_folder_is_swapped_after_the_copy_began()
+    {
+        TestServer.Shell($"mkdir {R("late")} {R("late-victim")} && head -c 8000000 /dev/zero | tee {R("late")}/f > {R("late-victim")}/f && touch -d 2020-01-01 {R("late")}/f {R("late-victim")}/f");
+        await using var q = Mover();
+        bool swapped = false;
+        q.Changed += (_, j) =>
+        {
+            if (swapped || j.BytesDone == 0) return;
+            swapped = true;
+            TestServer.Shell($"mv {R("late")} {R("late-was")} && ln -s {R("late-victim")} {R("late")}");
+        };
+        // Picked by itself, not found inside a folder: this is guarded too.
+        var id = q.Enqueue(new TransferRequest(TransferDirection.Download, L("late-f"), R("late") + "/f", Move: true))[0];
+        await Settle(q);
+        Assert.Equal(TransferState.Done, q.Find(id)!.State);
+        Assert.Contains("folder was replaced", q.Find(id)!.Reason);
+        Assert.Equal("f", TestServer.Shell($"ls {R("late-victim")}"));
+    }
+
+    [Fact]
+    public async Task A_short_name_does_not_reach_another_file()
+    {
+        Directory.CreateDirectory(L("short"));
+        var other = L(@"short\longfilename.txt");
+        File.WriteAllText(other, "mine");
+        TestServer.Shell($"mkdir {R("short")} && printf theirs > {R("short")}/LONGFI~1.TXT && printf plain > {R("short")}/a~1.txt");
+        await using var q = Queue(policy: ConflictPolicy.Overwrite);
+        q.Enqueue(Down(R("short"), L("short"), true));
+        await Settle(q);
+        // On a disk without short names both files simply exist.
+        Assert.Equal("mine", File.ReadAllText(other));
+        Assert.Equal("plain", File.ReadAllText(L(@"short\a~1.txt")));
+        q.Enqueue(Down(R("short") + "/a~1.txt", L(@"short\a~1.txt")));   // Its own name, so replacing is fine.
+        await Settle(q);
+        Assert.Equal(TransferState.Done, q.Snapshot()[^1].State);
     }
 }
