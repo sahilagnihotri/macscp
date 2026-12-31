@@ -24,7 +24,8 @@ public sealed class EditSyncTests(TestServer server) : MainTestBase(server), ICl
     }
 
     private static Task ShowsAsync(EditRow e, string state) => Ui.UntilAsync(() => e.State.StartsWith(state), $"\"{state}\", not \"{e.State}\"");
-    private static string Cat(string path) => TestServer.Shell($"cat '{path}'");
+    // Empty when the file is not there: a save takes the old one away a moment before the new one has its name.
+    private static string Cat(string path) => TestServer.Shell($"cat '{path}' 2>/dev/null || true");
     private static void Save(EditRow e, string text) => File.WriteAllText(e.LocalPath, text);
 
     [Fact]
@@ -172,11 +173,14 @@ public sealed class EditSyncTests(TestServer server) : MainTestBase(server), ICl
     {
         TestServer.Shell($"cd {m.Remote.Path}; dd if=/dev/zero of=big bs=1M count=300 2>/dev/null");
         await m.Remote.RefreshAsync(); m.Profile.SaveState(new() { Editor = Notepad }); _dialogs.OnConfirm = _ => true;
-        await m.EditAsync(m.Remote, Row(m.Remote, "big"));
-        await Ui.UntilAsync(() => m.Transfers.Rows.Count == 1 && m.Transfers.Rows[0].Job.BytesDone > 0, "the start");
-        if (inTheList) m.Transfers.Cancel(m.Transfers.Rows); else m.Edits.Stop(m.Edits.Rows[0]);
-        await Ui.UntilAsync(() => m.Edits.Rows.Count == 0, "the row to go");
-        Assert.Empty(Directory.GetFileSystemEntries(m.Profile.EditRoot));
+        for (int i = 0; i < 12; i++)   // Often the part file is closed at once, and then nothing can go wrong.
+        {
+            await m.EditAsync(m.Remote, Row(m.Remote, "big"));
+            await Ui.UntilAsync(() => m.Transfers.Rows.Count == i + 1 && m.Transfers.Rows[i].Job.BytesDone > 0, "the start");
+            if (inTheList) m.Transfers.Cancel([m.Transfers.Rows[i]]); else m.Edits.Stop(m.Edits.Rows[0]);
+            await Ui.UntilAsync(() => m.Edits.Rows.Count == 0, "the row to go");
+            Assert.Empty(Directory.GetFileSystemEntries(m.Profile.EditRoot));
+        }
         Assert.Empty(_started);
     });
 
@@ -300,6 +304,11 @@ public sealed class EditSyncTests(TestServer server) : MainTestBase(server), ICl
         await m.EditAsync(m.Local, Row(m.Local, "here.txt"));
         await m.EditAsync(m.Remote, Row(m.Remote, "other"));
         Assert.Empty(_started);
+        _dialogs.OnEditor = (_, _, _, _) => (Notepad, false);   // For this time only.
+        await m.EditAsync(m.Local, Row(m.Local, "here.txt"));
+        Assert.Equal([(Notepad, Path.Combine(m.Local.Path, "here.txt"))], _started);
+        Assert.Equal(@"C:\gone\editor.exe", m.Profile.LoadState().Editor);
+        _started.Clear();
         _dialogs.OnEditor = (_, _, _, _) => (Notepad, true);
         await m.EditAsync(m.Local, Row(m.Local, "here.txt"));
         Assert.Equal([(Notepad, Path.Combine(m.Local.Path, "here.txt"))], _started);
@@ -427,7 +436,10 @@ public sealed class EditSyncTests(TestServer server) : MainTestBase(server), ICl
         Assert.False(s.CanRun || await s.RunAsync());
         await s.CompareAsync();
         Assert.Equal(["link: Leave alone, not ticked", "new: Upload"], Told(s));
-        (s.Subfolders, s.Delete) = (true, true);
+        s.Subfolders = true;
+        await s.CompareAsync();
+        s.Delete = true;
+        Assert.False(s.IsCompared || s.CanRun);
         await s.CompareAsync();
         Assert.Equal(["gone: Delete on the server", "link: Leave alone, not ticked", "new: Upload", "old: Delete on the server", "sub/newer: Upload"], Told(s));
         Assert.Equal("5 differences. Ticked: 2 to upload, 2 to delete on the server.", s.Status);
@@ -519,6 +531,13 @@ public sealed class EditSyncTests(TestServer server) : MainTestBase(server), ICl
         await running;
         Assert.Equal("The comparison was stopped.", s.Status);
         Assert.False(s.IsCompared || s.IsBusy || s.CanRun);
+        // Stopped when everything was read, but before the list is shown.
+        running = s.CompareAsync();
+        Thread.Sleep(1500);   // Holds up this thread, which is the one that shows it.
+        s.Stop();
+        await running;
+        Assert.Equal("The comparison was stopped.", s.Status);
+        Assert.Empty(s.Rows);
         TestServer.Shell($"rm -r {m.Remote.Path}");
         await s.CompareAsync();
         Assert.NotNull(s.Problem);

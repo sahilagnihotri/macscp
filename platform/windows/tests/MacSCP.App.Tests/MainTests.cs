@@ -38,7 +38,8 @@ public abstract class MainTestBase(TestServer server)
     });
 
     protected static Row Row(PaneModel pane, string name) => pane.Rows.Single(r => r.Name == name);
-    protected static Task IdleAsync(MainModel m) => Ui.UntilAsync(() => m.Transfers.Rows.Count > 0 && m.Transfers.Rows.All(r => !r.Job.State.IsActive()), "transfers to end");
+    // Asks the queue too, because a transfer comes into the list a moment after it was started.
+    protected static Task IdleAsync(MainModel m) => Ui.UntilAsync(() => m.Transfers.Rows.Count > 0 && (m.Transfers.Queue is not { } q || q.Snapshot().Count == m.Transfers.Rows.Count) && m.Transfers.Rows.All(r => !r.Job.State.IsActive()), "transfers to end");
 }
 
 public sealed class MainTests(TestServer server) : MainTestBase(server), IClassFixture<TestServer>

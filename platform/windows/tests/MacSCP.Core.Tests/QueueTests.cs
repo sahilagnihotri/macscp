@@ -765,14 +765,15 @@ public sealed class QueueTests(TestServer server) : QueueTestBase(server), IClas
     [Fact]
     public async Task Cancel_for_all_holds_for_a_folder_that_is_being_read()
     {
-        const int n = 1500;
+        const int n = 800; int slow = 40;
         File.WriteAllText(L("c"), "new"); Remote("c", "old");
         for (int i = 0; i < n; i++) { Directory.CreateDirectory(Path.Combine(L("t"), $"{i}")); File.WriteAllText(Path.Combine(L("t"), $"{i}", "f"), "x"); }
         bool answered = false;
-        await using var q = Queue(new Resolver(async (_, _) => { await Task.Delay(300); return new(ConflictAction.Cancel, true); }));
+        await using var q = Queue(new Resolver(async (_, _) => { await Task.Delay(100); return new(ConflictAction.Cancel, true); }));
         var late = new ConcurrentQueue<string>();
-        q.Changed += (c, j) => { if (c == TransferChange.Changed && j.State == TransferState.Cancelled) answered = true; if (answered && c == TransferChange.Added && j.State == TransferState.Queued) late.Enqueue(j.Name); };
-        q.Enqueue([Up(L("c"), R("c")), .. Enumerable.Range(0, n).Select(i => Up(Path.Combine(L("t"), $"{i}"), R("d" + i), true))]);
+        q.Changed += (c, j) => { if (c == TransferChange.Changed && j.State == TransferState.Cancelled) { answered = true; if (slow-- > 0) Thread.Sleep(1); } if (answered && c == TransferChange.Added && j.State == TransferState.Queued) late.Enqueue(j.Name); };
+        // Those for the same file wait for the answer and are cancelled first. Meanwhile the other worker finishes folders.
+        q.Enqueue([.. Enumerable.Repeat(Up(L("c"), R("c")), 40), .. Enumerable.Range(0, n).Select(i => Up(Path.Combine(L("t"), $"{i}"), R("d" + i), true))]);
         await Settle(q);
         Assert.True(answered);
         Assert.Empty(late);

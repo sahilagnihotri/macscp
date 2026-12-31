@@ -260,6 +260,7 @@ def failures(tests):
         p.communicate()
         return {'the tests hang'}, -1
     if p.returncode == 3: return {'the tests hang'}, 3   # They reached their own time limit.
+    if p.returncode not in (0, 2, 8): return {'the tests crash'}, p.returncode
     return set(re.findall(r'^failed MacSCP\.(?:Core|App)\.Tests\.(\S+?)(?:\(| \()', out, re.M)), p.returncode
 def run(m):
     name, file, old, new, flt = m
@@ -278,9 +279,9 @@ def run(m):
             failed = set()
             for tests in ([['--filter-method', '*.' + known[name]]] if name in known else []) + [['--filter-class', flt]]:
                 failed, code = failures(exe + ['--stop-on-fail', 'on'] + tests)
-                if failed: failed &= failures(exe + (tests if 'the tests hang' in failed else ['--filter-method', *('*.' + x for x in failed)]))[0]
+                if failed: failed &= failures(exe + (tests if failed & {'the tests hang', 'the tests crash'} else ['--filter-method', *('*.' + x for x in failed)]))[0]
                 if failed: break
-            if failed and 'the tests hang' not in failed:
+            if failed and not failed & {'the tests hang', 'the tests crash'}:
                 with writing:   # At once, so that a run that is stopped was not for nothing.
                     known[name] = sorted(failed)[0]
                     with open(memory, 'w', encoding='utf-8') as f: json.dump(known, f, indent=0)
