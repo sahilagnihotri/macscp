@@ -8,12 +8,12 @@ cannot drift apart unnoticed.
 | `ssh-config.json` | import of an OpenSSH config, user name `me` | yes | yes |
 | `sites-file.json` | reading `sites.json`: `sites`, `damaged` (moved aside) or `newer` (left alone, no changes) | yes | yes |
 | `site-rules.json` | what a site may hold. `change` is applied to a valid site: name `n`, host `h`, port 22, user `u`, agent | yes | yes |
-| `conflict-names.json` | "keep both" names | yes | not yet |
-| `posix-paths.json` | joining and splitting server paths, safe names, the delete guard | yes | not yet |
-| `speed-meter.json` | speed and time left. A sample is `[seconds, bytes]` | yes | not yet |
-| `transfer-states.json` | which state a transfer may move to | yes | not yet |
+| `conflict-names.json` | "keep both" names | yes | yes |
+| `posix-paths.json` | joining and splitting server paths, safe names, the delete guard | yes | yes |
+| `speed-meter.json` | speed and time left. A sample is `[seconds, bytes]` | yes | yes |
+| `transfer-states.json` | which state a transfer may move to | yes | yes |
 
-Read by `platform/windows/tests/MacSCP.Core.Tests/VectorTests.cs` and
+Read by `platform/windows/tests/MacSCP.Core.Tests/VectorTests.cs`, `platform/osx/Tests/TransferKitTests/VectorTests.swift` and
 `platform/osx/Tests/SiteStoreTests/SiteVectorTests.swift`.
 
 `lines` are joined with a line feed. For `ssh-config.json`, `warnings` is only their number, because the texts differ.

@@ -64,3 +64,6 @@ that version, 7 of 7, Debug.
 - The script is not marked executable in git, so the README calls it through `bash`.
 - TODO.md W-remote-move says a move within the server works through Rename. It does not: Rename refuses a slash
   (MainModel.cs:236, PosixPath.cs:29). The README says so.
+
+Update: the lead allowed the second Swift file, so all 7 Swift vector tests are committed. `check-swift.sh`: exit 0, 7 of 7 passed
+in 2 suites, on Linux. Still not run on a Mac.
