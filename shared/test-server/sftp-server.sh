@@ -7,7 +7,8 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 NAME="macscp-test-sftp"
-IMAGE="macscp-test-sftp:1"
+# Raise the tag when the Dockerfile changes, so that old images are rebuilt.
+IMAGE="macscp-test-sftp:2"
 PORT="${PORT:-2222}"
 KEYDIR="${KEYDIR:-$HERE/.keys}"
 
