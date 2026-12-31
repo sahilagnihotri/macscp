@@ -56,7 +56,6 @@ M=[
 ('questions not one at a time',Q,'await queue._prompt.WaitAsync(ct).ConfigureAwait(false);','queue._prompt.Release();','*QueueTests'),
 ('auth errors retried',Q,'Kind: ErrorKind.ConnectionFailed or','Kind: ErrorKind.AuthenticationFailed or ErrorKind.ConnectionFailed or','*Queue*'),
 ('changed source resumed',R,', src.Size, src.Modified.UtcTicks','','*QueueTests'),
-('part of another file resumed',R,'job.Request.Direction, from, to, src.Size','job.Request.Direction, to, src.Size','*QueueTests'),
 ('never resumes',R,'ct).ConfigureAwait(false) is { Kind: FileKind.File };\n','ct).ConfigureAwait(false) is { Kind: FileKind.Other };\n','*QueueTests'),
 ('move deletes a changed original',R,'now.Size != copied.Size || now.Modified != copied.Modified','false','*QueueTests'),
 ('move leaves originals',R,'await source.RemoveFileAsync(path).ConfigureAwait(false);','','*QueueTests'),
@@ -289,7 +288,6 @@ M=[
 ('final: last tab goes','App/Views/MainWindow.xaml.cs','if (Tabs.Items.Count == 1) { await view.Model.DisconnectAsync(); return; }','','*ServerWindowTests'),
 ('final: two questions at once','App/Views/Dialogs.cs','OneQuestion = new(1);','OneQuestion = new(9);','*ServerWindowTests'),
 ('window: reason for a refused name not read out','App/Views/Dialogs.cs','if (why.Text != before) why.Announce();','','*WindowTests'),
-('queue: part file shared by two copies',R,'from, to, src.Size','from, src.Size','*QueueTests'),
 ('queue: late refusal fails a small file',Q,' || _logins != logins;',';','*QueueTests'),
 ('queue: knocks for each job',Q,'                    else if (noConnection && others && _working > 1) Leave();   // Before a retry, or this worker would knock again for each job.\n','','*QueueTests'),
 ('queue: one worker after an outage',Q,'            StartWorkers();\n            Wake();\n        }','            Wake();\n        }','*QueueTests'),
@@ -362,6 +360,17 @@ M=[
 ('drag keeps its connection','App/Shell/VirtualFiles.cs','{ _running = false; files.Rest(); }','{ _running = false; }','*DragOutTests'),
 ('drag size over 4 GB cut','App/Shell/VirtualFiles.cs','(uint)(e.Size >> 32)','0u','*DragOutTests'),
 ('drag from the server not known to the other pane','App/Views/PaneView.xaml.cs',' ?? Shell.VirtualFiles.From','','*DragOutTests'),
+('orphans: never removed',R,'foreach (var old in older) if','foreach (var old in older.Take(0)) if','*PartFileTests'),
+('orphans: folder not looked at',"Transfers/PartFiles.cs",'e.Kind == FileKind.File && IsPart(e.Name)','false','*PartFileTests'),
+('orphans: own part not remembered',"Transfers/PartFiles.cs",'            Add(_folders[key], mine);   // This','            if (_folders[key].Count == 0) Add(_folders[key], mine); else return [];   // This','*PartFileTests'),
+('orphans: file in use removed',"Files/NativeFile.cs",'delete | FileReadAttributes, 0, 0, OpenExisting, OpenReparsePoint, 0);\n        byte','delete | FileReadAttributes, 7, 0, OpenExisting, OpenReparsePoint, 0);\n        byte','*PartFileTests'),
+('orphans: linked file removed',"Files/NativeFile.cs",'info.Links == 1 && Set','info.Links > 0 && Set','*PartFileTests'),
+('orphans: any name taken for a part',"Transfers/PartFiles.cs",'IndexOfAnyExcept("0123456789abcdef") < 0','Length > 0','*PartFileTests'),
+('orphans: recent part on the server removed',T,'|| written.Modified - old.Modified < 4 * Settings.OperationTimeout','','*PartFileTests'),
+('orphans: part that is not private removed',T,'old || (old.Permissions & OthersMask) != 0','old','*PartFileTests'),
+('orphans: part of somebody else removed',T,'owner.Uid != written.Owner?.Uid','owner.Uid < 0','*PartFileTests'),
+('part of another file resumed',R,'job.Request.Direction, from, to);','job.Request.Direction, to);','*QueueTests'),
+('queue: part file shared by two copies',R,'job.Request.Direction, from, to);','job.Request.Direction, from);','*QueueTests'),
 ]
 os.environ['MACSCP_PATIENCE'] = '40'   # Below the time limit of the test program, so that a wait in vain names its test.
 slots = queue.Queue(); writing = threading.Lock()

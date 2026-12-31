@@ -28,14 +28,14 @@ internal interface IJobHooks
     /// <summary>Keeps what is at the destination, for an attempt that finds nothing there any more.</summary>
     void SetReplaced(FileEntry file);
     void SetTotal(long bytes);
+    /// <summary>What is known about part files, for all jobs of the queue.</summary>
+    PartFiles Parts { get; }
     void Progress(long done, long total, double speed, TimeSpan? remaining);
 }
 
 /// <summary>Runs one job on one session. Keeps no state.</summary>
 internal static class TransferRunner
 {
-    internal const int PartIdLength = 12;
-
     /// <summary>For a queue that is not meant to move files.</summary>
     internal sealed class NoRemover : ILocalRemover
     {
@@ -110,11 +110,14 @@ internal static class TransferRunner
 
         // The name of the part file says which source it came from: server, path, size and time. So another file, or a
         // changed one, never continues it. And where it goes, because long names are cut and two copies of one file would share it.
+        // Size and time have a half of their own (see PartFiles). The PC counts, because two can send the same path to one account.
         // SFTP times are whole seconds: a change on the server within the same second that keeps the size goes unnoticed. DEFER(M2-resume-integrity)
         var server = session.Settings;
-        var id = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
-            string.Join('\0', server.Username, server.Host, server.Port, job.Request.Direction, from, to, src.Size, src.Modified.UtcTicks))))[..PartIdLength];
+        var pair = string.Join('\0', Environment.MachineName, server.Username, server.Host, server.Port, job.Request.Direction, from, to);
+        var id = Hash(pair, PartFiles.PairLength) + Hash(string.Join('\0', pair, src.Size, src.Modified.UtcTicks), PartFiles.VersionLength);
         var part = SftpSession.PartPath(to, id);
+        var older = await hooks.Parts.OlderAsync(target, part, ct).ConfigureAwait(false);
+        FileEntry? written = null;
         bool resume = await target.FindAsync(part, ct).ConfigureAwait(false) is { Kind: FileKind.File };
 
         hooks.SetTotal(src.Size);
@@ -142,7 +145,7 @@ internal static class TransferRunner
         }
         try
         {
-            if (job.Request.Direction == TransferDirection.Upload) remark = await session.UploadAsync(from, to, resume, overwrite, id, Report, around, into, like, EnsureSameAsync, ct).ConfigureAwait(false);
+            if (job.Request.Direction == TransferDirection.Upload) remark = await session.UploadAsync(from, to, resume, overwrite, id, Report, around, into, like, EnsureSameAsync, older.Count == 0 ? null : e => written = e, ct).ConfigureAwait(false);
             else await session.DownloadAsync(from, to, resume, overwrite, id, Report, EnsureSameAsync, ct).ConfigureAwait(false);
         }
         catch (TargetChangedException)
@@ -151,13 +154,28 @@ internal static class TransferRunner
             if (round == Rounds) throw MacScpException.Local($"{to} changes all the time, so it was not replaced");
             return await TransferFileAsync(job with { SourceFolder = around }, session, local, hooks, ct, round + 1, part).ConfigureAwait(false);
         }
+        hooks.Parts.Forget(target, part);
+        foreach (var old in older) if (await RemoveOlderAsync(old).ConfigureAwait(false)) hooks.Parts.Forget(target, old);
         FileStamp? stamp = null;
         if (job.Request is { Direction: TransferDirection.Upload, Replaces: not null })
             try { stamp = await target.FindAsync(to, ct).ConfigureAwait(false) is { Kind: FileKind.File } now && now.Size == src.Size ? FileStamp.Of(now) : null; }
             catch (Exception e) when (e is MacScpException or OperationCanceledException) { }   // The file has arrived. That counts.
         var kept = job.Request.Move ? await RemoveOriginalAsync(source, from, src, around).ConfigureAwait(false) : null;
         return new Outcome.Done(remark is null || kept is null ? remark ?? kept : $"{remark}; {kept}", stamp);
+
+        // The file has arrived. That counts, so whatever goes wrong here leaves the old part file where it is.
+        async Task<bool> RemoveOlderAsync(string old)
+        {
+            try
+            {
+                if (!await IsStillInAsync(target, old, into).ConfigureAwait(false)) return false;
+                return job.Request.Direction == TransferDirection.Download ? NativeFile.RemovePart(old) : written is not null && await session.RemoveOldPartAsync(old, written, ct).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is MacScpException or OperationCanceledException) { return false; }
+        }
     }
+
+    private static string Hash(string text, int length) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..length];
 
     // A plain download has no need to know: a server can send what it likes under any name.
     private static bool NeedsRealFolder(TransferJob job) => job.Request.Move || job.Request.Direction == TransferDirection.Upload;

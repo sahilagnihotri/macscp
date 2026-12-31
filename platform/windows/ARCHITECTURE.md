@@ -123,7 +123,7 @@ The source has 115 C# files and 10 XAML files: 37 and 10 in the app, 34 in Core,
 | `FileTree.cs` | `FileTree`, `TreeSize` | Counts the size of folders, and changes the rights of everything in one. Never follows a link |
 | `NamePattern.cs` | `NamePattern` | `*.txt; old*/`: which names a selection by name takes |
 | `LocalSource.cs` | `LocalSource`, `ILocalRemover`, `PermanentRemover` | The disk of this PC. Holds the guard for local deletes |
-| `NativeFile.cs` | `NativeFile` | Windows calls .NET has no equivalent for: open without following a link, count links, the real path of a folder |
+| `NativeFile.cs` | `NativeFile` | Windows calls .NET has no equivalent for: open without following a link, count links, delete an old part file by its handle, the real path of a folder |
 | `PosixPath.cs` | `PosixPath` | Path rules of the server, safe names, and the guard for deletes on the server |
 | `RemoteSource.cs` | `RemoteSource` | A connected session as a file source. Leaves out unsafe names and counts them |
 | `WindowsNames.cs` | `WindowsNames` | Names a server may have and Windows may not, such as `CON` or `a:b` |
@@ -135,6 +135,7 @@ The source has 115 C# files and 10 XAML files: 37 and 10 in the app, 34 in Core,
 | `TransferModel.cs` | `TransferJob`, `TransferRequest`, `TransferState`, `TransferStates`, `FileStamp`, `ConflictDecision`, `IConflictResolver`, `SessionFactory` | The data of the queue, and which state may follow which |
 | `TransferQueue.cs` | `TransferQueue` | The list of jobs and its workers: start, pause, retry, ask, report |
 | `TransferRunner.cs` | `TransferRunner`, `IJobHooks`, `Outcome` | Carries out one job: checks, the question, the transfer, the removal of a moved original |
+| `PartFiles.cs` | `PartFiles` | Finds the part files that an older version of the same source left behind |
 | `ConflictNaming.cs` | `ConflictNaming` | The new name for "keep both": `report (2).pdf` |
 | `OfferedFiles.cs` | `OfferedFiles`, `OfferedItem` | Files of the server that another program may fetch: the tree with safe names, and the connection for it |
 | `OfferedStream.cs` | `OfferedStream` | One of these files, for a reader that waits. Reads 4 MB ahead at most |
@@ -244,6 +245,7 @@ The source has 115 C# files and 10 XAML files: 37 and 10 in the app, 34 in Core,
 | `PathRuleTests.cs` | `PathRuleTests` | Safe names and delete guards, without a server |
 | `SourceTests.cs` | `LocalSourceTests`, `RemoteSourceTests`, `RecordingRemover` | Both file sources |
 | `QueueRuleTests.cs` | `QueueRuleTests` | State transitions, new names, speed, without a server |
+| `PartFileTests.cs` | `PartFileTests` | Which part files are removed after a new version, and which stay |
 | `QueueTests.cs` | `QueueTestBase`, `QueueTests`, `ReplaceQueueTests` | The queue with real transfers |
 | `SiteTests.cs` | `SiteTests`, `SshConfigTests` | Site file, Credential Manager, ssh config import |
 | `EditTests.cs` | `EditFolderTests`, `EditorTests` | Local copies and starting editors |
@@ -387,7 +389,7 @@ sequenceDiagram
 2. **Workers.** Nothing a worker does for one job may grow with the length of the list, so the queue keeps the waiting jobs, the running jobs and the number of active ones apart (`Count` moves a job between them). Two workers run `TransferQueue.WorkAsync`. Each takes the first queued job that is due and whose target no other running job writes to (`IsClaimed`). A worker without work closes its session and waits.
 3. **Folders.** `TransferRunner.ExpandAsync` lists the folder, makes the target folder and returns one child for each entry. The folder job is then done and the children are queued. Links, special files and names Windows cannot hold become skipped jobs with a reason.
 4. **Files.** `TransferRunner.TransferFileAsync` finds the source without following a link, checks the target folder, and asks when the name is taken. The question says when a link is in the way, because "Replace" removes the link and does not write to what it points at: whoever made the link would choose that file.
-5. **Part file.** The bytes go into `<name>.<id>.macscp-part` beside the target. The id is made from the user, server, port, direction, both paths, and the size and time of the source. So a part file is continued only for the same, unchanged source. When it exists, the transfer resumes. An upload goes back one window (512 KB) first, because the last blocks may have arrived out of order.
+5. **Part file.** The bytes go into `<name>.<id>.macscp-part` beside the target. The id has two halves. The first 12 characters are made from the PC, user, server, port, direction and both paths, the last 8 also from the size and time of the source. So a part file is continued only for the same, unchanged source. When a new version of the source has arrived, the part files with the same first half are of no use any more and are removed (`TransferRunner.RemoveOlderAsync`). When it exists, the transfer resumes. An upload goes back one window (512 KB) first, because the last blocks may have arrived out of order.
 6. **Finish.** `ensureSame` looks at the target once more. If it changed since the answer, the user is asked again, in three rounds at most. Then the part file gets the real name. SFTP version 3 cannot rename over a file, so an upload deletes the old file and then renames. That short step cannot be cancelled.
 7. **Move.** `RemoveOriginalAsync` deletes the original only when it is still the file that was copied. The last job of a moved folder removes the folders that are empty now (`FinishMoveAsync`).
 
@@ -580,6 +582,7 @@ These rules protect the files and passwords of the user. Do not weaken one to ma
 | A saved secret goes only to the server, user and key it was saved for | `Site.IsSameLogin`, `LoginModel.Login`, `SiteStore.Update` |
 | A new part file on the server is private (0600) until it is complete. One that others can read or write is not continued | `SftpSession.UploadAsync` |
 | A local part file is continued only when it is a plain file with one link | `NativeFile.OpenPart` |
+| An old part file is removed only when nobody can be writing to it. On the PC: a plain file with one link that is not open. On the server: private, of the same user, and unchanged for 2 minutes | `NativeFile.RemovePart`, `SftpSession.RemoveOldPartAsync` |
 | A file is never replaced without an answer or a matching `Replaces` stamp | `TransferQueue.Hooks.DecideAsync`, `TransferRunner.TransferFileAsync` |
 | A target that changed after the answer is asked about again | `EnsureSameAsync` in `TransferRunner` |
 | The target folder is checked before the transfer and after the question. An upload checks it again before data, rights and replacing. A folder swapped for a link gets nothing | `TransferRunner.IsStillInAsync`, `SftpSession.EnsureFolderAsync` |
@@ -608,7 +611,7 @@ The table for users is in [README.md](README.md#where-things-are-kept). This one
 | Copies for the editor, with a record and a lock each | `%LOCALAPPDATA%\MacSCP\edit\<guid>\`, `<guid>.json`, `<guid>.lock` | `EditFolder`, `EditNote` |
 | Passwords and passphrases | Credential Manager, `MacSCP/<site id>` | `CredentialManagerStore` |
 | Host keys | `%USERPROFILE%\.ssh\known_hosts`, and `%ProgramData%\ssh\ssh_known_hosts` read only | `KnownHosts` |
-| Unfinished transfers | `<name>.<12 characters>.macscp-part` beside the target | `SftpSession.PartPath` |
+| Unfinished transfers | `<name>.<20 characters>.macscp-part` beside the target | `SftpSession.PartPath` |
 | The installed app | `%LOCALAPPDATA%\Programs\MacSCP` | `installer/MacSCP.iss` |
 | Results of the scripts | `artifacts\`, not in git | `scripts/` |
 

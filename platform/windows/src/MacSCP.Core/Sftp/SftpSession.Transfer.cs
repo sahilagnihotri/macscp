@@ -72,8 +72,9 @@ public sealed partial class SftpSession
     /// there is a short moment without it. Cancelling does not interrupt that moment.
     /// </summary>
     /// <param name="like">Gives the rights and the owner when the file it replaces has gone meanwhile.</param>
+    /// <param name="written">Told what the server says about the part file when all bytes are in it. The time is that of the clock of the server.</param>
     /// <returns>What the server did not accept although the file arrived, or null.</returns>
-    public async Task<string?> UploadAsync(string local, string remote, bool resume = false, bool overwrite = false, string? partId = null, Action<long, long>? progress = null, string? folder = null, string? targetFolder = null, FileEntry? like = null, Func<Task>? ensureSame = null, CancellationToken ct = default)
+    public async Task<string?> UploadAsync(string local, string remote, bool resume = false, bool overwrite = false, string? partId = null, Action<long, long>? progress = null, string? folder = null, string? targetFolder = null, FileEntry? like = null, Func<Task>? ensureSame = null, Action<FileEntry>? written = null, CancellationToken ct = default)
     {
         SafeFileHandle input;
         try { input = File.OpenHandle(local, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, FileOptions.Asynchronous | FileOptions.SequentialScan); }
@@ -146,6 +147,11 @@ public sealed partial class SftpSession
             },
             (at, buffer) => { progress?.Invoke(at + buffer.Length, total); return ValueTask.CompletedTask; }, ct).ConfigureAwait(false);
 
+        if (written is not null)
+        {
+            var a = await RunAsync(part, (_, t) => output.GetAttributesAsync(t.Token).AsTask(), ct).ConfigureAwait(false);
+            written(Entry(PosixPath.LastComponent(part), a.FileType, a.Length, a.LastWriteTime, a.Permissions) with { Owner = (a.Uid, a.Gid) });
+        }
         // On the open handle, not by path. The file is private until this point, and stays so in a folder that is not the one that was meant.
         await EnsureFolderAsync().ConfigureAwait(false);
         if (overwrite && ensureSame is not null) await ensureSame().ConfigureAwait(false);   // Now too, because a part file that others may read is not continued.
@@ -190,6 +196,20 @@ public sealed partial class SftpSession
         }
         await RenameAsync(part, remote, ct).ConfigureAwait(false);
         return refused.Count == 0 ? null : $"the server did not take over its {string.Join(refused.Count > 2 ? ", " : " and ", refused)}";
+    }
+
+    /// <summary>
+    /// Removes a part file that nothing can continue, unless somebody may still be writing to it. SFTP cannot tell that,
+    /// so a file with a recent change stays: an upload that gets no answer for <see cref="ConnectionSettings.OperationTimeout"/>
+    /// gives up, and one that gets answers changes the file. One that is not private is not ours, or is just getting its real name.
+    /// </summary>
+    /// <param name="written">A file of ours that was written just now.</param>
+    internal async Task<bool> RemoveOldPartAsync(string part, FileEntry written, CancellationToken ct)
+    {
+        if (await FindAsync(part, ct).ConfigureAwait(false) is not { Kind: FileKind.File, Owner: { } owner } old || (old.Permissions & OthersMask) != 0
+            || owner.Uid != written.Owner?.Uid || written.Modified - old.Modified < 4 * Settings.OperationTimeout) return false;
+        await RemoveFileAsync(part, ct).ConfigureAwait(false);
+        return true;
     }
 
     private static void CheckReplaceable(string local, FileAttributes attributes)

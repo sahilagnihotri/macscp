@@ -279,7 +279,7 @@ public sealed class QueueTests(TestServer server) : QueueTestBase(server), IClas
         q.Retry(id);
         await Settle(q);
         Assert.Equal(TransferState.Done, q.Find(id)!.State);
-        Assert.True(starts.Where(b => b > 0).Min() >= part.Size - SftpSession.Window * SftpSession.ChunkSize, "restarted from zero");
+        Assert.True(starts.Min() >= part.Size - SftpSession.Window * SftpSession.ChunkSize, "restarted from zero");
         await server.Session.DownloadAsync(R("big"), L("back"));
         Assert.True(data.AsSpan().SequenceEqual(File.ReadAllBytes(L("back"))));
         Assert.True(q.Remove(id));

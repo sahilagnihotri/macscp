@@ -39,6 +39,7 @@ public sealed class TransferQueue : IAsyncDisposable
     private readonly Dictionary<Guid, int> _active = [];     // How many jobs of each root are active. None is no entry.
     private long _added;
     private readonly Dictionary<Guid, List<TransferJob>> _movedFolders = [];   // By root: source folders to remove once they are empty.
+    private readonly PartFiles _parts = new();
     private readonly SemaphoreSlim _prompt = new(1, 1);
     private readonly CancellationTokenSource _shutdown = new();
     private readonly List<Task> _workers = [];
@@ -412,6 +413,7 @@ public sealed class TransferQueue : IAsyncDisposable
                 return true;
             }
         }
+        public PartFiles Parts => queue._parts;
         public void SetSourceFolder(string folder) { lock (queue._lock) queue.Update(entry, j => j with { SourceFolder = folder }); }
         public void SetReplaced(FileEntry file) { lock (queue._lock) queue.Update(entry, j => j with { Replaced = file }); }
         public void SetTotal(long bytes) { lock (queue._lock) queue.Update(entry, j => j with { TotalBytes = bytes }); }

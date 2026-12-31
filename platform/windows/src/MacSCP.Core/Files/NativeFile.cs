@@ -38,6 +38,23 @@ internal static partial class NativeFile
         return null;
     }
 
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static unsafe partial bool SetFileInformationByHandle(SafeFileHandle file, int kind, void* info, uint length);
+
+    /// <summary>
+    /// Deletes a part file, only if it is a plain file with a single link that nobody has open: a transfer shares its part
+    /// file with no one. Checked and deleted on one open handle, so nothing can be swapped in between. False when it stays.
+    /// </summary>
+    public static unsafe bool RemovePart(string path)
+    {
+        const uint delete = 0x00010000, unwanted = (uint)(FileAttributes.ReparsePoint | FileAttributes.Directory);
+        const int disposition = 4;   // FileDispositionInfo, which holds one byte.
+        using var handle = CreateFile(Extended(path), delete | FileReadAttributes, 0, 0, OpenExisting, OpenReparsePoint, 0);
+        byte yes = 1;
+        return !handle.IsInvalid && GetFileInformationByHandle(handle, out var info) && (info.Attributes & unwanted) == 0 && info.Links == 1 && SetFileInformationByHandle(handle, disposition, &yes, 1);
+    }
+
     /// <summary>Why the file cannot be replaced by another one now (in use, no right to), or null. Changes nothing.</summary>
     public static string? WhyNotReplaceable(string path)
     {

@@ -18,3 +18,13 @@
 - The question about a taken name says when a link is in the way. Known for both directions.
 - "Do the same for the rest", answered with Replace for a plain file, still replaces later links without saying so.
 - On this PC, "Replace" for a link to a folder fails with "already exists" after the question. Nothing is changed.
+
+## W-part-orphans (2026-12-31)
+- The id in the name of a part file now has two halves: 12 characters for who, where and which file, and 8 for the version of the source. When a new version has arrived, part files with the same first half and another second half are removed. A new version that fails or is cancelled leaves them.
+- The id also holds the name of the PC now. Two PCs that upload the same path do not touch each other's part files.
+- Part files of an older version of the app have another name. They are not continued and not removed.
+- Removed on the PC: only a plain file with one link that no program has open, deleted by its handle.
+- Removed on the server: only a private file of the same user that did not change for 2 minutes by the clock of the server. SFTP cannot say whether a file is open, and it cannot delete by handle, so a very short moment between the check and the delete remains.
+- Each target folder is read once per run of the app, not once per file.
+- The test `Pause_keeps_the_part_resume_continues_cancel_and_retry_work` left out starts at 0 bytes, so a restart from zero could pass. It counts them now, and the defect "never resumes" is noticed.
+- Full runs: Core 472 of 472 in debug and 483 of 483 in release, App 155 of 155 and 166 of 166. No skips.
