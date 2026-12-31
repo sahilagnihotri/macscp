@@ -111,6 +111,7 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 | `SessionOpener.cs` | `SessionOpener` | Opens all sessions of one tab. After a login with questions they share one connection |
 | `SftpSession.cs` | `SftpSession` | Connects, checks the host key, logs in, sets time limits, and turns library errors into `MacScpException` |
 | `SftpSession.Files.cs` | `SftpSession` | Lists, finds, renames, deletes, makes folders and changes rights |
+| `SftpSession.Read.cs` | `SftpSession` | Reads one file from any place, as fast as the reader takes it. For files dragged to Explorer |
 | `SftpSession.Transfer.cs` | `SftpSession` | Downloads and uploads one file, with part files, resume and the replacing of the old file |
 
 ### `src/MacSCP.Core/Files`
@@ -135,6 +136,8 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 | `TransferQueue.cs` | `TransferQueue` | The list of jobs and its workers: start, pause, retry, ask, report |
 | `TransferRunner.cs` | `TransferRunner`, `IJobHooks`, `Outcome` | Carries out one job: checks, the question, the transfer, the removal of a moved original |
 | `ConflictNaming.cs` | `ConflictNaming` | The new name for "keep both": `report (2).pdf` |
+| `OfferedFiles.cs` | `OfferedFiles`, `OfferedItem` | Files of the server that another program may fetch: the tree with safe names, and the connection for it |
+| `OfferedStream.cs` | `OfferedStream` | One of these files, for a reader that waits. Reads 4 MB ahead at most |
 | `SpeedMeter.cs` | `SpeedMeter` | Speed over the last three seconds |
 
 ### `src/MacSCP.Core/Sites`
@@ -170,6 +173,7 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 | `MainModel.Commands.cs` | `MainModel` | New file, move to another folder, select by name, size of folders, bookmarks |
 | `MainModel.Connecting.cs` | `MainModel` | Stops an attempt to connect |
 | `MainModel.Files.cs` | `MainModel` | Copies files from Explorer to the folder of this PC |
+| `MainModel.DragOut.cs` | `MainModel` | Offers chosen files of the server to the program they are dragged to |
 | `Bookmarks.cs` | `Bookmarks` | The remembered folders, one list for each server and user, and one for this PC |
 | `PaneModel.cs` | `PaneModel`, `Row`, `SortColumn`, `Side` | One file list: its folder, rows, order, marks and history |
 | `TransfersModel.cs` | `TransfersModel`, `TransferRow` | The transfer list. Brings news of the queue to the UI thread |
@@ -190,6 +194,7 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 | `FileIcons.cs` | `FileIcons`, `IconConverter` | The icons of Explorer, by file extension only |
 | `RecycleBin.cs` | `RecycleBin` | Local deletes go to the Recycle Bin |
 | `ShellOperation.cs` | `ShellOperation` | Lets Windows itself copy or recycle files, with its own window and questions |
+| `VirtualFiles.cs` | `VirtualFiles`, `FileStreamOut` | A drag from the server to Explorer: names and streams through COM |
 
 ### `src/MacSCP.App/Themes`
 
@@ -242,6 +247,7 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 | `EditTests.cs` | `EditFolderTests`, `EditorTests` | Local copies and starting editors |
 | `LeftoverTests.cs` | `LeftoverTests` | Copies that an earlier run left behind |
 | `SyncTests.cs` | `SyncTests` | Comparing, copying and deleting |
+| `OfferedFilesTests.cs` | `OfferedFilesTests` | Files for another program: safe names, reading, lost connections |
 | `VectorTests.cs` | `VectorTests` | The cases in `../../shared/test-vectors`, which the Mac version reads too |
 
 ### `tests/MacSCP.App.Tests`
@@ -261,6 +267,7 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 | `PaneTests.cs` | `PaneTests` | One file list without a window |
 | `LoginTests.cs` | `LoginTests` | `LoginModel` |
 | `ShellTests.cs` | `ShellTests` | Recycle Bin, remembered settings, number formats |
+| `DragOutTests.cs` | `DragOutTests`, `DragOutLoginTests` | Dragging from the server: the COM calls of Explorer, the shell of Windows as the target, and the window |
 | `WindowTests.cs` | `WindowTests` | The real window without a server: keys, focus, screen reader, themes |
 | `ServerWindowTests.cs` | `ServerWindowTests` | The real window and dialogs with the test server |
 | `EndToEndTests.cs` | `EndToEndTests`, `EditingEndToEndTests` | The real program, worked from outside |
@@ -456,6 +463,17 @@ sequenceDiagram
 * The hash is taken out of the record before each upload and comes back when it arrived. So a record with a hash always means "the server had exactly this".
 * At the start `MainModel.AskAboutLeftoversAsync` calls `EditFolder.FindLeftovers`. It deletes a copy only when its hash matches and nothing else is in the folder. Without a usable record a copy counts as changed. Links are never followed.
 
+### Dragging files from the server to Explorer
+
+Explorer names no folder when something is dropped on it, so the queue cannot do this copy. `PaneView.StartDrag` gives the chosen rows to `MainModel.Offer` and starts the drag with `VirtualFiles.Drag`.
+
+* `VirtualFiles` offers a list of names (`FileGroupDescriptorW`) and a stream for each file (`FileContents`). Explorer reads the streams in the background and shows its own window. Only a copy is allowed, never a move.
+* While the mouse moves, only the names on screen are given and the server is asked nothing. After the button is released `OfferedFiles.ListAsync` reads the whole tree. Links and names Windows cannot hold are left out, and the pane says so.
+* An error goes to Explorer as a code, so it shows the error and keeps no half file. When the tree itself cannot be read, Explorer stays silent and only the pane says why.
+* When Explorer ends or the user presses its Cancel, `OfferedFiles.Rest` stops the reading and closes the session. A session nobody uses for two minutes closes too.
+* The other pane of the same window recognises the drag by `VirtualFiles.From` and uses the queue, as for every drag between the panes.
+* The format `ZoneIdentifier` has Windows mark the copies as files from the internet.
+
 ### Comparing and synchronising
 
 "Compare" (`MainModel.Compare`) uses only the rows on screen: `FolderSync.Differences` returns the names to mark. "Synchronise" opens `SyncWindow` with a `SyncModel`.
@@ -515,6 +533,7 @@ flowchart TD
 | UI thread | Views, models, every change of a bound property, and all dialogs |
 | Thread pool, through `LocalSource` | Reading and changing the local disk |
 | Thread pool, one task for each worker | `TransferQueue.WorkAsync`, `TransferRunner`, uploads and downloads |
+| Thread pool, through COM | What Explorer asks of `VirtualFiles` and its streams. They wait for the server, so `VirtualFiles.OnWorkers` keeps them off the UI thread |
 | The SSH library | Its own network work. It calls back into `SftpSession.CheckHostKeyAsync`, so do not count on the UI thread there |
 
 **Models live on the UI thread.** Their `await` returns there, so they need no lock. After each `await` something else may have happened: the user may be in another folder, or disconnected. So the models read `Source`, `Path` and `RealPath` into local variables before they wait or ask, and compare afterwards. `PaneModel.LoadAsync` drops an answer that comes too late.
@@ -562,7 +581,7 @@ These rules protect the files and passwords of the user. Do not weaken one to ma
 | Local deletes go to the Recycle Bin. Wildcards and relative paths are refused | `RecycleBin.Remove` |
 | Before a rename, delete, new folder or change of rights on the server, the folder must still be the one on screen | `MainModel.EnsureSameAsync` |
 | A name from the server must be one path component | `PosixPath.IsSafeName`, `SftpSession.ListAsync`, `RemoteSource` |
-| A name Windows cannot hold is refused, never changed | `WindowsNames`, `TransferRunner.RefuseBadLocalName` |
+| A name Windows cannot hold is refused, never changed | `WindowsNames`, `TransferRunner.RefuseBadLocalName`, `OfferedFiles.Usable`, `VirtualFiles.Write` |
 | A file from the server is never run | `Editors.StartInfo` |
 | A copy that an earlier run left behind is deleted quietly only when the server had exactly this content | `EditFolder.FindLeftovers`, `CopyFile.DeleteIfSame` |
 | Synchronising changes nothing before the list was shown, and checks each delete again | `SyncModel`, `FolderSync.DeleteAsync` |
@@ -742,7 +761,7 @@ To update a package:
 4. Run the tests, debug and release.
 5. Commit the project files and the lock files together.
 
-**The SSH library.** Read first what changed in it. Only `LoginConversation.cs`, `SftpSession.cs`, `SftpSession.Files.cs` and `SftpSession.Transfer.cs` should need changes. `ConnectionTests`, `OneTimeCodeTests`, `AgentTests`, `FileOperationTests` and `TransferTests` check the behaviour the app relies on.
+**The SSH library.** Read first what changed in it. Only `LoginConversation.cs`, `SftpSession.cs`, `SftpSession.Files.cs`, `SftpSession.Read.cs` and `SftpSession.Transfer.cs` should need changes. `ConnectionTests`, `OneTimeCodeTests`, `AgentTests`, `FileOperationTests` and `TransferTests` check the behaviour the app relies on.
 
 **.NET.**
 

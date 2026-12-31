@@ -18,7 +18,7 @@ server gets a tab of its own. The layout and the keys follow WinSCP Commander. W
   when everything has arrived.
 - Ask when a file exists: replace, keep both, skip or cancel, for one file or for the rest of the transfer.
 - Create, rename and delete, and change the rights of files on the server.
-- Drag files between the panes, from Explorer to either side, and from the PC pane to Explorer.
+- Drag files between the panes, and to and from Explorer on either side. Explorer fetches files of the server itself and shows its own window with progress and Cancel.
 - Move files to another folder on the same side, make empty files, select by name, count the size of folders, and change the rights of everything in a folder.
 - Bookmarks for folders, kept for each server.
 - Follow the light, dark or high contrast setting of Windows.
@@ -206,7 +206,8 @@ What it does in detail, and what the signature is worth: [installer/README.md](i
 
 - Recognise files that were deleted on one side when synchronising both ways. They are copied back.
 - Synchronise by itself when something changes.
-- Drag files from the server to Explorer.
+- Continue or list a copy that Explorer makes of server files. It is not in the list of transfers, a path over 259 characters is left out with a message,
+  and closing the app ends such a copy.
 - Show what a server says without a question, before its next question. Some servers send a web address to log in that way.
 - `Include` and `Match` in an OpenSSH config. They are skipped with a warning.
 - PuTTY keys (`.ppk`). Convert them with PuTTYgen first.

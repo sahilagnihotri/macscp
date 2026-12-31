@@ -1,0 +1,183 @@
+using MacSCP.Core.Files;
+using MacSCP.Core.Sftp;
+
+namespace MacSCP.Core.Transfers;
+
+/// <param name="Name">Below the folder of the drop, with backslashes. Every part of it is a plain name that Windows can hold.</param>
+public sealed record OfferedItem(string Name, string RemotePath, FileEntry Entry);
+
+/// <summary>
+/// Files and folders of the server that another program may fetch, such as Explorer after a drop. Nothing is asked of the
+/// server before somebody wants more than the names on screen. Uses a connection of its own, made when it is needed and closed when nobody reads.
+/// </summary>
+/// <param name="problem">Gets a text about everything that could not be handed over so far. Called on any thread.</param>
+public sealed class OfferedFiles
+{
+    /// <summary>What a file descriptor of Windows can hold, without the zero at the end. A longer path is left out, never cut.</summary>
+    public const int MaxName = 259;
+    internal const int MaxItems = 100_000;
+
+    private readonly SessionFactory _connect;
+    private readonly string _folder;
+    private readonly Action<string> _problem;
+    private readonly SemaphoreSlim _connecting = new(1, 1), _listing = new(1, 1);
+    private readonly Lock _lock = new();   // Guards what follows. Nothing is waited for under it.
+    private readonly Dictionary<string, string> _problems = [];
+    private readonly HashSet<OfferedStream> _reading = [];
+    private SftpSession? _session;
+    private MacScpException? _refused;
+    private Timer? _watch;
+    private int _busy;
+    private long _lastUse;
+    private volatile IReadOnlyList<OfferedItem>? _all;
+
+    public OfferedFiles(SessionFactory connect, string folder, IEnumerable<FileEntry> chosen, Action<string> problem)
+    {
+        (_connect, _folder, _problem) = (connect, folder, problem);
+        Top = Usable("", folder, chosen);
+    }
+
+    /// <summary>What was chosen, as the list on screen has it. <see cref="ListAsync"/> begins with the same items in the same order.</summary>
+    public IReadOnlyList<OfferedItem> Top { get; }
+
+    /// <summary>After this time without a request the connection is closed. The next request opens another one.</summary>
+    public TimeSpan IdleLimit { get; init; } = TimeSpan.FromMinutes(2);
+
+    // The same rules as for a folder in the queue: links are not followed, and a name Windows cannot hold is refused, not changed.
+    private List<OfferedItem> Usable(string parent, string remoteParent, IEnumerable<FileEntry> entries)
+    {
+        var good = new List<OfferedItem>();
+        var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var e in entries)
+        {
+            var name = parent.Length == 0 ? e.Name : $"{parent}\\{e.Name}";
+            var reason = !PosixPath.IsSafeName(e.Name) ? "the name cannot be used" : e.Kind switch
+            {
+                FileKind.Symlink => "a link, which is not followed",
+                FileKind.Other => "not a regular file",
+                _ => WindowsNames.Problem(e.Name) ?? (name.Length > MaxName ? "the path is too long to be dragged" : taken.Add(e.Name) ? null : "differs from another name only in upper and lower case"),
+            };
+            var path = PosixPath.Join(remoteParent, e.Name);
+            if (reason is null) good.Add(new(name, path, e)); else lock (_lock) _problems[path] = $"\"{e.Name}\": {reason}";
+        }
+        return good;
+    }
+
+    /// <summary>Everything, folders before what is in them. Read once, at the first call.</summary>
+    public async Task<IReadOnlyList<OfferedItem>> ListAsync(CancellationToken ct = default)
+    {
+        await _listing.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_all is { } known) return known;
+            using var _ = Use();
+            var session = await SessionAsync(ct).ConfigureAwait(false);
+            try
+            {
+                // The list on screen may be old. What is gone now stays in, so that reading it gives an error and not silence.
+                var now = (await session.ListAsync(_folder, ct).ConfigureAwait(false)).DistinctBy(e => e.Name).ToDictionary(e => e.Name);
+                List<OfferedItem> all = [.. Top.Select(t => now.TryGetValue(t.Entry.Name, out var e) && e.Kind == t.Entry.Kind ? t with { Entry = e } : t)];
+                var source = new RemoteSource(session, "");
+                for (int i = 0; i < all.Count; i++)
+                {
+                    var folder = all[i];
+                    if (!folder.Entry.IsDirectory) continue;
+                    lock (_lock) _lastUse = Environment.TickCount64;
+                    try
+                    {
+                        if (await source.FindAsync(folder.RemotePath, ct).ConfigureAwait(false) is not { IsDirectory: true }) throw MacScpException.Local("it is no longer a folder");
+                        var (entries, hidden) = await source.ListCountingAsync(folder.RemotePath, ct).ConfigureAwait(false);
+                        if (hidden > 0) lock (_lock) _problems[folder.RemotePath] = $"\"{folder.Entry.Name}\": {hidden:N0} names in it cannot be used";
+                        all.AddRange(Usable(folder.Name, folder.RemotePath, entries.OrderBy(e => e.Name, StringComparer.Ordinal)));
+                    }
+                    catch (MacScpException e) when (!IsBroken(e)) { lock (_lock) _problems[folder.RemotePath] = $"\"{folder.Entry.Name}\": {e.Message}"; }
+                    if (all.Count > MaxItems) throw MacScpException.Local($"There are more than {MaxItems:N0} files. Copy them to the other pane instead");
+                }
+                _all = all;
+            }
+            catch (MacScpException e) when (IsBroken(e)) { Drop(session); throw; }
+            Tell();
+            return _all;
+        }
+        catch (MacScpException e) { Failed(_folder, e); throw; }
+        finally { _listing.Release(); }
+    }
+
+    /// <summary>For one item of <see cref="ListAsync"/>. The file is opened at the first read.</summary>
+    public OfferedStream Open(OfferedItem item) => new(this, item);
+
+    /// <summary>The connection is at fault, not the file.</summary>
+    public static bool IsBroken(MacScpException e) => e.Kind is ErrorKind.Ssh or ErrorKind.NotConnected or ErrorKind.ConnectionFailed or ErrorKind.HandshakeFailed;
+
+    internal async Task<SftpSession> SessionAsync(CancellationToken ct)
+    {
+        await _connecting.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            lock (_lock) { if (_session is not null) return _session; if (_refused is not null) throw _refused; }
+            SftpSession made;
+            // A login that was refused is not tried again for each file: that could lock the account, or ask the user each time.
+            try { made = await _connect(ct).ConfigureAwait(false); }
+            catch (MacScpException e) when (e.Kind is ErrorKind.AuthenticationFailed or ErrorKind.LoginCancelled or ErrorKind.HostKeyChanged or ErrorKind.HostKeyRejected) { lock (_lock) _refused = e; throw; }
+            lock (_lock)
+            {
+                var pause = IdleLimit / 4;
+                _watch ??= new(_ => RestWhenIdle(), null, pause, pause);
+                return _session = made;
+            }
+        }
+        finally { _connecting.Release(); }
+    }
+
+    /// <summary>A connection that broke. The next request makes another one.</summary>
+    internal void Drop(SftpSession session)
+    {
+        lock (_lock) if (_session == session) _session = null;
+        _ = session.DisposeAsync();
+    }
+
+    internal readonly struct Using(OfferedFiles files) : IDisposable
+    {
+        public void Dispose() { lock (files._lock) { files._busy--; files._lastUse = Environment.TickCount64; } }
+    }
+
+    internal Using Use() { lock (_lock) _busy++; return new(this); }
+    internal void Reads(OfferedStream stream, bool yes) { lock (_lock) if (yes) _reading.Add(stream); else _reading.Remove(stream); }
+
+    private void RestWhenIdle()
+    {
+        lock (_lock) if (_busy > 0 || Environment.TickCount64 - _lastUse < IdleLimit.TotalMilliseconds) return;
+        Rest();
+    }
+
+    /// <summary>Stops all reading and closes the connection. Whoever reads again gets a new one, from where the reading stopped.</summary>
+    public void Rest()
+    {
+        OfferedStream[] reading; SftpSession? session; Timer? watch;
+        lock (_lock)
+        {
+            (reading, session, watch) = ([.. _reading], _session, _watch);
+            _reading.Clear();
+            (_session, _watch) = (null, null);
+        }
+        watch?.Dispose();
+        foreach (var r in reading) r.Stop();
+        _ = session?.DisposeAsync();
+    }
+
+    public bool IsConnected { get { lock (_lock) return _session is not null; } }
+
+    internal void Failed(string path, MacScpException e) { lock (_lock) _problems[path] = e.Message; Tell(); }
+    internal void Arrived(string path) { lock (_lock) _problems.Remove(path); }
+
+    private void Tell()
+    {
+        string text;
+        lock (_lock)
+        {
+            if (_problems.Count == 0) return;
+            text = "Not everything was copied. " + string.Join("; ", _problems.Values.Take(3)) + (_problems.Count > 3 ? $"; and {_problems.Count - 3:N0} more" : "");
+        }
+        _problem(text);
+    }
+}

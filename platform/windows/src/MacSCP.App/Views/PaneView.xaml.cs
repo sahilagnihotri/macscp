@@ -217,10 +217,16 @@ public partial class PaneView : UserControl
         var moved = e.GetPosition(List) - start;
         if (Math.Abs(moved.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(moved.Y) < SystemParameters.MinimumVerticalDragDistance) return;
         (_pressedAt, _pressedOnSelected) = (null, null);
+        StartDrag();
+    }
+
+    /// <summary>Returns when the mouse button is released.</summary>
+    internal void StartDrag()
+    {
         if (_pane.Selected.Count == 0 || !_pane.IsInFolder) return;
+        if (_pane.Side == Side.Remote) { if (_main.Offer(_pane.Selected) is { } files) Shell.VirtualFiles.Drag(files, _pane); return; }
         var data = new DataObject(Dragged, _pane);
-        // Files of this PC can be dropped on Explorer too. Files of the server cannot yet. DEFER(W-drag-out)
-        if (_pane.Side == Side.Local) data.SetData(DataFormats.FileDrop, _pane.Selected.Select(r => _pane.Source!.Join(_pane.Path, r.Name)).ToArray());
+        data.SetData(DataFormats.FileDrop, _pane.Selected.Select(r => _pane.Source!.Join(_pane.Path, r.Name)).ToArray());
         DragDrop.DoDragDrop(List, data, DragDropEffects.Copy);
     }
 
@@ -235,7 +241,7 @@ public partial class PaneView : UserControl
         _pane.IsInFolder && (IsNeighbour(e, out var from) || from != _pane && e.Data.GetDataPresent(DataFormats.FileDrop));
 
     /// <summary>From the other pane of this window. Files from the PC side of another window come in as files from Explorer do.</summary>
-    private bool IsNeighbour(DragEventArgs e, out PaneModel from) => (from = (e.Data.GetData(Dragged) as PaneModel)!) is not null && from == _main.Other(_pane);
+    private bool IsNeighbour(DragEventArgs e, out PaneModel from) => (from = (e.Data.GetData(Dragged) as PaneModel ?? Shell.VirtualFiles.From)!) is not null && from == _main.Other(_pane);
 
     private void OnDragOver(object s, DragEventArgs e)
     {
