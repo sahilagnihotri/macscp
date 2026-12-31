@@ -28,3 +28,11 @@
 - Each target folder is read once per run of the app, not once per file.
 - The test `Pause_keeps_the_part_resume_continues_cancel_and_retry_work` left out starts at 0 bytes, so a restart from zero could pass. It counts them now, and the defect "never resumes" is noticed.
 - Full runs: Core 472 of 472 in debug and 483 of 483 in release, App 155 of 155 and 166 of 166. No skips.
+
+## W-motw (2027-01-01)
+- Every download gets the mark of the web, zone 3 and nothing about the server. It is written on the part file before the first byte, so the finished file never exists without it. A continued part file is marked too.
+- Files opened for editing had the mark already (`EditFolder.MarkAsForeign`), and files dragged to Explorer get it from the shell. So all ways out of the server agree, and there is no exception for editing.
+- Checked with Windows PowerShell: it lists the stream `Zone.Identifier`, and Windows says the zone is Internet.
+- A mark that cannot be written is left out without a message. Tested with a stream that another program holds, not with a real FAT disk or network drive.
+- Not tested: the SmartScreen window itself.
+- Core 492 of 492 and App 172 of 172, in debug and in release. No skips. All 5 new defects are noticed.

@@ -37,6 +37,7 @@ public sealed partial class SftpSession
         {
             using (var file = OpenLocalPart(part, resume, total, out long done))
             {
+                NativeFile.MarkAsForeign(part);   // Before the data, so that the file never has its real name without the mark. The time is set after it.
                 progress?.Invoke(done, total);
                 await PipelineAsync(remote, done, total,
                     async (offset, buffer, t) =>

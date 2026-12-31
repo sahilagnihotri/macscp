@@ -55,6 +55,16 @@ internal static partial class NativeFile
         return !handle.IsInvalid && GetFileInformationByHandle(handle, out var info) && (info.Attributes & unwanted) == 0 && info.Links == 1 && SetFileInformationByHandle(handle, disposition, &yes, 1);
     }
 
+    /// <summary>
+    /// Marks a file as one from the internet, as a browser does, so that Windows checks a program before it runs. Says nothing
+    /// about where it came from: the mark travels with the file. Changes the time of the file. A disk that cannot keep the mark goes without.
+    /// </summary>
+    public static void MarkAsForeign(string path)
+    {
+        try { File.WriteAllText(path + ":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n"); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException) { }
+    }
+
     /// <summary>Why the file cannot be replaced by another one now (in use, no right to), or null. Changes nothing.</summary>
     public static string? WhyNotReplaceable(string path)
     {

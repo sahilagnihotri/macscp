@@ -123,7 +123,7 @@ The source has 115 C# files and 10 XAML files: 37 and 10 in the app, 34 in Core,
 | `FileTree.cs` | `FileTree`, `TreeSize` | Counts the size of folders, and changes the rights of everything in one. Never follows a link |
 | `NamePattern.cs` | `NamePattern` | `*.txt; old*/`: which names a selection by name takes |
 | `LocalSource.cs` | `LocalSource`, `ILocalRemover`, `PermanentRemover` | The disk of this PC. Holds the guard for local deletes |
-| `NativeFile.cs` | `NativeFile` | Windows calls .NET has no equivalent for: open without following a link, count links, delete an old part file by its handle, the real path of a folder |
+| `NativeFile.cs` | `NativeFile` | Windows calls .NET has no equivalent for: open without following a link, count links, delete an old part file by its handle, mark a file as one from the internet, the real path of a folder |
 | `PosixPath.cs` | `PosixPath` | Path rules of the server, safe names, and the guard for deletes on the server |
 | `RemoteSource.cs` | `RemoteSource` | A connected session as a file source. Leaves out unsafe names and counts them |
 | `WindowsNames.cs` | `WindowsNames` | Names a server may have and Windows may not, such as `CON` or `a:b` |
@@ -245,6 +245,7 @@ The source has 115 C# files and 10 XAML files: 37 and 10 in the app, 34 in Core,
 | `PathRuleTests.cs` | `PathRuleTests` | Safe names and delete guards, without a server |
 | `SourceTests.cs` | `LocalSourceTests`, `RemoteSourceTests`, `RecordingRemover` | Both file sources |
 | `QueueRuleTests.cs` | `QueueRuleTests` | State transitions, new names, speed, without a server |
+| `MarkOfTheWebTests.cs` | `MarkOfTheWebTests` | The mark on downloads that makes Windows check a program |
 | `PartFileTests.cs` | `PartFileTests` | Which part files are removed after a new version, and which stay |
 | `QueueTests.cs` | `QueueTestBase`, `QueueTests`, `ReplaceQueueTests` | The queue with real transfers |
 | `SiteTests.cs` | `SiteTests`, `SshConfigTests` | Site file, Credential Manager, ssh config import |
@@ -586,6 +587,7 @@ These rules protect the files and passwords of the user. Do not weaken one to ma
 | A new part file on the server is private (0600) until it is complete. One that others can read or write is not continued | `SftpSession.UploadAsync` |
 | A local part file is continued only when it is a plain file with one link | `NativeFile.OpenPart` |
 | An old part file is removed only when nobody can be writing to it. On the PC: a plain file with one link that is not open. On the server: private, of the same user, and unchanged for 2 minutes | `NativeFile.RemovePart`, `SftpSession.RemoveOldPartAsync` |
+| A download is marked as a file from the internet before its first byte arrives, so Windows checks a program before it runs. The mark does not name the server | `NativeFile.MarkAsForeign` |
 | A file is never replaced without an answer or a matching `Replaces` stamp | `TransferQueue.Hooks.DecideAsync`, `TransferRunner.TransferFileAsync` |
 | A target that changed after the answer is asked about again | `EnsureSameAsync` in `TransferRunner` |
 | The target folder is checked before the transfer and after the question. An upload checks it again before data, rights and replacing. A folder swapped for a link gets nothing | `TransferRunner.IsStillInAsync`, `SftpSession.EnsureFolderAsync` |

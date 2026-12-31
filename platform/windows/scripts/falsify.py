@@ -381,6 +381,11 @@ M=[
 ('dragclose: no question','App/Models/MainModel.cs','dragged = all.Exists(s => s.IsCopyingOut)','dragged = false','*DragOutEndingTests'),
 ('dragclose: copy goes on after disconnecting','App/Models/MainModel.cs','var dragged = EndOffersAsync();','var dragged = Task.CompletedTask;','*DragOutEndingTests'),
 ('dragclose: upgrade does not wait','App/Models/MainModel.Ending.cs',' || s.IsCopyingOut','','*DragOutEndingTests'),
+('mark: download not marked',T,'                NativeFile.MarkAsForeign(part);','                ','*MarkOfTheWebTests'),
+('mark: only once all bytes are here',T,'NativeFile.MarkAsForeign(part);   // Before','if (done == total) NativeFile.MarkAsForeign(part);   // Before','*MarkOfTheWebTests'),
+('mark: changes the time of the file',T,'                File.SetLastWriteTimeUtc(file, info.Modified.UtcDateTime);\n            }\n            if (overwrite','                File.SetLastWriteTimeUtc(file, info.Modified.UtcDateTime);\n            }\n            NativeFile.MarkAsForeign(part);\n            if (overwrite','*MarkOfTheWebTests'),
+('mark: a disk without streams stops the download',"Files/NativeFile.cs",'catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException) { }','catch (NotSupportedException) { }','*MarkOfTheWebTests'),
+('mark: tells the server',"Files/NativeFile.cs",'ZoneId=3\\r\\n"','ZoneId=3\\r\\nHostUrl=sftp://server/\\r\\n"','*MarkOfTheWebTests'),
 ]
 os.environ['MACSCP_PATIENCE'] = '40'   # Below the time limit of the test program, so that a wait in vain names its test.
 slots = queue.Queue(); writing = threading.Lock()
