@@ -130,7 +130,12 @@ internal static class TransferRunner
         }
         string? remark = null;
         // Beside the old file it is a new one of ours: not open to more people than that one, nor than a new file is.
-        if (like is not null && to != job.Request.RemotePath) like = like with { Owner = null, Permissions = like.Permissions & 0x1A4 };
+        // Its group can be another one, which gets no more than everyone had.
+        if (like is not null && to != job.Request.RemotePath)
+        {
+            var mode = like.Permissions & 0x1A4;
+            like = like with { Owner = null, Permissions = mode & (~0x38 | (mode & 7) << 3) };
+        }
         async Task EnsureSameAsync()
         {
             if (await target.FindAsync(to, ct).ConfigureAwait(false) is { } now && FileStamp.Of(now) != agreed) throw new TargetChangedException();

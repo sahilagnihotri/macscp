@@ -848,8 +848,8 @@ public sealed class ReplaceQueueTests(TestServer server) : QueueTestBase(server)
     }
 
     [Theory]
-    [InlineData("600", "600", false)] [InlineData("660", "640", false)] [InlineData("777", "644", false)]
-    [InlineData("600", "600", true)] [InlineData("660", "640", true)]
+    [InlineData("600", "600", false)] [InlineData("660", "600", false)] [InlineData("777", "644", false)]
+    [InlineData("600", "600", true)] [InlineData("660", "600", true)]
     public async Task A_copy_beside_the_old_file_is_ours_and_not_open_to_more_people(string was, string mode, bool cut)
     {
         var name = $"beside{was}{cut}";

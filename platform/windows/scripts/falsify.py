@@ -191,6 +191,7 @@ M=[
 ('final: answer for the rest hits what was agreed',Q,'policy?.Action != ConflictAction.Cancel && entry.Replace ==','policy is null && entry.Replace ==','*ReplaceQueueTests'),
 ('final: copy beside takes the owner',R,'like with { Owner = null, Permissions','like with { Permissions','*ReplaceQueueTests'),
 ('final: copy beside open to more people',R,'like.Permissions & 0x1A4','like.Permissions','*ReplaceQueueTests'),
+('final: copy beside open to our group',R,'mode & (~0x38 | (mode & 7) << 3)','mode','*ReplaceQueueTests'),
 ('final: rights of a lost group given to ours',T,'mode = less;','','*TransferTests'),
 ('final: folder in another case refused',R,'inside = await target.RealFolderAsync(to, ct).ConfigureAwait(false);','inside = target.Join(into, target.LastComponent(to));','*ReplaceQueueTests'),
 ('final: owner lost',T,'if (owner is { } was)','if (owner is { } was && was.Uid < -1)','*TransferTests'),
