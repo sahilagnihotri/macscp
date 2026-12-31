@@ -2,7 +2,7 @@
         xmlns:v="clr-namespace:MacSCP.App.Views" Style="{StaticResource AppWindow}" Title="{Binding WindowTitle}" Icon="pack://application:,,,/MacSCP;component/MacSCP.ico" MinWidth="720" MinHeight="420" Width="1180" Height="760">
     <Window.Resources>
         <Style x:Key="JobRow" TargetType="ListViewItem" BasedOn="{StaticResource RowBase}">
-            <Setter Property="AutomationProperties.Name" Value="{Binding}"/>
+            <Setter Property="AutomationProperties.Name" Value="{Binding Spoken}"/>
         </Style>
     </Window.Resources>
     <Grid>

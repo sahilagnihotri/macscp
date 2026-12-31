@@ -34,7 +34,7 @@ public partial class PaneView : UserControl
         if (local) ((GridView)List.View).Columns.Remove(RightsColumn); else DrivesButton.Visibility = Visibility.Collapsed;
         List.ItemContainerStyle = new Style(typeof(ListViewItem), List.ItemContainerStyle) { Setters = { new Setter(TagProperty, new DynamicResourceExtension(local ? "HereTint" : "ThereTint")) } };
         pane.SelectRequested += SelectNames;
-        pane.PropertyChanged += (_, _) => ShowState();
+        pane.PropertyChanged += (_, e) => { ShowState(); if (e.PropertyName == nameof(PaneModel.Error)) ErrorText.Announce(); };
         main.PropertyChanged += (_, _) => ShowState();
         ShowState();
     }

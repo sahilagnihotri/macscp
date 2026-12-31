@@ -22,6 +22,7 @@ public partial class LoginWindow : Window
             // A PasswordBox cannot be bound, on purpose.
             if (e.PropertyName == nameof(LoginModel.Secret) && SecretBox.Password != model.Secret) SecretBox.Password = model.Secret;
             ShowState();
+            if (e.PropertyName == nameof(LoginModel.Problem)) ProblemText.Announce();
         };
         ShowState();
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && !AuthBox.IsDropDownOpen) Close(); };

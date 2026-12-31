@@ -2,9 +2,11 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using MacSCP.App.Models;
 using MacSCP.App.Views;
+using MacSCP.Core.Transfers;
 
 namespace MacSCP.App.Tests;
 
@@ -179,6 +181,51 @@ public sealed class WindowTests : IDisposable
         Assert.True(list.IsKeyboardFocusWithin);
         All<Button>(w.LocalView).Single(b => AutomationProperties.GetName(b) == "Close message").RaiseEvent(new(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         Assert.Null(pane.Error);
+    });
+
+    [Fact]
+    public Task A_screen_reader_hears_the_present_state_of_a_transfer() => WithAsync((w, _, _) =>
+    {
+        var row = new TransferRow(new(Guid.NewGuid(), new(TransferDirection.Upload, @"C:\a", "/a")));
+        ((MainModel)w.DataContext).Transfers.Rows.Add(row);
+        Pump();
+        var item = (ListViewItem)w.Jobs.ItemContainerGenerator.ContainerFromItem(row);
+        Assert.Equal("Upload a, Waiting", AutomationProperties.GetName(item));
+        row.Update(row.Job with { State = TransferState.Failed, Reason = "disk full" });
+        Pump();
+        Assert.Equal("Upload a, Failed: disk full", AutomationProperties.GetName(item));
+        return Task.CompletedTask;
+    });
+
+    /// <summary>What a screen reader is told to read while an action runs.</summary>
+    private static async Task<string> HeardAsync(Window w, Func<Task> action)
+    {
+        var heard = new TaskCompletionSource<string>();
+        var window = new WindowInteropHelper(w).Handle;
+        AutomationEventHandler listen = (s, _) => heard.TrySetResult(((AutomationElement)s).Current.Name);
+        // A client of UI Automation must not be on the thread of the window it looks at.
+        await Task.Run(() => Automation.AddAutomationEventHandler(AutomationElementIdentifiers.LiveRegionChangedEvent, AutomationElement.FromHandle(window), TreeScope.Subtree, listen));
+        try
+        {
+            await action();
+            await Ui.UntilAsync(() => heard.Task.IsCompleted, "something to be read out");
+            return await heard.Task;
+        }
+        finally { await Task.Run(() => Automation.RemoveAutomationEventHandler(AutomationElementIdentifiers.LiveRegionChangedEvent, AutomationElement.FromHandle(window), listen)); }
+    }
+
+    [Fact]
+    public Task A_screen_reader_hears_an_error_in_a_pane() => WithAsync(async (w, _, pane) =>
+        Assert.Contains("nowhere", await HeardAsync(w, () => pane.GoAsync(Path.Combine(Files, "nowhere")))));
+
+    [Fact]
+    public Task A_screen_reader_hears_what_is_wrong_with_a_login() => WithAsync(async (w, _, _) =>
+    {
+        var model = new LoginModel(new Profile(_root).Sites, new FakeDialogs());
+        var login = new LoginWindow(model) { ShowActivated = false, ShowInTaskbar = false };
+        login.Show();
+        try { Assert.Equal("Enter the name or address of the server.", await HeardAsync(login, () => { model.Login(); return Task.CompletedTask; })); }
+        finally { login.Close(); }
     });
 
     [Fact]

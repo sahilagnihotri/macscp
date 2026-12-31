@@ -37,7 +37,9 @@ public sealed class TransferRow(TransferJob job) : Observable
         _ => "Failed: " + Job.Reason,
     };
     public bool IsProblem => Job.State is TransferState.Failed or TransferState.Skipped || Job is { State: TransferState.Done, Reason: not null };
-    public override string ToString() => $"{Direction} {Name}, {State}";
+    /// <summary>What screen readers say.</summary>
+    public string Spoken => $"{Direction} {Name}, {State}";
+    public override string ToString() => Spoken;
 
     public void Update(TransferJob job) { Job = job; Raise(""); }
 }
