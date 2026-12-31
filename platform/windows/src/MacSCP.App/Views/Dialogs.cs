@@ -12,7 +12,7 @@ namespace MacSCP.App.Views;
 
 /// <summary>All small dialogs. They share one shape: a question, what follows from the answer, and buttons that say what they do.</summary>
 /// <param name="come">Brings the session that asks to the front.</param>
-public sealed class Dialogs(Window owner, Action? come = null) : IDialogs
+public sealed partial class Dialogs(Window owner, Action? come = null) : IDialogs
 {
     private sealed class Box : Window
     {

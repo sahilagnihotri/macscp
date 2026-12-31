@@ -7,7 +7,7 @@ using MacSCP.Core.Transfers;
 namespace MacSCP.App.Models;
 
 /// <summary>One tab: this PC on the left, one server on the right, and the queue between them.</summary>
-public sealed class MainModel : Observable
+public sealed partial class MainModel : Observable
 {
     private readonly IDialogs _dialogs;
     private readonly ILocalRemover _remover;

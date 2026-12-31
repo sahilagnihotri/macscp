@@ -246,6 +246,7 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 |---|---|
 | `scripts/test.ps1` | Builds and runs all tests |
 | `scripts/falsify.py` | Puts defects into copies of the source and checks that a test notices each |
+| `scripts/test-own.py` | Builds and tests chosen changed files on top of the last commit, in a copy. For several people or programs at work in one folder |
 | `scripts/publish.ps1` | Builds the program with .NET inside, ready to hand out |
 | `scripts/certificate.ps1` | Finds or creates the signing certificate |
 | `scripts/installer.ps1` | Builds and signs the installer |
@@ -637,10 +638,10 @@ flowchart TD
 |---|---|---|
 | Windows, 64 bit Intel or AMD | 10 or later | Everything. The app is built for `win-x64` only |
 | .NET SDK | 11.0.100, or a later 11.0 SDK (`global.json`) | Everything |
-| PowerShell | 7 or later. The Windows PowerShell 5 that comes with Windows is refused | All scripts except `icon.ps1` and `falsify.py` |
+| PowerShell | 7 or later. The Windows PowerShell 5 that comes with Windows is refused | All scripts except `icon.ps1`, `falsify.py` and `test-own.py` |
 | Git for Windows | No version is set | The source, and its bash starts the test server |
 | Docker Desktop | No version is set. It must run Linux containers | All tests that use the server, `falsify.py`, `test-installer.ps1` |
-| Python | 3, no exact version is set | `falsify.py` |
+| Python | 3, no exact version is set | `falsify.py`, `test-own.py` |
 | Inno Setup | 7. The scripts look for a folder of that name | `installer.ps1`, `test-installer.ps1` |
 | Windows SDK with the signing tools | 10. The newest `signtool.exe` found is used | `installer.ps1`, `test-installer.ps1 -Falsify` |
 
@@ -752,6 +753,7 @@ They find their files by their own place, so you can start them from any folder.
 |---|---|---|
 | `test.ps1` | Docker, Git | Starts the test server if it is not up, builds the solution, runs both test programs. `-Release`, `-Coverage`, `-Filter`. The exit code is not 0 when a test failed or was skipped |
 | `falsify.py` | The test server, Python | Result on the screen. Exit code 1 when a defect was not noticed |
+| `test-own.py` | The test server, Python, git | Copies in `artifacts/own`. Result on the screen. Exit code 1 or more when a test failed |
 | `publish.ps1` | The lock files | Deletes the last published folder, publishes, and returns the new folder. `-NoReadyToRun` to compare |
 | `certificate.ps1` | | Returns the thumbprint. Creates a certificate if there is none. `-Export FILE` writes the public part |
 | `installer.ps1` | Inno Setup, Windows SDK | Calls the two above. Empties `artifacts/installer` and fills it again. `-Timestamp` contacts a public service |

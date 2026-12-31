@@ -40,7 +40,7 @@ internal static class Ui
 }
 
 /// <summary>Answers from a script and keeps what was asked. A question nobody expected fails the test.</summary>
-internal sealed class FakeDialogs : IDialogs
+internal sealed partial class FakeDialogs : IDialogs
 {
     public ConcurrentQueue<string> Said { get; } = new();
     public Func<string, bool> OnConfirm = t => throw new InvalidOperationException("Unexpected question: " + t);

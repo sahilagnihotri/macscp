@@ -7,7 +7,7 @@ using MacSCP.Core.Transfers;
 namespace MacSCP.App.Models;
 
 /// <summary>Everything the app asks the user. Called on the UI thread, except the two core interfaces it includes.</summary>
-public interface IDialogs : IHostKeyPrompter, IConflictResolver
+public partial interface IDialogs : IHostKeyPrompter, IConflictResolver
 {
     /// <param name="action">What the button says, for example "Delete".</param>
     bool Confirm(string title, string text, string action, bool danger = false);

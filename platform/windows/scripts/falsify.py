@@ -298,8 +298,9 @@ memory = os.path.join(work, 'noticed.json')
 known = json.load(open(memory, encoding='utf-8')) if os.path.exists(memory) else {}
 todo = [m for m in M if not only or any(o in m[0] for o in only)]
 bad = 0
-with ThreadPoolExecutor(5) as ex:
-    list(ex.map(prepare, range(5)))
+copies = min(5, max(1, len(todo)))
+with ThreadPoolExecutor(copies) as ex:
+    list(ex.map(prepare, range(copies)))
     for line in ex.map(run, todo):
         bad += not line.startswith('noticed'); print(line, flush=True)
 print(f'{len(todo) - bad} of {len(todo)} defects noticed')

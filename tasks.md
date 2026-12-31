@@ -5,6 +5,18 @@
 |----|------|-------------|--------|------|
 | W1 | Folder split | platform/osx/, shared/ | awaiting-verification (needs a Mac run) | W1-mac-verify |
 
+## CURRENT (2026-12-31) Windows version, second round: open items that can be done on the Windows PC
+Paths below platform/windows. Shared files (MainModel.cs, SessionView.xaml*, Dialogs.cs, IDialogs.cs, PaneView.xaml*, Ui.cs, falsify.py, the guides) are changed under the claim `artifacts/claims/shared`, in short edits.
+| ID | Goal | Owned paths | Status | TODO |
+|----|------|-------------|--------|------|
+| N1 | Small fixes (main) | Core/Files, Core/Sites/SshConfigImporter.cs, App/Models/LoginModel.cs, PaneModel.cs, PaneView | in-progress | W-link-target, W-delete-near-root, W-missing |
+| N2 | WinSCP gaps (main) | new App/Models/MainModel.Files.cs, Core/Files | queued | W-remote-move, W-missing |
+| N3.queue | Queue speed, orphans, mark of the web, kept queue | Core/Transfers, Core/Sftp/SftpSession.Transfer.cs, App/Models/TransfersModel.cs, QueueTests, TransferTests | in-progress | W-queue-speed, W-part-orphans, W-motw, W-queue-kept |
+| N3.login | One time codes, cancel while connecting | Core/Sftp/SftpSession.cs, ConnectionSettings.cs, ConnectionTests, shared/test-server | in-progress | W-otp, W-missing |
+| N3.edits | Copies after a crash, saving from real editors | Core/Editing, App/Models/EditsModel.cs, EditTests, EditSyncTests | in-progress | W-edit-leftovers, W-editor-save |
+| N3.drag | Drag files of the server to Explorer | new App/Shell/VirtualFiles.cs, its tests | in-progress | W-drag-out |
+| N4 | Installer seen, upgrade while busy, origin of the archives | platform/windows/installer, scripts/test-installer.ps1, platform/osx/scripts/deps | in-progress | W-installer-seen, W-upgrade-busy, S1, S2 |
+
 ## 2026-12-13
 | ID | Goal | Owned paths | Status | TODO |
 |----|------|-------------|--------|------|
