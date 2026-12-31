@@ -89,6 +89,47 @@ public sealed class QueueTests(TestServer server) : QueueTestBase(server), IClas
         Assert.Empty(q.Snapshot());
     }
 
+    // Uploads of files that are not there: they end at once and need no server.
+    private TransferQueue Offline(int workers, Task? gate = null) => Queue(connect: async _ => { if (gate is not null) await gate; return new SftpSession(server.Settings()); }, workers: workers);
+
+    [Fact]
+    public async Task The_work_for_one_job_does_not_grow_with_the_list()
+    {
+        await using var q = Offline(2);
+        q.Enqueue(Enumerable.Range(0, 1000).Select(i => Up(L("none" + i), R("none" + i))));
+        await Settle(q);
+        Assert.All(q.Snapshot(), j => Assert.Equal((TransferState.Failed, 1), (j.State, j.Attempts)));
+        Assert.InRange(q.Looked, 1000, 2000);
+    }
+
+    [Fact]
+    public async Task Jobs_run_in_the_order_of_the_list_and_one_that_is_put_back_has_its_old_turn()
+    {
+        var gate = new TaskCompletionSource();
+        await using var q = Offline(1, gate.Task);
+        var ran = new ConcurrentQueue<string>();
+        var was = new Dictionary<Guid, TransferState>();
+        q.Changed += (_, j) => { if (j.State == TransferState.Running && was[j.Id] != j.State) ran.Enqueue(j.Name[^1..]); was[j.Id] = j.State; };
+        var ids = q.Enqueue("abcdef".Select(c => Up(L("n" + c), R("n" + c))));
+        await Until(() => ran.Count == 1);   // The first one waits for its connection.
+        q.Pause(ids[1]); q.Cancel(ids[2]); q.Pause(ids[3]);
+        q.Enqueue(Up(L("ng"), R("ng")));
+        q.Cancel(ids[3]);
+        Assert.False(q.Remove(ids[4]));
+        Assert.True(q.Remove(ids[3]));
+        Assert.Null(q.Find(ids[3]));
+        q.Resume(ids[1]); q.Retry(ids[2]);
+        Assert.False(q.IsIdle);
+        gate.SetResult();
+        await Settle(q);
+        Assert.True(q.IsIdle);
+        Assert.Equal("abcefg", string.Concat(ran));
+        Assert.Equal("abcefg", string.Concat(q.Snapshot().Select(j => j.Name[^1])));
+        q.Retry(ids[5]); q.Retry(ids[0]);
+        await Settle(q);
+        Assert.Equal(8, ran.Count);
+    }
+
     [Fact]
     public async Task Folders_expand_links_and_impossible_names_are_listed_as_skipped()
     {

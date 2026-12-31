@@ -7,11 +7,14 @@ namespace MacSCP.Core.Transfers;
 /// The transfer queue and its workers. Each worker owns one session and runs one job at a time. Sessions are
 /// closed when there is nothing to do. All state is guarded by one lock, and <see cref="Changed"/> is raised
 /// while it is held: handlers must only hand the news on (post to the UI), never call back or block.
+/// The work for one job must not grow with the number of jobs in the list, so what is asked often is kept apart:
+/// the queued jobs, the running ones, and how many are active.
 /// </summary>
 public sealed class TransferQueue : IAsyncDisposable
 {
-    private sealed class Entry(TransferJob job)
+    private sealed class Entry(TransferJob job, long order)
     {
+        public readonly long Order = order;  // As in the list. A job that is put back gets its old turn.
         public TransferJob Job = job;
         public CancellationTokenSource? Stop;
         public TransferState StopAs;          // Paused or Cancelled, once a stop was asked for.
@@ -29,8 +32,13 @@ public sealed class TransferQueue : IAsyncDisposable
     private readonly int _maxRetries;
     private readonly TimeSpan _retryDelay;
     private readonly LocalSource _local;
-    private readonly List<Entry> _entries = [];
-    private readonly List<TransferJob> _movedFolders = [];   // Source folders to remove once they are empty.
+    private readonly LinkedList<Entry> _entries = [];        // In the order they came.
+    private readonly Dictionary<Guid, LinkedListNode<Entry>> _byId = [];
+    private readonly SortedSet<Entry> _queued = new(Comparer<Entry>.Create((a, b) => a.Order.CompareTo(b.Order)));
+    private readonly List<Entry> _running = [];              // Those with a worker, so never more than there are workers.
+    private readonly Dictionary<Guid, int> _active = [];     // How many jobs of each root are active. None is no entry.
+    private long _added;
+    private readonly Dictionary<Guid, List<TransferJob>> _movedFolders = [];   // By root: source folders to remove once they are empty.
     private readonly SemaphoreSlim _prompt = new(1, 1);
     private readonly CancellationTokenSource _shutdown = new();
     private readonly List<Task> _workers = [];
@@ -44,6 +52,8 @@ public sealed class TransferQueue : IAsyncDisposable
     public event Action<TransferChange, TransferJob>? Changed;
     /// <summary>State changes the state machine refused. Always zero unless there is a bug.</summary>
     public int RefusedTransitions { get; private set; }
+    /// <summary>How many queued jobs the workers looked at to find their next one. For tests.</summary>
+    internal long Looked { get; private set; }
 
     /// <param name="remover">Deletes local originals after a move.</param>
     public TransferQueue(SessionFactory connect, IConflictResolver? resolver = null, ConflictPolicy policy = ConflictPolicy.Ask,
@@ -60,8 +70,8 @@ public sealed class TransferQueue : IAsyncDisposable
     public ConflictPolicy Policy { get { lock (_lock) return _policy; } set { lock (_lock) _policy = value; } }
     public IReadOnlyList<TransferJob> Snapshot() { lock (_lock) return [.. _entries.Select(e => e.Job)]; }
     public TransferJob? Find(Guid id) { lock (_lock) return Get(id)?.Job; }
-    public bool IsIdle { get { lock (_lock) return !_entries.Exists(e => e.Job.State.IsActive()); } }
-    private Entry? Get(Guid id) => _entries.Find(e => e.Job.Id == id);
+    public bool IsIdle { get { lock (_lock) return _active.Count == 0; } }
+    private Entry? Get(Guid id) => _byId.GetValueOrDefault(id)?.Value;
 
     // ---- user actions
 
@@ -93,7 +103,9 @@ public sealed class TransferQueue : IAsyncDisposable
 
     private Guid Add(TransferJob job)
     {
-        _entries.Add(new(job));
+        var e = new Entry(job, _added++);
+        _byId.Add(job.Id, _entries.AddLast(e));
+        Count(e, true);
         Changed?.Invoke(TransferChange.Added, job);
         return job.Id;
     }
@@ -142,7 +154,8 @@ public sealed class TransferQueue : IAsyncDisposable
         lock (_lock)
         {
             if (Get(id) is not { } e || e.Job.State.IsActive()) return false;
-            _entries.Remove(e);
+            _byId.Remove(id, out var node);
+            _entries.Remove(node!);
             Changed?.Invoke(TransferChange.Removed, e.Job);
             return true;
         }
@@ -171,7 +184,7 @@ public sealed class TransferQueue : IAsyncDisposable
         Task[] workers;
         lock (_lock)
         {
-            foreach (var e in _entries.Where(e => e.Stop is not null))
+            foreach (var e in _running)
             {
                 if (e.StopAs != TransferState.Cancelled) e.StopAs = TransferState.Paused;
                 running.Add(e.Stop!);
@@ -207,8 +220,9 @@ public sealed class TransferQueue : IAsyncDisposable
             {
                 news = _work.Task;
                 var now = DateTime.UtcNow;
-                foreach (var e in _entries.Where(e => e.Job.State == TransferState.Queued))
+                foreach (var e in _queued)
                 {
+                    Looked++;
                     // Two jobs for one file would share a part file and miss each other's result. The second waits, then
                     // finds the finished file and asks. The end of any job wakes the workers.
                     if (IsClaimed(DestinationOf(e.Job), e)) continue;
@@ -221,6 +235,7 @@ public sealed class TransferQueue : IAsyncDisposable
                     entry.Stop = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
                     entry.StopAs = TransferState.Paused;
                     entry.Claim = DestinationOf(entry.Job);
+                    _running.Add(entry);
                     Move(entry, TransferState.Running, j => j with { Attempts = j.Attempts + 1, BytesPerSecond = 0, Remaining = null });
                 }
             }
@@ -265,14 +280,18 @@ public sealed class TransferQueue : IAsyncDisposable
             entry.Finishing = true;
             if (outcome is Outcome.Expanded x)
             {
-                if (!_movedFolders.Exists(f => f.Id == entry.Job.Id)) _movedFolders.Add(entry.Job);
+                if (!_movedFolders.TryGetValue(entry.Job.Root, out var known)) _movedFolders.Add(entry.Job.Root, known = []);
+                known.Add(entry.Job);   // Once: a folder that was read is done, and is not read again.
                 if (x.Children.Any(c => c.SkipReason is null)) return;
             }
-            if (_entries.Exists(e => e.Job.Root == entry.Job.Root && e.Job.State.IsActive() && !e.Finishing)) return;
-            folders = [.. _movedFolders.Where(f => f.Root == entry.Job.Root)];
+            if (_active.GetValueOrDefault(entry.Job.Root) > _running.Count(e => e.Finishing && e.Job.Root == entry.Job.Root)) return;
+            if (!_movedFolders.TryGetValue(entry.Job.Root, out var all)) return;
+            folders = [.. all];
         }
         var gone = await TransferRunner.RemoveEmptiedAsync(folders, session, _local).ConfigureAwait(false);
-        lock (_lock) _movedFolders.RemoveAll(f => gone.Exists(g => g.Id == f.Id));
+        var ids = gone.Select(g => g.Id).ToHashSet();
+        lock (_lock)
+            if (_movedFolders.TryGetValue(entry.Job.Root, out var left) && left.RemoveAll(f => ids.Contains(f.Id)) > 0 && left.Count == 0) _movedFolders.Remove(entry.Job.Root);
     }
 
     /// <returns>True when this worker is one too many for the server and should end.</returns>
@@ -286,6 +305,7 @@ public sealed class TransferQueue : IAsyncDisposable
             entry.Stop = null;
             entry.Claim = null;
             entry.Finishing = false;
+            _running.Remove(entry);
             switch (outcome)
             {
                 case Outcome.Done d: Move(entry, TransferState.Done, j => j with { Reason = d.Remark, Arrived = d.Arrived, BytesDone = j.TotalBytes, BytesPerSecond = 0, Remaining = null }); break;
@@ -307,13 +327,13 @@ public sealed class TransferQueue : IAsyncDisposable
                         if (noConnection && _connected == 0) _offlineUntil = entry.NotBefore;   // Or the next job would knock at once.
                         Move(entry, TransferState.Queued, j => j with { BytesPerSecond = 0, Remaining = null });
                     }
-                    else if (noConnection && _entries.Exists(e => e != entry && e.Stop is not null)) Leave();
+                    else if (noConnection && _running.Count > 0) Leave();
                     else
                     {
                         Move(entry, TransferState.Failed, j => j with { Reason = error!.Message, BytesPerSecond = 0, Remaining = null });
                         // Without a connection the others would fail one after the other, and a refused login repeated for each can lock the account.
                         if (noConnection)
-                            foreach (var e in _entries.Where(e => e.Job.State == TransferState.Queued))
+                            foreach (var e in _queued.ToList())
                                 Move(e, TransferState.Paused, j => j with { Reason = error!.Message });
                     }
                     break;
@@ -347,7 +367,7 @@ public sealed class TransferQueue : IAsyncDisposable
 
     // Without case, because names that differ only in case are one file on Windows and on some servers.
     private bool IsClaimed(string? destination, Entry by) =>
-        destination is not null && _entries.Exists(e => e != by && string.Equals(e.Claim, destination, StringComparison.OrdinalIgnoreCase));
+        destination is not null && _running.Exists(e => e != by && string.Equals(e.Claim, destination, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Network trouble is worth another try. Anything a retry cannot change is not.</summary>
     internal static bool IsRetryable(Exception? error) =>
@@ -356,7 +376,19 @@ public sealed class TransferQueue : IAsyncDisposable
     private void Move(Entry e, TransferState to, Func<TransferJob, TransferJob>? change = null)
     {
         if (!e.Job.State.CanMoveTo(to)) { RefusedTransitions++; return; }
-        Update(e, j => (change?.Invoke(j) ?? j) with { State = to });
+        Count(e, false);
+        e.Job = (change?.Invoke(e.Job) ?? e.Job) with { State = to };
+        Count(e, true);
+        Changed?.Invoke(TransferChange.Changed, e.Job);
+    }
+
+    // Takes a job into the lists that go by its state, or out of them.
+    private void Count(Entry e, bool add)
+    {
+        if (e.Job.State == TransferState.Queued) { if (add) _queued.Add(e); else _queued.Remove(e); }
+        if (!e.Job.State.IsActive()) return;
+        int now = _active.GetValueOrDefault(e.Job.Root) + (add ? 1 : -1);
+        if (now == 0) _active.Remove(e.Job.Root); else _active[e.Job.Root] = now;
     }
 
     private void Update(Entry e, Func<TransferJob, TransferJob> change)

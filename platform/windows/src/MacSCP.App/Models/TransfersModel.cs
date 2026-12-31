@@ -52,13 +52,16 @@ public sealed class TransfersModel(SynchronizationContext ui) : Observable
 {
     private readonly ConcurrentQueue<(TransferQueue Queue, TransferChange Change, TransferJob Job)> _news = new();
     private readonly Dictionary<Guid, TransferRow> _rows = [];
+    // Counted as the news comes in, so that each piece of news costs the same in a long list as in a short one.
+    private readonly int[] _count = new int[Enum.GetValues<TransferState>().Length];
+    private readonly HashSet<TransferRow> _running = [];
     private int _posted;
     private Action<TransferChange, TransferJob>? _handler;
 
     public TransferQueue? Queue { get; private set; }
     public ObservableCollection<TransferRow> Rows { get; } = [];
     public string Summary { get; private set => Set(ref field, value); } = "No transfers";
-    public bool HasFinished => Rows.Any(r => r.Job.State is TransferState.Done or TransferState.Skipped or TransferState.Cancelled);
+    public bool HasFinished => Count(TransferState.Done) + Count(TransferState.Skipped) + Count(TransferState.Cancelled) > 0;
     public bool IsUnfinished => Queue?.Snapshot().Any(j => j.State.IsActive() || j.State == TransferState.Paused) == true;
     /// <summary>What a tab in the background shows: "2 running", or nothing.</summary>
     public string Short { get; private set => Set(ref field, value); } = "";
@@ -69,7 +72,7 @@ public sealed class TransfersModel(SynchronizationContext ui) : Observable
     {
         if (Queue is not null) Queue.Changed -= _handler;
         Queue = queue;
-        _rows.Clear(); Rows.Clear();
+        _rows.Clear(); Rows.Clear(); _running.Clear(); Array.Clear(_count);
         ShowSummary();
         if (queue is null) return;
         queue.Changed += _handler = (change, job) =>
@@ -85,38 +88,40 @@ public sealed class TransfersModel(SynchronizationContext ui) : Observable
         // Only the last state of each job is worth drawing, but no end may be missed.
         var latest = new Dictionary<Guid, TransferJob>();
         var ended = new List<TransferJob>();
+        var removed = new HashSet<TransferRow>();
         while (_news.TryDequeue(out var n))
         {
             if (n.Queue != Queue) continue;
             switch (n.Change)
             {
-                case TransferChange.Added: Rows.Add(_rows[n.Job.Id] = new(n.Job)); break;
-                case TransferChange.Removed: latest.Remove(n.Job.Id); if (_rows.Remove(n.Job.Id, out var row)) Rows.Remove(row); break;
+                case TransferChange.Added: Rows.Add(_rows[n.Job.Id] = new(n.Job)); Tally(_rows[n.Job.Id], 1); break;
+                case TransferChange.Removed: latest.Remove(n.Job.Id); if (_rows.Remove(n.Job.Id, out var row)) { Tally(row, -1); removed.Add(row); } break;
                 default:
                     latest[n.Job.Id] = n.Job;
                     if (!n.Job.State.IsActive()) ended.Add(n.Job);
                     break;
             }
         }
-        foreach (var (id, job) in latest) if (_rows.TryGetValue(id, out var row)) row.Update(job);
+        // From the end, where they are found and taken out at once. Looking for each from the start takes seconds when thousands go.
+        for (int i = Rows.Count - 1; i >= 0 && removed.Count > 0; i--) if (removed.Remove(Rows[i])) Rows.RemoveAt(i);
+        foreach (var (id, job) in latest) if (_rows.TryGetValue(id, out var row)) { Tally(row, -1); row.Update(job); Tally(row, 1); }
         ShowSummary();
         foreach (var job in ended) Ended?.Invoke(job);
     }
 
+    private int Count(TransferState state) => _count[(int)state];
+
+    private void Tally(TransferRow row, int by)
+    {
+        _count[(int)row.Job.State] += by;
+        if (row.Job.State is not (TransferState.Running or TransferState.WaitingForDecision)) return;
+        if (by > 0) _running.Add(row); else _running.Remove(row);
+    }
+
     private void ShowSummary()
     {
-        int running = 0, waiting = 0, failed = 0, paused = 0;
-        double speed = 0;
-        foreach (var r in Rows)
-        {
-            switch (r.Job.State)
-            {
-                case TransferState.Running or TransferState.WaitingForDecision: running++; speed += r.Job.BytesPerSecond; break;
-                case TransferState.Queued: waiting++; break;
-                case TransferState.Failed: failed++; break;
-                case TransferState.Paused: paused++; break;
-            }
-        }
+        int running = _running.Count, waiting = Count(TransferState.Queued), failed = Count(TransferState.Failed), paused = Count(TransferState.Paused);
+        double speed = _running.Sum(r => r.Job.BytesPerSecond);
         var parts = new List<string>();
         if (running > 0) parts.Add($"{running} running" + (speed > 0 ? $" at {Format.Size(speed)}/s" : ""));
         if (waiting > 0) parts.Add($"{waiting:N0} waiting");
