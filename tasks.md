@@ -4,12 +4,11 @@
 | ID | Goal | Owned paths | Status | TODO |
 |----|------|-------------|--------|------|
 | W1 | Folder split | platform/osx/, shared/ | awaiting-verification (needs a Mac run) | W1-mac-verify |
-| W2 | SFTP session, host keys, transfers | platform/windows/src/MacSCP.Core/Sftp/ | in-progress | |
-| W3 | File sources, transfer queue | platform/windows/src/MacSCP.Core/Files/, Transfers/ | queued | |
-| W4 | Site store, credentials, ssh_config | platform/windows/src/MacSCP.Core/Sites/ | queued | |
-| W5 | WPF app | platform/windows/src/MacSCP.App/ | queued | |
-| W6 | Falsification, coverage, security review | platform/windows/tests/ | queued | |
-| W7 | Signed installer | platform/windows/installer/, platform/windows/scripts/ | queued | |
+| W2 to W5 | Core, sites, app, end to end test | platform/windows/src/, tests/ | verified (see Fixed.md) | |
+| W6 | Full falsification, release run, security review | platform/windows/tests/, scripts/falsify.py | in-progress | |
+| W7 | Signed installer (worker "installer") | platform/windows/installer/, scripts/{publish,certificate,installer,test-installer}.ps1 | in-progress | |
+| W8 | Independent review (worker "reviewer") | none, works on a copy | in-progress | |
+| W9 | README, shared test vectors (worker "docs-parity") | platform/windows/README.md, shared/test-vectors/ | in-progress | W-mac-parity |
 
 ## 2026-12-13
 | ID | Goal | Owned paths | Status | TODO |

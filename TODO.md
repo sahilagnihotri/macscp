@@ -7,7 +7,17 @@ Paths in older entries are from before the folder split: read `Sources/`, `Tests
 ## 2026-12-31 Windows version
 Design: docs/superpowers/specs/2026-12-31-windows-version-design.md. Plan: documentation/plans/2026-12-31-windows-version.md.
 - [ ] W1-mac-verify DEFER(W1-mac-verify): the Mac files were moved to platform/osx on a Windows PC. Checked in a Linux container: manifest resolves, all 45 Swift files parse, test key path resolves, scripts pass a syntax check. NOT run: the Mac build and test suite. Run `platform/osx/scripts/test.sh` on the Mac.
-- [ ] W-parity DEFER(W-parity): the core logic exists in Swift and in C#. Add shared test vectors (conflict names, ssh_config, sites.json) read by both suites so they cannot drift.
+- [ ] W-mac-apply-all DEFER(W-mac-apply-all): on the Mac, "apply to all" in a conflict lasts for the whole queue, so it also answers later, unrelated transfers (platform/osx/Sources/TransferKit/TransferQueue.swift:274). Fixed on Windows. Needs a Mac to test.
+- [ ] W-mac-parity DEFER(W-mac-parity): differences found by running both versions, to fix on the Mac: quotes stay in ssh_config values, a port that is no number silently becomes 22 (SSHConfigImporter.swift:61, 90), host and user name rules are looser (Site.swift:50 to 57), names that begin with a combining character confuse PosixPath.swift:13 and 21. Harmless differences are listed in Fixed.md. The Swift vector tests must also be run on a Mac.
+- [ ] W-tabs DEFER(W-tabs): one window holds one server. A second server opens a second window. WinSCP has tabs.
+- [ ] W-drag-out DEFER(W-drag-out): files of the server cannot be dragged to Explorer. Needs a virtual file data object.
+- [ ] W-remote-move DEFER(W-remote-move): moving files within the server (Shift+F6 in WinSCP) is only possible one by one through Rename.
+- [ ] W-otp DEFER(W-otp): servers that ask for a one time code (keyboard interactive with more than a password) cannot be used.
+- [ ] W-queue-kept DEFER(W-queue-kept): the queue is not kept between runs. Part files stay and are continued when the same transfer is started again.
+- [ ] W-part-orphans DEFER(W-part-orphans): when the source changed, its old part file is not used and not removed.
+- [ ] W-motw DEFER(W-motw): downloads do not get the mark of the web, so SmartScreen does not check programs that were downloaded over SFTP.
+- [ ] W-arm64 DEFER(W-arm64): only x64 is built. It should run emulated on ARM PCs, which is not tested.
+- [ ] W-recheck-test DEFER(W-recheck-test): the second check of a picked folder after its list was read (TransferRunner.cs) has no test, because the swap cannot be timed reliably.
 
 ## 2026-12-12 Project start
 Design approved (docs/superpowers/specs/2026-12-12-macscp-design.md). Plan: documentation/plans/2026-12-12-macscp-v1.md.
