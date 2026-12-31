@@ -13,3 +13,8 @@
 - Clearing the finished rows of a list with 10,000 rows took the window 665 ms, now 46 ms. The summary is counted as the news comes in.
 - The benchmark was not kept. The test `The_work_for_one_job_does_not_grow_with_the_list` counts what the workers look at.
 - Both programs ran in debug and release. Core: 410 passed in each. App: 144 passed, and the two end to end tests ran out of time at 100% CPU in the full runs. Alone they passed in debug and in release.
+
+## W-link-target (2026-12-31)
+- The question about a taken name says when a link is in the way. Known for both directions.
+- "Do the same for the rest", answered with Replace for a plain file, still replaces later links without saying so.
+- On this PC, "Replace" for a link to a folder fails with "already exists" after the question. Nothing is changed.

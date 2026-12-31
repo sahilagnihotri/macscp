@@ -78,7 +78,7 @@ internal static class TransferRunner
             if (existing.IsDirectory) throw MacScpException.AlreadyExists(to);
             hooks.SetReplaced(like = existing);
             agreed = FileStamp.Of(existing);
-            var decision = await hooks.DecideAsync(new(target.LastComponent(to), job.Request.Direction, src.Size, src.Modified, existing.Size, existing.Modified), ct).ConfigureAwait(false);
+            var decision = await hooks.DecideAsync(new(target.LastComponent(to), job.Request.Direction, src.Size, src.Modified, existing.Size, existing.Modified, existing.Kind == FileKind.Symlink), ct).ConfigureAwait(false);
             // It arrived completely before the question, and nobody will continue it now.
             if (arrived is not null && decision.Action != ConflictAction.Overwrite)
                 try

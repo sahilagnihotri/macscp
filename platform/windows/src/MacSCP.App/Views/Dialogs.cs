@@ -282,7 +282,7 @@ public sealed partial class Dialogs(Window owner, Action? come = null) : IDialog
         box.Loaded += (_, _) => no.Focus();
         box.Ask();
         return new(action, all.IsChecked == true);
-    }, "File exists", $"\"{info.Name}\" is already there", null);
+    }, "File exists", $"\"{info.Name}\" is already there", info.DestinationIsLink ? $"\"{info.Name}\" is a link. Replacing it removes the link and puts a file there. What the link points at stays as it is." : null);
 
     // Two tabs can ask at the same time. One over the other would hide which server the visible question is about.
     private static readonly SemaphoreSlim OneQuestion = new(1);

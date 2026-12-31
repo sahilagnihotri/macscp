@@ -197,6 +197,22 @@ public sealed class QueueTests(TestServer server) : QueueTestBase(server), IClas
     }
 
     [Fact]
+    public async Task The_question_knows_a_link_and_only_the_link_is_replaced()
+    {
+        File.WriteAllText(L("l"), "new"); Remote("plain", "old"); Remote("goal", "old"); Remote("d", "new");
+        TestServer.Shell($"ln -s {R("goal")} {R("link")}");
+        Directory.CreateDirectory(L("inside")); File.WriteAllText(L(@"inside\keep"), "keep");
+        Junction.Create(L("junction"), L("inside"));   // Needs no special rights, unlike a link to a file.
+        var resolver = new Resolver((i, _) => Task.FromResult(new ConflictDecision(i.Direction == TransferDirection.Upload ? ConflictAction.Overwrite : ConflictAction.Skip)));
+        await using var q = Queue(resolver, workers: 1);
+        q.Enqueue(Up(L("l"), R("link")), Up(L("l"), R("plain")), Down(R("d"), L("junction")), Down(R("d"), L("l")));
+        await Settle(q);
+        Assert.Equal([true, false, true, false], resolver.Asked.Select(i => i.DestinationIsLink));
+        Assert.Equal("new old regular file", TestServer.Shell($"echo $(cat {R("link")}) $(cat {R("goal")}) $(stat -c %F {R("link")})"));
+        Assert.Equal("keep", File.ReadAllText(L(@"junction\keep")));
+    }
+
+    [Fact]
     public async Task Questions_come_one_at_a_time_and_apply_to_all_ends_them()
     {
         for (int i = 0; i < 4; i++) { Remote("q" + i, "new"); File.WriteAllText(L("q" + i), "old"); }

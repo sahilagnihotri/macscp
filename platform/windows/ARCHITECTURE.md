@@ -246,6 +246,7 @@ The source has 72 C# files and 10 XAML files: 21 and 10 in the app, 25 in Core, 
 |---|---|---|
 | `Ui.cs` | `Ui`, `FakeDialogs`, `OnlyInside` | A UI thread for tests, dialogs that answer by themselves, and a remover that works only in the test folder |
 | `OwnDesktop.cs` | `OwnDesktop` | Runs these tests on a desktop nobody sees |
+| `TransfersTests.cs` | `TransfersTests` | The list of transfers without a server |
 | `MainTests.cs` | `MainTestBase`, `MainTests` | `MainModel` with the test server |
 | `CancelConnectingTests.cs` | `CancelConnectingTests`, `SilentServer` | Stopping a connection, on the model and in the window |
 | `LoginQuestionTests.cs` | `LoginQuestionTests` | One time codes, on the model and in the window |
@@ -364,9 +365,9 @@ sequenceDiagram
 ```
 
 1. **Queue.** `SessionView.Press` finds the command for the key. `MainModel.Transfer` builds one `TransferRequest` for each row and calls `TransferQueue.Enqueue`. All of them share a batch. "Do the same for all" holds for this batch and no further.
-2. **Workers.** Two workers run `TransferQueue.WorkAsync`. Each takes the first queued job that is due and whose target no other running job writes to (`IsClaimed`). A worker without work closes its session and waits.
+2. **Workers.** Nothing a worker does for one job may grow with the length of the list, so the queue keeps the waiting jobs, the running jobs and the number of active ones apart (`Count` moves a job between them). Two workers run `TransferQueue.WorkAsync`. Each takes the first queued job that is due and whose target no other running job writes to (`IsClaimed`). A worker without work closes its session and waits.
 3. **Folders.** `TransferRunner.ExpandAsync` lists the folder, makes the target folder and returns one child for each entry. The folder job is then done and the children are queued. Links, special files and names Windows cannot hold become skipped jobs with a reason.
-4. **Files.** `TransferRunner.TransferFileAsync` finds the source without following a link, checks the target folder, and asks when the name is taken.
+4. **Files.** `TransferRunner.TransferFileAsync` finds the source without following a link, checks the target folder, and asks when the name is taken. The question says when a link is in the way, because "Replace" removes the link and does not write to what it points at: whoever made the link would choose that file.
 5. **Part file.** The bytes go into `<name>.<id>.macscp-part` beside the target. The id is made from the user, server, port, direction, both paths, and the size and time of the source. So a part file is continued only for the same, unchanged source. When it exists, the transfer resumes. An upload goes back one window (512 KB) first, because the last blocks may have arrived out of order.
 6. **Finish.** `ensureSame` looks at the target once more. If it changed since the answer, the user is asked again, in three rounds at most. Then the part file gets the real name. SFTP version 3 cannot rename over a file, so an upload deletes the old file and then renames. That short step cannot be cancelled.
 7. **Move.** `RemoveOriginalAsync` deletes the original only when it is still the file that was copied. The last job of a moved folder removes the folders that are empty now (`FinishMoveAsync`).

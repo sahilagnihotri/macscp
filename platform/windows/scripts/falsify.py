@@ -291,6 +291,14 @@ M=[
 ('rights: the tree of a shared folder without a question','App/Models/MainModel.cs','if (inside && await IsSharedAsync','if (false && await IsSharedAsync','*CommandTests'),
 ('bookmarks: written over when unreadable','App/Models/Bookmarks.cs','catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)','catch (Exception e) when (e is not JsonException)','*CommandTests'),
 ('bookmarks: the same for every user','App/Models/Bookmarks.cs','$"{site.Username}@','$"@','*CommandTests'),
+('queue: every job looked at for each job',Q,'foreach (var e in _queued)\n','foreach (var e in _entries.Where(e => e.Job.State == TransferState.Queued || Looked++ < 0))\n','*.QueueTests'),
+('queue: the last job goes first',Q,'a.Order.CompareTo(b.Order)','b.Order.CompareTo(a.Order)','*.QueueTests'),
+('queue: end of a job not counted',Q,'if (now == 0) _active.Remove(e.Job.Root); else','if (now == 0 && e.Job.State != TransferState.Running) _active.Remove(e.Job.Root); else','*.QueueTests'),
+('queue: folders of a move wait for jobs that are done',Q,'> _running.Count(e => e.Finishing && e.Job.Root == entry.Job.Root)','> 0','*.QueueTests'),
+('list: counts not kept',"App/Models/TransfersModel.cs",'{ Tally(row, -1); removed.Add(row); }','removed.Add(row);','*TransfersTests'),
+('list: running row counted twice',"App/Models/TransfersModel.cs",'if (by > 0) _running.Add(row); else _running.Remove(row);','_running.Add(row);','*TransfersTests'),
+('link: question does not know it',R,'existing.Kind == FileKind.Symlink), ct)','false), ct)','*.QueueTests'),
+('link: question does not say it','App/Views/Dialogs.cs','info.DestinationIsLink ?','info.DestinationIsLink && info.Name.Length == 0 ?','*ServerWindowTests'),
 ]
 os.environ['MACSCP_PATIENCE'] = '40'   # Below the time limit of the test program, so that a wait in vain names its test.
 slots = queue.Queue(); writing = threading.Lock()

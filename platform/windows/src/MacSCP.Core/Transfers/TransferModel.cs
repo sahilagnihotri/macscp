@@ -74,7 +74,8 @@ public sealed record TransferJob(Guid Id, TransferRequest Request)
     public double Fraction => TotalBytes > 0 ? Math.Min(1, (double)BytesDone / TotalBytes) : State == TransferState.Done ? 1 : 0;
 }
 
-public sealed record ConflictInfo(string Name, TransferDirection Direction, long SourceSize, DateTimeOffset SourceModified, long DestinationSize, DateTimeOffset DestinationModified);
+/// <param name="DestinationIsLink">Replacing it puts a file in place of the link. What the link points at is not touched.</param>
+public sealed record ConflictInfo(string Name, TransferDirection Direction, long SourceSize, DateTimeOffset SourceModified, long DestinationSize, DateTimeOffset DestinationModified, bool DestinationIsLink = false);
 public enum ConflictAction { Overwrite, Skip, KeepBoth, Cancel }
 /// <param name="ApplyToAll">Use the same action for every later clash among the files that were queued together with this one.</param>
 public sealed record ConflictDecision(ConflictAction Action, bool ApplyToAll = false);
