@@ -1,0 +1,21 @@
+[
+  { "name": "report.pdf", "number": 2, "expected": "report (2).pdf" },
+  { "name": "report.final.pdf", "number": 3, "expected": "report.final (3).pdf" },
+  { "name": "README", "number": 2, "expected": "README (2)" },
+  { "name": "report (2).pdf", "number": 2, "expected": "report (2) (2).pdf" },
+  { "name": "backup.tar.gz", "number": 2, "expected": "backup (2).tar.gz" },
+  { "name": "BACKUP.TAR.GZ", "number": 2, "expected": "BACKUP (2).TAR.GZ" },
+  { "name": "a.tar.bz2", "number": 2, "expected": "a (2).tar.bz2" },
+  { "name": "a.tar.xz", "number": 10, "expected": "a (10).tar.xz" },
+  { "name": "a.tar.zst", "number": 2, "expected": "a (2).tar.zst" },
+  { "name": "a.tar.lz", "number": 2, "expected": "a.tar (2).lz" },
+  { "name": "tar.gz", "number": 2, "expected": "tar (2).gz" },
+  { "name": ".tar.gz", "number": 2, "expected": ".tar (2).gz" },
+  { "name": ".bashrc", "number": 2, "expected": ".bashrc (2)" },
+  { "name": ".config.json", "number": 2, "expected": ".config (2).json" },
+  { "name": "ends with a dot.", "number": 2, "expected": "ends with a dot. (2)" },
+  { "name": "a..b", "number": 2, "expected": "a. (2).b" },
+  { "name": "my file.txt", "number": 2, "expected": "my file (2).txt" },
+  { "name": "ünï 日本.txt", "number": 2, "expected": "ünï 日本 (2).txt" },
+  { "name": "😀.png", "number": 2, "expected": "😀 (2).png" }
+]

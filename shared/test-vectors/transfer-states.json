@@ -1,0 +1,10 @@
+{
+  "queued": ["running", "paused", "cancelled"],
+  "running": ["queued", "waitingForDecision", "paused", "done", "skipped", "cancelled", "failed"],
+  "waitingForDecision": ["running", "skipped", "cancelled"],
+  "paused": ["queued", "cancelled"],
+  "done": [],
+  "skipped": [],
+  "cancelled": ["queued"],
+  "failed": ["queued", "cancelled"]
+}
