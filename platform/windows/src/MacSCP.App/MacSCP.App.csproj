@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>MacSCP</AssemblyName>
+    <RootNamespace>MacSCP.App</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>MacSCP.ico</ApplicationIcon>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <AssemblyTitle>MacSCP</AssemblyTitle>
+    <!-- ThemeMode (follow the light or dark setting of Windows) is still marked experimental. -->
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../MacSCP.Core/MacSCP.Core.csproj" />
+    <Resource Include="MacSCP.ico" />
+    <InternalsVisibleTo Include="MacSCP.App.Tests" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,16 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <SolidColorBrush x:Key="Frame" Color="#EEF0F2"/>
+    <SolidColorBrush x:Key="Paper" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="Ink" Color="#1B1F23"/>
+    <SolidColorBrush x:Key="Quiet" Color="#5B646D"/>
+    <SolidColorBrush x:Key="Line" Color="#D3D8DD"/>
+    <SolidColorBrush x:Key="Hover" Color="#E4E8EC"/>
+    <SolidColorBrush x:Key="Here" Color="#2F5D8C"/>
+    <SolidColorBrush x:Key="HereTint" Color="#D3E2F1"/>
+    <SolidColorBrush x:Key="There" Color="#0B7A6B"/>
+    <SolidColorBrush x:Key="ThereTint" Color="#CDEAE5"/>
+    <SolidColorBrush x:Key="Idle" Color="#D9DEE3"/>
+    <SolidColorBrush x:Key="IdleInk" Color="#3C454E"/>
+    <SolidColorBrush x:Key="Alarm" Color="#B3261E"/>
+    <SolidColorBrush x:Key="AlarmTint" Color="#FBE4E2"/>
+</ResourceDictionary>

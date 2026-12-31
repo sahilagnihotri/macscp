@@ -1,0 +1,226 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using MacSCP.App.Models;
+using MacSCP.Core.Files;
+
+namespace MacSCP.App.Views;
+
+/// <summary>Shows one <see cref="PaneModel"/>. Turns mouse and list events into calls on the model.</summary>
+public partial class PaneView : UserControl
+{
+    private const string Dragged = "MacSCP.Pane";
+    private MainModel _main = null!;
+    private PaneModel _pane = null!;
+    private Point? _pressedAt;
+    private Row? _pressedOnSelected;
+    private ListViewItem? _dropRow;
+
+    public event Action? LoginRequested, ReconnectRequested;
+
+    public PaneView() => InitializeComponent();
+
+    public void Attach(MainModel main, PaneModel pane)
+    {
+        (_main, _pane, DataContext) = (main, pane, pane);
+        bool local = pane.Side == Side.Local;
+        System.Windows.Automation.AutomationProperties.SetAutomationId(List, pane.Side + "List");
+        System.Windows.Automation.AutomationProperties.SetName(List, local ? "Files on this PC" : "Files on the server");
+        System.Windows.Automation.AutomationProperties.SetAutomationId(PathBox, pane.Side + "Path");
+        System.Windows.Automation.AutomationProperties.SetAutomationId(StatusText, pane.Side + "Status");
+        System.Windows.Automation.AutomationProperties.SetAutomationId(ErrorText, pane.Side + "Error");
+        if (local) ((GridView)List.View).Columns.Remove(RightsColumn); else DrivesButton.Visibility = Visibility.Collapsed;
+        List.ItemContainerStyle = new Style(typeof(ListViewItem), List.ItemContainerStyle) { Setters = { new Setter(TagProperty, new DynamicResourceExtension(local ? "HereTint" : "ThereTint")) } };
+        pane.SelectRequested += SelectNames;
+        pane.PropertyChanged += (_, _) => ShowState();
+        main.PropertyChanged += (_, _) => ShowState();
+        ShowState();
+    }
+
+    private void ShowState()
+    {
+        Bar.SetResourceReference(Border.BackgroundProperty, !_pane.IsActive ? "Idle" : _pane.Side == Side.Local ? "Here" : "There");
+        if (_pane.IsActive && !SystemParameters.HighContrast) Foreground = Brushes.White; else SetResourceReference(ForegroundProperty, _pane.IsActive ? "Ink" : "IdleInk");
+        bool lost = _pane.Side == Side.Remote && _main.IsLost;
+        ErrorBar.Visibility = _pane.Error is null ? Visibility.Collapsed : Visibility.Visible;
+        ReconnectButton.Visibility = lost ? Visibility.Visible : Visibility.Collapsed;
+        Busy.Visibility = _pane.IsBusy || _pane.Side == Side.Remote && _main.IsConnecting ? Visibility.Visible : Visibility.Collapsed;
+        Empty.Visibility = _pane.HasSource ? Visibility.Collapsed : Visibility.Visible;
+        List.Visibility = _pane.HasSource ? Visibility.Visible : Visibility.Hidden;
+        LoginButton.IsEnabled = !_main.IsConnecting;
+        BackButton.IsEnabled = _pane.CanGoBack;
+        ForwardButton.IsEnabled = _pane.CanGoForward;
+        foreach (var head in ((GridView)List.View).Columns.Select(c => (GridViewColumnHeader)c.Header))
+        {
+            var column = Enum.Parse<SortColumn>((string)head.Tag);
+            head.Content = head.Tag + (column != _pane.SortBy ? "" : _pane.Descending ? " \u25BE" : " \u25B4");
+        }
+    }
+
+    // ---- selection and focus
+
+    private void OnSelection(object s, SelectionChangedEventArgs e) => _pane.Select(List.SelectedItems.Cast<Row>());
+    private void OnListFocus(object s, KeyboardFocusChangedEventArgs e) => _main.Active = _pane;
+    private void OnListMouseDown(object s, MouseButtonEventArgs e) { if (!List.IsKeyboardFocusWithin) FocusList(); }
+
+    /// <summary>The row with the cursor, which is not always a selected one.</summary>
+    public Row? Current => (Keyboard.FocusedElement as ListViewItem)?.Content as Row ?? List.SelectedItem as Row;
+
+    public void FocusList()
+    {
+        _main.Active = _pane;
+        FocusRow(List.SelectedItem as Row ?? (List.Items.Count > 0 ? (Row)List.Items[0] : null));
+    }
+
+    private void FocusRow(Row? row)
+    {
+        if (row is null) { List.Focus(); return; }
+        List.ScrollIntoView(row);
+        List.UpdateLayout();
+        if (List.ItemContainerGenerator.ContainerFromItem(row) is ListViewItem item) item.Focus(); else List.Focus();
+    }
+
+    private void SelectNames(IReadOnlyCollection<string> names)
+    {
+        bool focused = List.IsKeyboardFocusWithin || _main.Active == _pane && !IsTextFocused();
+        var wanted = names.ToHashSet();
+        var rows = _pane.Rows.Where(r => wanted.Contains(r.Name)).ToList();
+        List.SelectedItems.Clear();
+        foreach (var r in rows) List.SelectedItems.Add(r);
+        var target = rows.FirstOrDefault() ?? _pane.Rows.FirstOrDefault();
+        if (target is null) return;
+        if (focused && Window.GetWindow(this)?.IsActive == true) FocusRow(target); else List.ScrollIntoView(target);
+    }
+
+    private static bool IsTextFocused() => Keyboard.FocusedElement is TextBox;
+
+    public void SelectAll() { List.SelectAll(); if (_pane.Rows.FirstOrDefault() is { IsParent: true } up) List.SelectedItems.Remove(up); }
+
+    /// <summary>Ins: marks the row and goes to the next, as in WinSCP.</summary>
+    public void MarkAndMoveOn()
+    {
+        if (Current is not { } row) return;
+        int i = List.Items.IndexOf(row);
+        if (!row.IsParent) { if (List.SelectedItems.Contains(row)) List.SelectedItems.Remove(row); else List.SelectedItems.Add(row); }
+        if (i + 1 < List.Items.Count) FocusRow((Row)List.Items[i + 1]);
+    }
+
+    public void FocusPath() { PathBox.Focus(); PathBox.SelectAll(); }
+
+    public async Task OpenAsync(Row row) { if (!await _pane.OpenAsync(row)) _main.Transfer(_pane, [row]); }
+
+    private async void OnRowDoubleClick(object s, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton == MouseButton.Left && s is ListViewItem { Content: Row row }) { e.Handled = true; await OpenAsync(row); }
+    }
+
+    // ---- the bar
+
+    private async void OnBack(object s, RoutedEventArgs e) => await _pane.BackAsync();
+    private async void OnForward(object s, RoutedEventArgs e) => await _pane.ForwardAsync();
+    private async void OnUp(object s, RoutedEventArgs e) => await _pane.UpAsync();
+    private async void OnHome(object s, RoutedEventArgs e) => await _pane.HomeAsync();
+    private async void OnDrives(object s, RoutedEventArgs e) => await _pane.GoAsync(LocalSource.Drives);
+    private void OnCloseError(object s, RoutedEventArgs e) => _pane.Error = null;
+    private void OnLogin(object s, RoutedEventArgs e) => LoginRequested?.Invoke();
+    private void OnReconnect(object s, RoutedEventArgs e) => ReconnectRequested?.Invoke();
+    private void OnHead(object s, RoutedEventArgs e) { if (e.OriginalSource is GridViewColumnHeader { Tag: string tag }) _pane.Sort(Enum.Parse<SortColumn>(tag)); }
+
+    private async void OnPathKey(object s, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape) { ShowPath(); FocusList(); e.Handled = true; }
+        if (e.Key != Key.Enter) return;
+        e.Handled = true;
+        if (await _pane.GoToTypedAsync(PathBox.Text)) { ShowPath(); FocusList(); }
+    }
+
+    private void OnPathLeft(object s, KeyboardFocusChangedEventArgs e) => ShowPath();
+    private void ShowPath() => PathBox.GetBindingExpression(TextBox.TextProperty)?.UpdateTarget();
+
+    // The name takes the room the other columns leave.
+    private void OnListSize(object s, SizeChangedEventArgs e)
+    {
+        if (!e.WidthChanged) return;
+        double others = ((GridView)List.View).Columns.Where(c => c != NameColumn).Sum(c => c.ActualWidth > 0 ? c.ActualWidth : c.Width);
+        NameColumn.Width = Math.Max(120, List.ActualWidth - others - SystemParameters.VerticalScrollBarWidth - 6);
+    }
+
+    // ---- drag and drop
+
+    private void OnPress(object s, MouseButtonEventArgs e)
+    {
+        (_pressedAt, _pressedOnSelected) = (null, null);
+        if (RowAt(e.OriginalSource) is not { Content: Row { IsParent: false } row } item) return;
+        _pressedAt = e.GetPosition(List);
+        // Pressing on one of several selected rows may start a drag of all of them. The list would drop the others.
+        if (item.IsSelected && List.SelectedItems.Count > 1 && Keyboard.Modifiers == ModifierKeys.None && e.ClickCount == 1)
+        {
+            _pressedOnSelected = row;
+            item.Focus();
+            e.Handled = true;
+        }
+    }
+
+    private void OnRelease(object s, MouseButtonEventArgs e)
+    {
+        if (_pressedOnSelected is { } row) List.SelectedItem = row;
+        (_pressedAt, _pressedOnSelected) = (null, null);
+    }
+
+    private void OnMouseMoved(object s, MouseEventArgs e)
+    {
+        if (_pressedAt is not { } start || e.LeftButton != MouseButtonState.Pressed) return;
+        var moved = e.GetPosition(List) - start;
+        if (Math.Abs(moved.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(moved.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+        (_pressedAt, _pressedOnSelected) = (null, null);
+        if (_pane.Selected.Count == 0 || !_pane.IsInFolder) return;
+        var data = new DataObject(Dragged, _pane);
+        // Files of this PC can be dropped on Explorer too. Files of the server cannot yet. DEFER(W-drag-out)
+        if (_pane.Side == Side.Local) data.SetData(DataFormats.FileDrop, _pane.Selected.Select(r => _pane.Source!.Join(_pane.Path, r.Name)).ToArray());
+        DragDrop.DoDragDrop(List, data, DragDropEffects.Copy);
+    }
+
+    private static ListViewItem? RowAt(object source)
+    {
+        for (var d = source as DependencyObject; d is not null; d = d is Visual ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d))
+            if (d is ListViewItem item) return item;
+        return null;
+    }
+
+    private bool Accepts(DragEventArgs e) =>
+        _pane.IsInFolder && (e.Data.GetData(Dragged) is PaneModel from ? from == _main.Other(_pane) : _pane.Side == Side.Remote && e.Data.GetDataPresent(DataFormats.FileDrop));
+
+    private void OnDragOver(object s, DragEventArgs e)
+    {
+        e.Handled = true;
+        bool yes = Accepts(e);
+        e.Effects = yes ? DragDropEffects.Copy : DragDropEffects.None;
+        MarkDrop(yes && RowAt(e.OriginalSource) is { Content: Row { Entry.IsDirectory: true } } row ? row : null);
+    }
+
+    private void OnDragLeave(object s, DragEventArgs e) => MarkDrop(null);
+
+    /// <summary>The style draws a frame around the row that would take the files.</summary>
+    public static readonly DependencyProperty IsDropTargetProperty = DependencyProperty.RegisterAttached("IsDropTarget", typeof(bool), typeof(PaneView));
+    public static bool GetIsDropTarget(DependencyObject o) => (bool)o.GetValue(IsDropTargetProperty);
+    public static void SetIsDropTarget(DependencyObject o, bool value) => o.SetValue(IsDropTargetProperty, value);
+
+    private void MarkDrop(ListViewItem? row)
+    {
+        if (_dropRow == row) return;
+        _dropRow?.ClearValue(IsDropTargetProperty);
+        _dropRow = row;
+        row?.SetValue(IsDropTargetProperty, true);
+    }
+
+    private void OnDrop(object s, DragEventArgs e)
+    {
+        e.Handled = true;
+        var folder = _dropRow?.Content is Row r ? r.IsParent ? _pane.Source!.Parent(_pane.Path) : _pane.Source!.Join(_pane.Path, r.Name) : null;
+        MarkDrop(null);
+        if (!Accepts(e)) return;
+        if (e.Data.GetData(Dragged) is PaneModel from) _main.Transfer(from, from.Selected, folder);
+        else if (e.Data.GetData(DataFormats.FileDrop) is string[] paths) _main.Upload(paths, folder);
+    }
+}

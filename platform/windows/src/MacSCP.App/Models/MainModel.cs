@@ -1,0 +1,344 @@
+using MacSCP.Core;
+using MacSCP.Core.Files;
+using MacSCP.Core.Sftp;
+using MacSCP.Core.Sites;
+using MacSCP.Core.Transfers;
+
+namespace MacSCP.App.Models;
+
+/// <summary>One window: this PC on the left, one server on the right, and the queue between them.</summary>
+public sealed class MainModel : Observable
+{
+    private readonly IDialogs _dialogs;
+    private readonly ILocalRemover _remover;
+    private readonly RememberingPrompter _prompter;
+    private readonly HashSet<PaneModel> _toRefresh = [];
+    private SftpSession? _session;
+    private ConnectionSettings? _settings;
+
+    public MainModel(Profile profile, IDialogs dialogs, ILocalRemover remover, SynchronizationContext ui, string? home = null)
+    {
+        (Profile, _dialogs, _remover, _prompter) = (profile, dialogs, remover, new(dialogs));
+        Transfers = new(ui);
+        Transfers.Ended += OnEnded;
+        Local.Attach(new LocalSource(remover, home));
+        Local.IsActive = true;
+        Active = Local;
+        Remote.ConnectionLost += _ => IsLost = _session is not null;
+    }
+
+    public Profile Profile { get; }
+    public PaneModel Local { get; } = new(Side.Local);
+    public PaneModel Remote { get; } = new(Side.Remote);
+    public TransfersModel Transfers { get; }
+    public Site? Site { get; private set { if (Set(ref field, value)) Raise(nameof(WindowTitle)); } }
+    public string WindowTitle => Site is null ? "MacSCP" : $"{Site.Name} | MacSCP";
+    public bool IsConnected { get; private set => Set(ref field, value); }
+    public bool IsConnecting { get; private set => Set(ref field, value); }
+    /// <summary>The connection broke. The pane still shows the last folder and offers to connect again.</summary>
+    public bool IsLost { get; private set => Set(ref field, value); }
+
+    public PaneModel Active
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field?.IsActive = false;
+            field = value;
+            value.IsActive = true;
+            Raise();
+        }
+    } = null!;
+
+    public PaneModel Other(PaneModel pane) => pane == Local ? Remote : Local;
+
+    // ---- connecting
+
+    /// <param name="secret">Null looks in the saved secrets and asks when there is none.</param>
+    /// <param name="keep">The site is saved, so a secret typed later can be saved with it.</param>
+    public async Task<bool> ConnectAsync(Site site, string? secret, bool keep)
+    {
+        if (IsConnecting) return false;
+        IsConnecting = true;
+        try
+        {
+            string? reason = null;
+            if (secret is null && keep) secret = Try(() => Profile.Sites.Secret(site));
+            for (;;)
+            {
+                bool save = false;
+                if (string.IsNullOrEmpty(secret) && (site.Auth == SiteAuth.Password || reason is not null))
+                {
+                    if (_dialogs.AskSecret(site, reason, keep) is not { } answer) return false;
+                    (secret, save) = answer;
+                }
+                SftpSession? session = null;
+                try
+                {
+                    var settings = site.ToConnection(secret, _prompter) with { KnownHostsPath = Profile.KnownHosts, SystemKnownHostsPath = Profile.SystemKnownHosts };
+                    session = new(settings);
+                    await session.ConnectAsync();
+                    await CloseAsync();
+                    (_session, _settings, Site) = (session, settings, site);
+                    session = null;
+                    if (save) Try(() => { Profile.Sites.Update(site, secret); return ""; });
+                    break;
+                }
+                catch (MacScpException e) when (e.Kind == ErrorKind.AuthenticationFailed && site.Auth != SiteAuth.Agent) { (reason, secret) = (e.Message, null); }
+                catch (MacScpException e) { _dialogs.Error($"Cannot connect to {site.Host}", e.Message); return false; }
+                finally { if (session is not null) await session.DisposeAsync(); }
+            }
+            var connection = _settings;
+            Transfers.Attach(new TransferQueue(async ct =>
+            {
+                var s = new SftpSession(connection);
+                try { await s.ConnectAsync(ct).ConfigureAwait(false); return s; }
+                catch { await s.DisposeAsync().ConfigureAwait(false); throw; }
+            }, _dialogs, remover: _remover));
+            AttachRemote(site);
+            if (site.LocalDirectory.Length > 0) await Local.GoToTypedAsync(site.LocalDirectory);
+            if (site.RemoteDirectory.Length == 0 || !await Remote.GoToTypedAsync(site.RemoteDirectory))
+            {
+                var problem = Remote.Error;
+                if (await Remote.HomeAsync()) Remote.Error = problem;
+            }
+            Active = Remote;
+            return true;
+        }
+        finally { IsConnecting = false; }
+    }
+
+    private void AttachRemote(Site site)
+    {
+        Remote.Attach(new RemoteSource(_session!, $"{site.Username}@{site.Host}" + (site.Port == 22 ? "" : $":{site.Port}")));
+        (IsConnected, IsLost) = (true, false);
+    }
+
+    private T? Try<T>(Func<T?> action) where T : class
+    {
+        try { return action(); }
+        catch (MacScpException e) { _dialogs.Error("Windows Credential Manager", e.Message); return null; }
+    }
+
+    /// <summary>After the connection was lost. The queue goes on with its own connections.</summary>
+    public async Task<bool> ReconnectAsync()
+    {
+        if (_settings is null || Site is null || IsConnecting) return false;
+        IsConnecting = true;
+        var session = new SftpSession(_settings);
+        try
+        {
+            await session.ConnectAsync();
+            if (_session is not null) await _session.DisposeAsync();
+            _session = session;
+            var path = Remote.Path;
+            AttachRemote(Site);
+            return await Remote.GoAsync(path) || await Remote.HomeAsync();
+        }
+        catch (MacScpException e)
+        {
+            await session.DisposeAsync();
+            _dialogs.Error($"Cannot connect to {Site.Host}", e.Message);
+            return false;
+        }
+        finally { IsConnecting = false; }
+    }
+
+    /// <summary>False when the user would rather let the transfers finish.</summary>
+    public bool ConfirmLeaving(string action) =>
+        Transfers.Queue is null or { IsIdle: true } || _dialogs.Confirm("Transfers are still running", "They stop now. What has arrived so far is kept, and starting the same transfer again continues from there.", action, danger: true);
+
+    public async Task DisconnectAsync()
+    {
+        await CloseAsync();
+        Active = Local;
+    }
+
+    private async Task CloseAsync()
+    {
+        var (queue, session) = (Transfers.Queue, _session);
+        (_session, _settings, Site) = (null, null, null);
+        (IsConnected, IsLost) = (false, false);
+        Transfers.Attach(null);
+        Remote.Attach(null);
+        if (queue is not null) await queue.DisposeAsync();
+        if (session is not null) await session.DisposeAsync();
+    }
+
+    // ---- transfers
+
+    /// <summary>Queues rows of one pane for the other side.</summary>
+    /// <param name="folder">Where to, when it is not the folder the other pane shows.</param>
+    public bool Transfer(PaneModel from, IReadOnlyList<Row> rows, string? folder = null, bool move = false)
+    {
+        var to = Other(from);
+        rows = [.. rows.Where(r => !r.IsParent)];
+        if (rows.Count == 0 || !from.IsInFolder || !to.IsInFolder || Transfers.Queue is not { } queue) return false;
+        folder ??= to.Path;
+        if (move && !_dialogs.Confirm(Ask("Move", rows), $"{(rows.Count == 1 ? "It goes" : "They go")} to {folder}. Each original is deleted once its copy is complete.", "Move")) return false;
+        // Two of these would be one file here, and the second would replace the first.
+        var twice = from.Side == Side.Remote ? rows.GroupBy(r => r.Name, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).ToList() : [];
+        if (twice.Count > 0)
+        {
+            _dialogs.Error("Some names are the same on Windows", $"{string.Join(", ", twice[0].Select(r => $"\"{r.Name}\""))} differ only in upper and lower case. Copy them one at a time, or rename one first.");
+            return false;
+        }
+        queue.Enqueue(rows.Select(r =>
+        {
+            string here = from.Source!.Join(from.Path, r.Name), there = to.Source!.Join(folder, r.Name);
+            return from.Side == Side.Local ? new TransferRequest(TransferDirection.Upload, here, there, r.Entry.IsDirectory, move)
+                                           : new TransferRequest(TransferDirection.Download, there, here, r.Entry.IsDirectory, move);
+        }));
+        return true;
+    }
+
+    /// <summary>Files dropped from Explorer.</summary>
+    public bool Upload(IEnumerable<string> paths, string? folder = null)
+    {
+        if (Transfers.Queue is not { } queue || !Remote.IsInFolder) return false;
+        var requests = paths.Select(p => new TransferRequest(TransferDirection.Upload, p, PosixPath.Join(folder ?? Remote.Path, Local.Source!.LastComponent(p)), System.IO.Directory.Exists(p)))
+                            .Where(r => PosixPath.IsSafeName(PosixPath.LastComponent(r.RemotePath)) && !r.RemotePath.EndsWith(":\\")).ToList();
+        return requests.Count > 0 && queue.Enqueue(requests).Count > 0;
+    }
+
+    // Shows what arrived, or what a move took away, in the folder on screen. Many ends in a row cause one refresh.
+    private void OnEnded(TransferJob job)
+    {
+        if (job.State is not (TransferState.Done or TransferState.Failed)) return;
+        bool up = job.Request.Direction == TransferDirection.Upload;
+        Note(Remote, job.Request.RemotePath, up || job.Request.Move);
+        Note(Local, job.Request.LocalPath, !up || job.Request.Move);
+
+        void Note(PaneModel pane, string path, bool changed)
+        {
+            if (!changed || pane.Source is not { } s || !(s.Parent(path) == pane.Path || path == pane.Path) || !_toRefresh.Add(pane)) return;
+            _ = RefreshSoonAsync(pane);
+        }
+    }
+
+    private async Task RefreshSoonAsync(PaneModel pane)
+    {
+        await Task.Delay(300);
+        _toRefresh.Remove(pane);
+        if (!pane.IsBusy && !(pane == Remote && IsLost)) await pane.RefreshAsync();
+    }
+
+    // ---- file commands
+
+    private static string Ask(string verb, IReadOnlyList<Row> rows) => rows.Count == 1 ? $"{verb} \"{rows[0].Name}\"?" : $"{verb} {rows.Count:N0} items?";
+
+    private static string? NameProblem(PaneModel pane, string name)
+    {
+        if (pane.Side == Side.Local) return WindowsNames.Problem(name);
+        return PosixPath.IsSafeName(name) ? null : "a name cannot be empty, \".\" or \"..\", or contain a slash";
+    }
+
+    public async Task NewFolderAsync(PaneModel pane)
+    {
+        if (!pane.IsInFolder || _dialogs.AskText("New folder", "Name", "", "Create", n => NameProblem(pane, n)) is not { } name) return;
+        if (await RunAsync(pane, $"Cannot create \"{name}\"", () => pane.Source!.MakeDirectoryAsync(pane.Source.Join(pane.Path, name)))) await pane.RefreshAsync(name);
+    }
+
+    public async Task RenameAsync(PaneModel pane, Row row)
+    {
+        if (row.IsParent || !pane.IsInFolder) return;
+        if (_dialogs.AskText("Rename", $"New name for \"{row.Name}\"", row.Name, "Rename", n => NameProblem(pane, n)) is not { } name || name == row.Name) return;
+        var source = pane.Source!;
+        if (await RunAsync(pane, $"Cannot rename \"{row.Name}\"", () => source.RenameAsync(source.Join(pane.Path, row.Name), source.Join(pane.Path, name)))) await pane.RefreshAsync(name);
+    }
+
+    public async Task DeleteAsync(PaneModel pane, IReadOnlyList<Row> rows)
+    {
+        rows = [.. rows.Where(r => !r.IsParent)];
+        if (rows.Count == 0 || !pane.IsInFolder) return;
+        var (source, path) = (pane.Source!, pane.Path);
+        bool folders = rows.Any(r => r.Entry.IsDirectory);
+        var text = (folders ? "Folders are deleted with everything in them. " : "") + (pane.Side == Side.Local ? "Files go to the Recycle Bin." : "The server has no recycle bin, so this cannot be undone.");
+        // While a folder is emptied, someone who can write next to it could swap it for a link. DEFER(M1-rmrf-race)
+        if (folders && source is RemoteSource && await IsSharedAsync(source, path))
+            text += "\n\nOther users of the server can write to this folder. If one of them replaces files while the delete runs, it can reach files elsewhere.";
+        if (!_dialogs.Confirm(Ask("Delete", rows), text, "Delete", danger: true)) return;
+
+        var failed = new List<string>();
+        foreach (var row in rows)
+        {
+            var target = source.Join(path, row.Name);
+            try { await (row.Entry.IsDirectory ? source.RemoveRecursiveAsync(target) : source.RemoveFileAsync(target)); }
+            catch (MacScpException e)
+            {
+                failed.Add(e.Message);
+                if (e.Kind is ErrorKind.Ssh or ErrorKind.NotConnected) { pane.Report(e); break; }
+            }
+        }
+        if (failed.Count > 0) _dialogs.Error(failed.Count == 1 ? "Not everything was deleted" : $"{failed.Count:N0} items were not deleted", string.Join("\n", failed.Take(8)) + (failed.Count > 8 ? "\n..." : ""));
+        if (pane.Path == path && !IsLost) await pane.RefreshAsync();
+    }
+
+    private static async Task<bool> IsSharedAsync(IFileSource source, string path)
+    {
+        try { return await source.FindAsync(path) is { Permissions: var p } && (p & 0x12) != 0; }   // octal 022
+        catch (MacScpException) { return false; }
+    }
+
+    public async Task PropertiesAsync(PaneModel pane, IReadOnlyList<Row> rows)
+    {
+        rows = [.. rows.Where(r => !r.IsParent)];
+        if (rows.Count == 0 || !pane.IsInFolder) return;
+        var source = pane.Source!;
+        var first = rows[0].Entry;
+        string? link = null;
+        if (rows.Count == 1 && first.Kind == FileKind.Symlink)
+            link = source is RemoteSource r ? await ReadLinkAsync(r, source.Join(pane.Path, first.Name)) : new System.IO.FileInfo(source.Join(pane.Path, first.Name)).LinkTarget;
+        // Changing the rights of a link would change the file it points at, so links are left out.
+        var targets = pane.Side == Side.Remote ? rows.Where(x => !x.IsLink).ToList() : [];
+        var kinds = first.Kind switch { FileKind.Directory => "Folder", FileKind.Symlink => "Link", FileKind.File => "File", _ => "Special file" };
+        var answer = _dialogs.Properties(rows.Count == 1
+            ? new(first.Name, pane.PathText, kinds, first.Kind == FileKind.File ? $"{Format.Size(first.Size)} ({first.Size:N0} bytes)" : "", Format.Time(first.Modified), link, targets.Count > 0 ? first.Permissions : null)
+            : new($"{rows.Count:N0} items", pane.PathText, "", Format.Size(rows.Sum(x => x.Entry.Size)), "", null, targets.Count > 0 ? targets[0].Entry.Permissions : null));
+        if (answer is not { } mode || source is not RemoteSource remote) return;
+        foreach (var t in targets)
+            if (!await RunAsync(pane, $"Cannot change the rights of \"{t.Name}\"", () => remote.Session.ChmodAsync(source.Join(pane.Path, t.Name), mode))) break;
+        await pane.RefreshAsync();
+    }
+
+    private static async Task<string?> ReadLinkAsync(RemoteSource source, string path)
+    {
+        try { return await source.Session.ReadLinkAsync(path); }
+        catch (MacScpException e) { return e.Message; }
+    }
+
+    private async Task<bool> RunAsync(PaneModel pane, string problem, Func<Task> action)
+    {
+        try { await action(); return true; }
+        catch (MacScpException e)
+        {
+            _dialogs.Error(problem, e.Message);
+            if (e.Kind is ErrorKind.Ssh or ErrorKind.NotConnected) pane.Report(e);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// "Trust once" holds until the app closes. Each transfer opens its own connection, and nobody wants the same
+    /// question for each. Only the very same key is remembered.
+    /// </summary>
+    internal sealed class RememberingPrompter(IHostKeyPrompter inner) : IHostKeyPrompter
+    {
+        private readonly SemaphoreSlim _one = new(1, 1);
+        private readonly HashSet<HostKeyInfo> _trusted = [];
+
+        public async Task<HostKeyDecision> DecideAsync(HostKeyInfo info, CancellationToken ct)
+        {
+            await _one.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                if (_trusted.Contains(info)) return HostKeyDecision.TrustOnce;
+                var decision = await inner.DecideAsync(info, ct).ConfigureAwait(false);
+                if (decision == HostKeyDecision.TrustOnce) _trusted.Add(info);
+                return decision;
+            }
+            finally { _one.Release(); }
+        }
+    }
+}

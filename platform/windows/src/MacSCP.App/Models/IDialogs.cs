@@ -1,0 +1,22 @@
+using MacSCP.Core.Files;
+using MacSCP.Core.Sftp;
+using MacSCP.Core.Sites;
+using MacSCP.Core.Transfers;
+
+namespace MacSCP.App.Models;
+
+/// <summary>Everything the app asks the user. Called on the UI thread, except the two core interfaces it includes.</summary>
+public interface IDialogs : IHostKeyPrompter, IConflictResolver
+{
+    /// <param name="action">What the button says, for example "Delete".</param>
+    bool Confirm(string title, string text, string action, bool danger = false);
+    /// <param name="problem">Why a text cannot be used, or null when it can.</param>
+    string? AskText(string title, string label, string initial, string action, Func<string, string?> problem);
+    (string Secret, bool Save)? AskSecret(Site site, string? reason, bool canSave);
+    void Error(string title, string text);
+    /// <summary>Shows the properties and returns new permissions, or null when nothing should change.</summary>
+    int? Properties(FileProperties properties);
+}
+
+/// <param name="Permissions">Null when they do not apply: on this PC, or for a link.</param>
+public sealed record FileProperties(string Name, string Location, string Kind, string Size, string Modified, string? LinkTarget, int? Permissions);

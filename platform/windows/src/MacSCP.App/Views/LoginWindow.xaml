@@ -1,0 +1,80 @@
+<Window x:Class="MacSCP.App.Views.LoginWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:m="clr-namespace:MacSCP.App.Models" Style="{StaticResource Dialog}" WindowStartupLocation="CenterOwner" Title="Log in" SizeToContent="Height" Width="760">
+    <Window.Resources>
+        <HierarchicalDataTemplate DataType="{x:Type m:SiteNode}" ItemsSource="{Binding Children}">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock x:Name="Mark" Text="&#xE836;" FontFamily="{StaticResource Glyphs}" Margin="0,0,7,0" VerticalAlignment="Center" Foreground="{DynamicResource There}"/>
+                <TextBlock Text="{Binding Name}" VerticalAlignment="Center"/>
+            </StackPanel>
+            <HierarchicalDataTemplate.Triggers><DataTrigger Binding="{Binding IsFolder}" Value="True"><Setter TargetName="Mark" Property="Text" Value="&#xE8B7;"/><Setter TargetName="Mark" Property="Foreground" Value="{DynamicResource Quiet}"/></DataTrigger></HierarchicalDataTemplate.Triggers>
+        </HierarchicalDataTemplate>
+    </Window.Resources>
+    <Grid Margin="16">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="240"/><ColumnDefinition Width="20"/><ColumnDefinition/></Grid.ColumnDefinitions>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+
+        <Border x:Name="NoticeBar" Grid.ColumnSpan="3" Background="{DynamicResource HereTint}" CornerRadius="4" Padding="10,7" Margin="0,0,0,12" Visibility="Collapsed">
+            <TextBlock Text="{Binding Notice}" TextWrapping="Wrap" AutomationProperties.AutomationId="Notice"/>
+        </Border>
+
+        <Border Grid.Row="1" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="4" Background="{DynamicResource Paper}">
+            <Grid>
+                <TreeView x:Name="Sites" AutomationProperties.AutomationId="Sites" AutomationProperties.Name="Saved sites" ItemsSource="{Binding Tree}" BorderThickness="0" Background="Transparent" SelectedItemChanged="OnSite" MouseDoubleClick="OnSiteDoubleClick">
+                    <TreeView.ItemContainerStyle>
+                        <Style TargetType="TreeViewItem" BasedOn="{StaticResource {x:Type TreeViewItem}}">
+                            <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}"/><Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}"/>
+                            <Setter Property="AutomationProperties.Name" Value="{Binding Name}"/>
+                        </Style>
+                    </TreeView.ItemContainerStyle>
+                </TreeView>
+                <TextBlock x:Name="NoSites" Text="Saved sites appear here." Foreground="{DynamicResource Quiet}" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
+            </Grid>
+        </Border>
+        <WrapPanel Grid.Row="2" Margin="-4,8,0,0">
+            <Button Style="{StaticResource Flat}" Tag="&#xE710;" Content="New" AutomationProperties.AutomationId="NewSite" Click="OnNew"/>
+            <Button x:Name="DeleteButton" Style="{StaticResource Flat}" Tag="&#xE74D;" Content="Delete" AutomationProperties.AutomationId="DeleteSite" Click="OnDelete"/>
+            <Button Style="{StaticResource Flat}" Tag="&#xE8B5;" Content="Import" ToolTip="Add the hosts of an OpenSSH config file" AutomationProperties.AutomationId="Import" Click="OnImport"/>
+        </WrapPanel>
+
+        <Grid Grid.Row="1" Grid.Column="2">
+            <Grid.Resources><Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}"><Setter Property="Margin" Value="0,0,0,8"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style></Grid.Resources>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="74"/></Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="14"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <TextBlock Style="{StaticResource Label}" Text="Server" Margin="0,0,12,8"/>
+            <TextBox x:Name="HostBox" Grid.Column="1" Text="{Binding Host, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="Host" AutomationProperties.Name="Server"/>
+            <TextBlock Grid.Column="2" Style="{StaticResource Label}" Text="Port" Margin="12,0,8,8"/>
+            <TextBox Grid.Column="3" Text="{Binding Port, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="Port" AutomationProperties.Name="Port"/>
+            <TextBlock Grid.Row="1" Style="{StaticResource Label}" Text="User name" Margin="0,0,12,8"/>
+            <TextBox Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3" Text="{Binding Username, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="Username" AutomationProperties.Name="User name"/>
+            <TextBlock Grid.Row="2" Style="{StaticResource Label}" Text="Log in with" Margin="0,0,12,8"/>
+            <ComboBox x:Name="AuthBox" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="3" Margin="0,0,0,8" HorizontalAlignment="Stretch" SelectedValuePath="Tag" SelectedValue="{Binding Auth}" AutomationProperties.AutomationId="Auth" AutomationProperties.Name="Log in with">
+                <ComboBoxItem Content="Password" Tag="{x:Static c:SiteAuth.Password}" xmlns:c="clr-namespace:MacSCP.Core.Sites;assembly=MacSCP.Core"/>
+                <ComboBoxItem Content="Private key file" Tag="{x:Static c:SiteAuth.KeyFile}" xmlns:c="clr-namespace:MacSCP.Core.Sites;assembly=MacSCP.Core"/>
+                <ComboBoxItem Content="Keys in the Windows SSH agent" Tag="{x:Static c:SiteAuth.Agent}" xmlns:c="clr-namespace:MacSCP.Core.Sites;assembly=MacSCP.Core"/>
+            </ComboBox>
+            <TextBlock x:Name="KeyLabel" Grid.Row="3" Style="{StaticResource Label}" Text="Key file" Margin="0,0,12,8" Visibility="{Binding UsesKey, Converter={StaticResource Show}}"/>
+            <DockPanel Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="3" Visibility="{Binding UsesKey, Converter={StaticResource Show}}">
+                <Button DockPanel.Dock="Right" Content="Browse" Margin="8,0,0,8" Click="OnBrowse"/>
+                <TextBox Text="{Binding KeyPath, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="KeyPath" AutomationProperties.Name="Key file"/>
+            </DockPanel>
+            <TextBlock Grid.Row="4" Style="{StaticResource Label}" Text="{Binding SecretLabel}" Margin="0,0,12,0" Visibility="{Binding UsesSecret, Converter={StaticResource Show}}"/>
+            <PasswordBox x:Name="SecretBox" Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="3" VerticalContentAlignment="Center" PasswordChanged="OnSecret" Visibility="{Binding UsesSecret, Converter={StaticResource Show}}" AutomationProperties.AutomationId="Secret" AutomationProperties.Name="{Binding SecretLabel}"/>
+            <TextBlock Grid.Row="5" Grid.Column="1" Grid.ColumnSpan="3" Text="{Binding SecretHint}" Foreground="{DynamicResource Quiet}" FontSize="12" Margin="2,3,0,0" Visibility="{Binding UsesSecret, Converter={StaticResource Show}}"/>
+            <TextBlock Grid.Row="7" Style="{StaticResource Label}" Text="Site name" Margin="0,0,12,8"/>
+            <TextBox Grid.Row="7" Grid.Column="1" Grid.ColumnSpan="3" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="SiteName" AutomationProperties.Name="Site name"/>
+            <TextBlock Grid.Row="8" Style="{StaticResource Label}" Text="In folder" Margin="0,0,12,8"/>
+            <TextBox Grid.Row="8" Grid.Column="1" Grid.ColumnSpan="3" Text="{Binding Folder, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="SiteFolder" AutomationProperties.Name="In folder" ToolTip="Groups sites in the list. Nested folders use a slash."/>
+            <TextBlock Grid.Row="9" Style="{StaticResource Label}" Text="Start on server in" Margin="0,0,12,8"/>
+            <TextBox Grid.Row="9" Grid.Column="1" Grid.ColumnSpan="3" Text="{Binding RemoteDirectory, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="RemoteDirectory" AutomationProperties.Name="Start on server in"/>
+            <TextBlock Grid.Row="10" Style="{StaticResource Label}" Text="Start on this PC in" Margin="0,0,12,8"/>
+            <TextBox Grid.Row="10" Grid.Column="1" Grid.ColumnSpan="3" Text="{Binding LocalDirectory, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="LocalDirectory" AutomationProperties.Name="Start on this PC in"/>
+        </Grid>
+        <DockPanel Grid.Row="2" Grid.Column="2" Margin="0,8,0,0">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Bottom">
+                <Button Content="Save" Margin="0,0,8,0" MinWidth="76" AutomationProperties.AutomationId="SaveSite" Click="OnSave"/>
+                <Button Content="Log in" IsDefault="True" MinWidth="92" Style="{DynamicResource AccentButtonStyle}" AutomationProperties.AutomationId="Login" Click="OnLogin"/>
+            </StackPanel>
+            <TextBlock Text="{Binding Problem}" Foreground="{DynamicResource Alarm}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0" AutomationProperties.AutomationId="Problem" AutomationProperties.LiveSetting="Assertive"/>
+        </DockPanel>
+    </Grid>
+</Window>
