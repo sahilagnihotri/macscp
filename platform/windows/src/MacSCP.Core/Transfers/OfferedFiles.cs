@@ -201,10 +201,21 @@ public sealed class OfferedFiles
     }
 
     /// <summary>
-    /// Somebody is copying: from the first request until <see cref="Rest"/>. A reader that says nothing at its end counts until the idle limit,
-    /// and so does one that waits for its user after an error.
+    /// Somebody is copying. When <see cref="Taker"/> knows, its word counts. Otherwise from the first request until <see cref="Rest"/>, so a reader
+    /// that says nothing at its end counts until the idle limit, and one that waits longer for its user no more.
     /// </summary>
-    public bool IsInUse { get { lock (_lock) return _inUse; } }
+    public bool IsInUse
+    {
+        get
+        {
+            lock (_lock) if (_ended) return false;
+            if (Taker?.Invoke() is { } copies) return copies;
+            lock (_lock) return _inUse;
+        }
+    }
+
+    /// <summary>Tells whether the program that took the files still copies, also while it asks for nothing. Null when that cannot be told.</summary>
+    public Func<bool?>? Taker { get; set; }
 
     public bool IsConnected { get { lock (_lock) return _session is not null; } }
 

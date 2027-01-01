@@ -79,6 +79,24 @@ public sealed class OfferedFilesTests(TestServer server) : IClassFixture<TestSer
     }
 
     [Fact]
+    public async Task The_program_that_took_the_files_knows_best_whether_it_still_copies()
+    {
+        var folder = New("taker");
+        bool? copies = null;
+        var offer = await OfferAsync(folder);
+        offer.Taker = () => copies;
+        await offer.ListAsync();
+        Assert.True(offer.IsInUse);    // It cannot be told, so the last request counts.
+        copies = false;
+        Assert.False(offer.IsInUse);   // It has crashed.
+        copies = true;
+        offer.Rest();
+        Assert.True(offer.IsInUse);    // It waits for its user.
+        await offer.EndAsync();
+        Assert.False(offer.IsInUse);
+    }
+
+    [Fact]
     public async Task A_list_that_cannot_be_had_is_told_once_and_not_after_the_users_own_no()
     {
         var refused = new List<string>();

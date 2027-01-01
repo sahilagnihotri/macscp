@@ -4,6 +4,7 @@ using System.Runtime.InteropServices.ComTypes;
 using MacSCP.App.Models;
 using MacSCP.Core;
 using MacSCP.Core.Transfers;
+using Microsoft.Win32.SafeHandles;
 
 namespace MacSCP.App.Shell;
 
@@ -24,6 +25,7 @@ internal sealed unsafe class VirtualFiles(OfferedFiles files) : StandardOleMarsh
     private const int Copy = 1, Internet = 3;
 
     private volatile bool _dropped, _running;
+    private volatile SafeWaitHandle? _taker;   // The process that copies.
 
     /// <summary>The pane of this program whose files are being dragged right now. Only for our own windows: they use the queue.</summary>
     public static PaneModel? From { get; private set; }
@@ -151,10 +153,21 @@ internal sealed unsafe class VirtualFiles(OfferedFiles files) : StandardOleMarsh
 
     void IDataObjectAsyncCapability.SetAsyncMode(int yes) { }
     void IDataObjectAsyncCapability.GetAsyncMode(out int yes) => yes = -1;
-    void IDataObjectAsyncCapability.StartOperation(nint context) => _running = true;
+    void IDataObjectAsyncCapability.StartOperation(nint context) { _taker = Caller(); _running = true; files.Taker = IsCopying; }
     void IDataObjectAsyncCapability.InOperation(out int yes) => yes = _running ? -1 : 0;
     /// <summary>Also after Cancel in the window of Explorer.</summary>
     void IDataObjectAsyncCapability.EndOperation(int result, nint context, uint effects) { _running = false; files.Rest(); }
+
+    /// <summary>A program that crashed says no end, but its process is gone. One that waits for its user is still there.</summary>
+    private bool? IsCopying() => !_running ? null : _taker is { } taker ? WaitForSingleObject(taker, 0) switch { 0 => false, 258 => true, _ => null } : null;
+
+    /// <summary>The process whose call this thread is serving. Null when the call comes from this process, or Windows does not let us look.</summary>
+    private static SafeWaitHandle? Caller()
+    {
+        if (I_RpcBindingInqLocalClientPID(0, out int id) != 0 || id == Environment.ProcessId) return null;
+        var process = OpenProcess(0x100000, false, id);   // SYNCHRONIZE. The caller waits for us, so the number is still its own. Held open, it cannot pass to another.
+        return process.IsInvalid ? null : process;
+    }
 
     /// <summary>Decides when the drag ends: with Esc, or when the left button is released.</summary>
     internal sealed class Source(VirtualFiles data) : IDropSource
@@ -175,6 +188,9 @@ internal sealed unsafe class VirtualFiles(OfferedFiles files) : StandardOleMarsh
     [DllImport("ole32.dll")] private static extern int CoMarshalInterThreadInterfaceInStream(in Guid id, nint unknown, out nint stream);
     [DllImport("ole32.dll")] private static extern int CoGetInterfaceAndReleaseStream(nint stream, in Guid id, out nint pointer);
     [DllImport("shell32.dll")] private static extern int SHCreateStdEnumFmtEtc(int count, FORMATETC[] formats, out IEnumFORMATETC list);
+    [DllImport("rpcrt4.dll")] private static extern int I_RpcBindingInqLocalClientPID(nint binding, out int process);
+    [DllImport("kernel32.dll")] private static extern SafeWaitHandle OpenProcess(uint access, bool inherit, int process);
+    [DllImport("kernel32.dll")] private static extern int WaitForSingleObject(SafeWaitHandle handle, int milliseconds);
     [DllImport("kernel32.dll")] private static extern nint GlobalAlloc(uint flags, nuint size);
     [DllImport("kernel32.dll")] private static extern nint GlobalLock(nint handle);
     [DllImport("kernel32.dll")] private static extern int GlobalUnlock(nint handle);

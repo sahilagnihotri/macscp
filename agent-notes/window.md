@@ -21,3 +21,9 @@
 - Microsoft's page on FILEDESCRIPTORW: `cFileName[MAX_PATH]`, "null-terminated". So 259 characters are all there is. A longer path cannot be dragged, and the queue (other pane) is the way for it.
 - The pane now counts such paths in one sentence and names the other pane, in place of one message for each name.
 - When the list of files cannot be had, the other program shows nothing. Now a message says so, once for each drag, not after a login the user cancelled and not after a disconnect.
+
+## W-drag-leave
+- There is a safe signal. `StartOperation` arrives as a call of the process that copies, and Windows tells its process id (`I_RpcBindingInqLocalClientPID`, documented). MacSCP keeps that process open and asks Windows whether it still runs. Measured with the shell of Windows in a second process: after a forced end, the copy no longer counts at once. It was up to two minutes before.
+- The same signal covers a shell that waits for an answer (replace the file?): it counts as copying without any request, and its connection may close meanwhile.
+- With the real window: closing during such a copy asks, "no" keeps window and copy, "Quit" ends both.
+- Not tried: a crash of the user's own Explorer (it would take the taskbar away) and a real upgrade by the installer during a copy. The upgrade uses the same `MustAsk`.

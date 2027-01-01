@@ -283,6 +283,7 @@ The source has 124 C# files and 10 XAML files: 38 and 10 in the app, 36 in Core,
 | `LoginTests.cs` | `LoginTests` | `LoginModel` |
 | `ShellTests.cs` | `ShellTests` | Recycle Bin, remembered settings, number formats |
 | `DragOutRefusedTests.cs` | `DragOutRefusedTests` | The message when a drag brings nothing, because the folder cannot be read |
+| `DragOutTakerTests.cs` | `DragOutTakerTests` | Another program that crashes or waits during the copy, and closing the real window meanwhile |
 | `DragOutTests.cs` | `DragOutTests`, `DragOutLoginTests` | Dragging from the server: the COM calls of Explorer, the shell of Windows as the target, and the window |
 | `WindowTests.cs` | `WindowTests` | The real window without a server: keys, focus, screen reader, themes |
 | `CommandTests.cs` | `CommandTests` | New file, move on the same side, select by name, properties of a folder, bookmarks |
@@ -502,7 +503,7 @@ Explorer names no folder when something is dropped on it, so the queue cannot do
 * Paths over 259 characters are left out too. `FILEDESCRIPTORW.cFileName` is an array of `MAX_PATH` characters with a zero at the end. The pane says how many there are and that the other pane takes them, because the queue has no such limit.
 * An error goes to Explorer as a code, so it shows the error and keeps no half file. When the tree itself cannot be read, Explorer stays silent. Then a message says why (`OfferedFiles.NothingCopied`), once for each drag.
 * When Explorer ends or the user presses its Cancel, `OfferedFiles.Rest` stops the reading and closes the session. A session nobody uses for two minutes closes too.
-* Leaving during such a copy asks first (`MainModel.IsCopyingOut`). It counts from the first request of the other program until the program says it has ended, or until two minutes without a request, because a program that crashed says nothing. After "yes", and on every disconnect, `OfferedFiles.EndAsync` closes the session for good: a later read gets an error and does not log in again.
+* Leaving during such a copy asks first (`MainModel.IsCopyingOut`). It counts until the other program says it has ended, also while that one waits for an answer of its user and asks for nothing. A program that crashed says nothing, so `VirtualFiles` takes the process id of the caller in `StartOperation` and keeps the process open: when it is gone, nobody copies. When Windows does not give the process, the copy counts from the first request until two minutes without one. After "yes", and on every disconnect, `OfferedFiles.EndAsync` closes the session for good: a later read gets an error and does not log in again.
 * The other pane of the same window recognises the drag by `VirtualFiles.From` and uses the queue, as for every drag between the panes.
 * `PaneView.OnDrop` takes the folder from the position of the drop itself. The frame around a row (`MarkDrop`) follows the moves and is only for the eye.
 * The format `ZoneIdentifier` has Windows mark the copies as files from the internet.
