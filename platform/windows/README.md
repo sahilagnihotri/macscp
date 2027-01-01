@@ -26,6 +26,7 @@ server gets a tab of its own. The layout and the keys follow WinSCP Commander. W
   An answer for the rest that was given about a file does not count for links. The first link asks again, and that answer counts for the other links.
 - Create, rename and delete, and change the rights of files on the server.
 - Mark every download as coming from the internet, as a browser does, so that Windows checks a program before it runs.
+  Files dragged to Explorer are marked too. Another program that takes dragged files decides that itself.
 - Drag files between the panes, and to and from Explorer on either side. Explorer fetches files of the server itself and shows its own window with progress and Cancel.
 - Move files to another folder on the same side, make empty files, select by name, count the size of folders, and change the rights of everything in a folder.
 - Bookmarks for folders, kept for each server.

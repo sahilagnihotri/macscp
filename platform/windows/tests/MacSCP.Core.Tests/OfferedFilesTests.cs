@@ -79,6 +79,20 @@ public sealed class OfferedFilesTests(TestServer server) : IClassFixture<TestSer
     }
 
     [Fact]
+    public async Task A_program_that_has_taken_the_files_copies_before_its_first_request()
+    {
+        var offer = await OfferAsync(New("taken"), idle: TimeSpan.FromSeconds(1));
+        Assert.False(offer.IsInUse);
+        offer.Taken();
+        Assert.True(offer.IsInUse);
+        await UntilAsync(() => !offer.IsInUse, "the idle limit");   // It never asked.
+        Assert.Equal(0, _connections);
+        await offer.EndAsync();
+        offer.Taken();
+        Assert.False(offer.IsInUse);
+    }
+
+    [Fact]
     public async Task The_program_that_took_the_files_knows_best_whether_it_still_copies()
     {
         var folder = New("taker");

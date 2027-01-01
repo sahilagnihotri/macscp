@@ -96,15 +96,25 @@ internal sealed unsafe class VirtualFiles(OfferedFiles files) : StandardOleMarsh
                 if (index < 0 || index >= all.Count || all[index].Entry.IsDirectory) throw new COMException(null, IndexError);
                 medium = new() { tymed = TYMED.TYMED_ISTREAM, unionmember = Marshal.GetComInterfaceForObject<FileStreamOut, IStreamOut>(new(files.Open(all[index]))) };
             }
-            else medium = new() { tymed = TYMED.TYMED_HGLOBAL, unionmember = f.cfFormat == Preferred ? Memory(4, m => *(int*)m = Copy) : f.cfFormat == Zone ? Memory(4, m => *(int*)m = Internet) : Describe() };
+            else medium = new() { tymed = TYMED.TYMED_HGLOBAL, unionmember = f.cfFormat == Preferred ? Memory(4, m => *(int*)m = Copy) : f.cfFormat == Zone ? Zones() : Describe() };
         }
         catch (Exception e) when (e is MacScpException or OperationCanceledException) { throw new COMException(e.Message, FileStreamOut.Code(e)); }
     }
 
     // Before the drop only the names on screen, because a drag passes over many windows and the server is not asked for each.
+    private IReadOnlyList<OfferedItem> Items() => _dropped ? files.ListAsync().GetAwaiter().GetResult() : files.Top;
+
+    // One number for each item of the list, also for folders. Microsoft does not describe the format. Seen on Windows 11: the shell asks once
+    // and marks the file with the number at its own place, so a single number marks only the first item.
+    private nint Zones()
+    {
+        int count = Items().Count;
+        return Memory(4L * count, m => new Span<int>(m, count).Fill(Internet));
+    }
+
     private nint Describe()
     {
-        var items = _dropped ? files.ListAsync().GetAwaiter().GetResult() : files.Top;
+        var items = Items();
         return Memory(4 + (long)DescriptorSize * items.Count, m =>
         {
             *(int*)m = items.Count;
@@ -153,7 +163,7 @@ internal sealed unsafe class VirtualFiles(OfferedFiles files) : StandardOleMarsh
 
     void IDataObjectAsyncCapability.SetAsyncMode(int yes) { }
     void IDataObjectAsyncCapability.GetAsyncMode(out int yes) => yes = -1;
-    void IDataObjectAsyncCapability.StartOperation(nint context) { _taker = Caller(); _running = true; files.Taker = IsCopying; }
+    void IDataObjectAsyncCapability.StartOperation(nint context) { _taker = Caller(); _running = true; files.Taker = IsCopying; files.Taken(); }
     void IDataObjectAsyncCapability.InOperation(out int yes) => yes = _running ? -1 : 0;
     /// <summary>Also after Cancel in the window of Explorer.</summary>
     void IDataObjectAsyncCapability.EndOperation(int result, nint context, uint effects) { _running = false; files.Rest(); }

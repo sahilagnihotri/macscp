@@ -170,6 +170,9 @@ public sealed class OfferedFiles
         return new(this);
     }
 
+    /// <summary>A program begins to copy. It counts from now on, not only from its first request.</summary>
+    public void Taken() => Use().Dispose();
+
     internal void Reads(OfferedStream stream, bool yes) { lock (_lock) if (yes) _reading.Add(stream); else _reading.Remove(stream); }
 
     private void RestWhenIdle()
@@ -201,7 +204,7 @@ public sealed class OfferedFiles
     }
 
     /// <summary>
-    /// Somebody is copying. When <see cref="Taker"/> knows, its word counts. Otherwise from the first request until <see cref="Rest"/>, so a reader
+    /// Somebody is copying. When <see cref="Taker"/> knows, its word counts. Otherwise from <see cref="Taken"/> or the first request until <see cref="Rest"/>, so a reader
     /// that says nothing at its end counts until the idle limit, and one that waits longer for its user no more.
     /// </summary>
     public bool IsInUse

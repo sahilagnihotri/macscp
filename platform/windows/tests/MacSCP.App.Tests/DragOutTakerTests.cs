@@ -33,7 +33,7 @@ public sealed class DragOutTakerTests(TestServer server) : IClassFixture<TestSer
         try
         {
             OtherProgram.DropOn(w.Current.RemoteView.StartDrag);
-            await Ui.UntilAsync(() => m.IsCopyingOut || fast, "the other program to begin");
+            Assert.True(m.IsCopyingOut || fast);   // At once: the window can be closed before the first request.
             await test(w, m, () => { ended = true; other.Dispose(); }, m.Offered.Single(), to);
         }
         finally { if (!ended) other.Dispose(); }

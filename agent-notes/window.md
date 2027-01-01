@@ -27,3 +27,10 @@
 - The same signal covers a shell that waits for an answer (replace the file?): it counts as copying without any request, and its connection may close meanwhile.
 - With the real window: closing during such a copy asks, "no" keeps window and copy, "Quit" ends both.
 - Not tried: a crash of the user's own Explorer (it would take the taskbar away) and a real upgrade by the installer during a copy. The upgrade uses the same `MustAsk`.
+
+## W-motw-drag
+- Cause: ours. `ZoneIdentifier` is an array with one number for each item of the list, and we gave one number for all. Microsoft's page about the clipboard formats does not name the format, so this was measured on Windows 11 with a log of every call of the shell.
+- The shell asks for it once, with lindex -1, after the list. With one number the first item was marked and nothing else, in four orders of the same files. With one number for each item every file was marked in all four, also below folders.
+- Before and after each file the shell asks our object for `IObjectWithSite` and `IInternetSecurityManager`. Offered as a trial, the second one only got a site (`SetSecuritySite`) and was never asked for a zone. So it does not matter here. The order of files and folders does not matter either.
+- The gap after the drop: a copy counts from `StartOperation` on. With another process that was so since W-drag-leave. Now it is so too when Windows does not give the process.
+- Not tried: the real Explorer with a real mouse, and Windows 10.

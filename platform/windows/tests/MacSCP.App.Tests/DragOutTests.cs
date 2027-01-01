@@ -88,6 +88,13 @@ public sealed class DragOutTests(TestServer server) : IClassFixture<TestServer>
     private static unsafe (int Result, long Read, long Written) CopyTo(IStreamOut s, nint other, long count) { long read, written; int result = s.CopyTo(other, count, &read, &written); return (result, read, written); }
     private static unsafe int Write(IStreamOut s) { byte b = 1; uint n; return s.Write(&b, 1, &n); }
 
+    private static unsafe int[] Zones(IDataObject data)
+    {
+        var f = Format(VirtualFiles.Zone, TYMED.TYMED_HGLOBAL);
+        data.GetData(ref f, out var m);
+        try { return new Span<int>((void*)GlobalLock(m.unionmember), (int)GlobalSize(m.unionmember) / 4).ToArray(); } finally { ReleaseStgMedium(ref m); }
+    }
+
     private static int CodeOf(Action action) { try { action(); return 0; } catch (Exception e) { return e.HResult; } }
 
     /// <summary>Through a reference as Explorer has one, not the object itself.</summary>
@@ -103,7 +110,8 @@ public sealed class DragOutTests(TestServer server) : IClassFixture<TestServer>
         var folder = New("com"); var big = TestServer.Bytes(5_000_000);
         await server.Session.UploadAsync(server.LocalFile("com.bin", big), folder + "/big.bin");
         TestServer.Shell($"cd {folder} && mkdir -p sub/deep && echo hello > sub/deep/h.txt && touch sub/none && ln -s {folder} sub/link && truncate -s 5000000001 huge && touch -d '2020-02-03 04:05:06' huge && touch 'x:y'");
-        var files = new VirtualFiles(await OfferAsync(folder));
+        var offer = await OfferAsync(folder);
+        var files = new VirtualFiles(offer);
         var data = Outside(files);
         Assert.NotSame(files, data);
 
@@ -118,6 +126,7 @@ public sealed class DragOutTests(TestServer server) : IClassFixture<TestServer>
         Assert.Equal(VirtualFiles.MediumError, data.QueryGetData(ref wrong));
         Assert.Equal(["big.bin", "huge", "sub"], Describe(data).Select(d => d.Name));
         Assert.Equal(VirtualFiles.FormatError, CodeOf(() => Open(data, 0)));
+        Assert.Equal([3, 3, 3], Zones(data));
         Assert.Empty(_askedOn);
         var preferred = Format(VirtualFiles.Preferred, TYMED.TYMED_HGLOBAL);
         data.GetData(ref preferred, out var copy);
@@ -129,7 +138,10 @@ public sealed class DragOutTests(TestServer server) : IClassFixture<TestServer>
         background.GetAsyncMode(out int yes); Assert.NotEqual(0, yes);
         background.StartOperation(0);
         background.InOperation(out yes); Assert.NotEqual(0, yes);
+        Assert.True(offer.IsInUse);   // Before the first request: closing the window now has to ask.
+        Assert.Empty(_askedOn);
         var all = Describe(data);
+        Assert.Equal(all.Select(_ => 3), Zones(data));
         Assert.Equal(["big.bin", "huge", "sub", @"sub\deep", @"sub\none", @"sub\deep\h.txt"], all.Select(d => d.Name));
         Assert.Equal([5_000_000, 5_000_000_001, null, null, 0, 6], all.Select(d => d.Size));
         Assert.Equal(new DateTime(2020, 2, 3, 4, 5, 6, DateTimeKind.Utc), all[1].Written);
@@ -263,7 +275,7 @@ public sealed class DragOutTests(TestServer server) : IClassFixture<TestServer>
         Assert.Equal("hello\n", File.ReadAllText(Path.Combine(to, @"sub\deep\h.txt")));
         Assert.Equal(new DateTime(2020, 2, 3, 4, 5, 6, DateTimeKind.Utc), File.GetLastWriteTimeUtc(Path.Combine(to, @"sub\deep\h.txt")));
         Assert.False(File.Exists(Path.Combine(server.Local, "out")));
-        Assert.Contains("ZoneId=3", File.ReadAllText(Path.Combine(to, "big.bin:Zone.Identifier")));
+        foreach (var file in Directory.EnumerateFiles(to, "*", SearchOption.AllDirectories)) Assert.Contains("ZoneId=3", File.ReadAllText(file + ":Zone.Identifier"));
         Assert.False(offer.IsConnected);
         Assert.DoesNotContain(Environment.CurrentManagedThreadId, _askedOn);
     });
@@ -448,6 +460,7 @@ public sealed class DragOutTests(TestServer server) : IClassFixture<TestServer>
     [DllImport("ole32.dll")] private static extern void ReleaseStgMedium(ref STGMEDIUM medium);
     [DllImport("ole32.dll")] private static extern int CreateStreamOnHGlobal(nint memory, bool free, out nint stream);
     [DllImport("kernel32.dll")] private static extern nint GlobalLock(nint handle);
+    [DllImport("kernel32.dll")] private static extern nint GlobalSize(nint handle);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern int SHCreateItemFromParsingName(string path, nint context, in Guid id, out IShellItem item);
 
     [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

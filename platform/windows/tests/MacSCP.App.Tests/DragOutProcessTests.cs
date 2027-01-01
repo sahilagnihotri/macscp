@@ -46,7 +46,8 @@ public sealed class DragOutProcessTests(TestServer server) : IClassFixture<TestS
         Assert.Equal("hello\n", File.ReadAllText(Path.Combine(to, @"sub\deep\h.txt")));
         var big = File.ReadAllBytes(Path.Combine(to, "big.bin"));
         Assert.True(big.Length == 9_000_000 && !big.AsSpan().ContainsAnyExcept((byte)'x'), "big.bin is not the same");
-        // Nothing about the mark of the web: the shell gives it only to the first item of the list, and here that is a folder.
+        // W-motw-drag: every file, although the list begins with a folder.
+        Assert.All(Directory.EnumerateFiles(to, "*", SearchOption.AllDirectories), f => Assert.Contains("ZoneId=3", File.Exists(f + ":Zone.Identifier") ? File.ReadAllText(f + ":Zone.Identifier") : "no mark: " + f));
     });
 
     [Fact]
