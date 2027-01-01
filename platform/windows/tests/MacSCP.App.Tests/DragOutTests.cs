@@ -232,6 +232,13 @@ public sealed class DragOutTests(TestServer server) : IClassFixture<TestServer>
         }
     });
 
+    /// <summary>Waits for the tests beside this one that do open such windows.</summary>
+    internal static async Task NoShellWindowsAsync()
+    {
+        await OneShell.WaitAsync();
+        try { Assert.Empty(Windows()); } finally { OneShell.Release(); }
+    }
+
     /// <summary>What Explorer calls when something is dropped on this folder.</summary>
     private static IDropTarget Target(string folder)
     {
@@ -365,7 +372,7 @@ public sealed class DragOutTests(TestServer server) : IClassFixture<TestServer>
             // Onto a folder in the list beside it: that is a job for the queue, as before.
             from.SelectAll();
             Under((ListViewItem)to.ItemContainerGenerator.ContainerFromItem(m.Local.Rows.Single(r => r.Name == "into")));
-            Release(w.Current.RemoteView.StartDrag);
+            OtherProgram.DropOn(w.Current.RemoteView.StartDrag);
             await Ui.UntilAsync(() => m.Transfers.Rows.Count >= 4 && m.Transfers.Rows.All(r => r.Job.State is TransferState.Done or TransferState.Skipped or TransferState.Failed), "the queue");
             Assert.Equal("2\n", File.ReadAllText(Path.Combine(here, @"into\sub\b.txt")));
             Assert.Null(VirtualFiles.From);
@@ -373,7 +380,7 @@ public sealed class DragOutTests(TestServer server) : IClassFixture<TestServer>
             // Onto itself: nothing.
             int jobs = m.Transfers.Rows.Count;
             Under(from);
-            Release(w.Current.RemoteView.StartDrag);
+            OtherProgram.DropOn(w.Current.RemoteView.StartDrag);
             await Task.Delay(300);
             Assert.Equal(jobs, m.Transfers.Rows.Count);
 
@@ -400,28 +407,6 @@ public sealed class DragOutTests(TestServer server) : IClassFixture<TestServer>
         });
     }
 
-    /// <summary>No mouse moves on the desktop of the tests, so the button is down for this thread only, and the window that follows the drag is told of moves and of the release. A drag that hangs gets Esc.</summary>
-    private static void Release(Action drag)
-    {
-        uint thread = (uint)GetCurrentThreadId();
-        using var over = new ManualResetEventSlim();
-        var mouse = Task.Run(() =>
-        {
-            for (int i = 0; !over.Wait(20); i++)
-            {
-                var info = new ThreadInput { Size = Marshal.SizeOf<ThreadInput>() };
-                if (!GetGUIThreadInfo(thread, ref info) || info.Capture == 0) continue;
-                if (i < 10) PostMessageW(info.Capture, 0x200, 1, i);   // WM_MOUSEMOVE with the button down.
-                else PostMessageW(info.Capture, i < 3000 ? 0x202 : 0x100, i < 3000 ? 0 : 27, 0);   // WM_LBUTTONUP, WM_KEYDOWN
-            }
-        });
-        var keys = new byte[256]; keys[1] = 0x80; SetKeyboardState(keys);
-        try { drag(); } finally { SetKeyboardState(new byte[256]); over.Set(); mouse.Wait(); }
-    }
-
-    [DllImport("user32.dll")] private static extern bool SetKeyboardState(byte[] keys);
-    private struct ThreadInput { public int Size, Flags; public nint Active, Focus, Capture, Menu, Move, Caret; public Box At; }
-    [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint thread, ref ThreadInput info);
     private record struct Spot(int X, int Y);
     private record struct Box(int X, int Y, int Right, int Bottom);
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out Spot at);
@@ -441,6 +426,22 @@ public sealed class DragOutTests(TestServer server) : IClassFixture<TestServer>
             if (process != Environment.ProcessId || thread == GetCurrentThreadId() || !IsWindowVisible(w) || new string(name, 0, GetClassNameW(w, name, 256)) != "#32770") return true;
             found.Add(new string(name, 0, GetWindowTextW(w, name, 256)));
             with?.Invoke(w);
+            return true;
+        }, 0);
+        return found;
+    }
+
+    /// <summary>The same windows of the shell in <see cref="OtherProgram"/>.</summary>
+    internal static List<string> OtherWindows()
+    {
+        var found = new List<string>();
+        EnumDesktopWindows(0, (w, _) =>
+        {
+            GetWindowThreadProcessId(w, out int process);
+            var name = new char[256];
+            if (process == Environment.ProcessId || !IsWindowVisible(w)) return true;
+            var kind = new string(name, 0, GetClassNameW(w, name, 256));
+            if (kind is "#32770" or "OperationStatusWindow") found.Add(new string(name, 0, GetWindowTextW(w, name, 256)));
             return true;
         }, 0);
         return found;

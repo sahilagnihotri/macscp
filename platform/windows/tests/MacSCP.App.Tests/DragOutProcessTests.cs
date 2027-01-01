@@ -31,7 +31,7 @@ public sealed class DragOutProcessTests(TestServer server) : IClassFixture<TestS
             await Ui.UntilAsync(() => !m.IsCopyingOut, "the other program to finish", 900);
             Assert.Null(m.Remote.Error);
             Assert.Empty(m.Transfers.Rows);
-            Assert.Empty(DragOutTests.Windows());   // Its progress is not shown by us.
+            await DragOutTests.NoShellWindowsAsync();   // Its progress is not shown by us.
             await Task.Run(() => check(to));
         }
         finally { await Task.Run(() => Directory.Delete(to, true)); TestServer.Shell($"rm -r {there}"); }   // Gigabytes: not only at the end of the class.
@@ -116,7 +116,8 @@ internal sealed class OtherProgram : IDisposable
 
     public void Dispose() { if (!_process.HasExited) _process.Kill(); _process.WaitForExit(); _process.Dispose(); }
 
-    /// <summary>Begins a drag and lets go of the button. The mouse of the user is not touched: only the window of the drag gets messages.</summary>
+    /// <summary>Begins a drag and lets go of the button. The mouse of the user is not touched: the button is down for this thread only, and only the window of the drag gets messages.
+    /// Windows allows one drag at a time on the whole PC, so test programs that run side by side wait for each other.</summary>
     public static void DropOn(Action drag)
     {
         uint thread = (uint)GetCurrentThreadId();
@@ -131,8 +132,15 @@ internal sealed class OtherProgram : IDisposable
                 else PostMessageW(info.Capture, i < 3000 ? 0x202 : 0x100, i < 3000 ? 0 : 27, 0);   // WM_LBUTTONUP, and Esc when that did not help.
             }
         });
-        var keys = new byte[256]; keys[1] = 0x80; SetKeyboardState(keys);
-        try { drag(); } finally { SetKeyboardState(new byte[256]); over.Set(); mouse.Wait(); }
+        using var turn = new Mutex(false, @"Local\macscp-tests-drag");
+        var keys = new byte[256]; keys[1] = 0x80;
+        try
+        {
+            try { turn.WaitOne(); } catch (AbandonedMutexException) { }   // Its owner was stopped. The turn is ours.
+            SetKeyboardState(keys);
+            drag();
+        }
+        finally { SetKeyboardState(new byte[256]); turn.ReleaseMutex(); over.Set(); mouse.Wait(); }
     }
 
     /// <summary>In the other program: never comes back.</summary>

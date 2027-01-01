@@ -58,8 +58,8 @@ public sealed class DragOutTakerTests(TestServer server) : IClassFixture<TestSer
     [Fact]
     public Task A_program_that_waits_for_its_user_still_copies() => WithCopyAsync("waits", async (_, m, _, offer, to) =>
     {
-        await Ui.UntilAsync(() => offer.Taker?.Invoke() is true, "the other program to copy");
-        await Task.Delay(1000);   // By now the shell asks whether to replace the file, and wants nothing from us.
+        await Ui.UntilAsync(() => offer.Taker?.Invoke() is true && DragOutTests.OtherWindows().Count > 0, "the shell to ask whether to replace the file");   // From now on it wants nothing from us.
+        Assert.True(offer.IsConnected);
         offer.Rest();             // As after two minutes without a request.
         await Task.Delay(300);
         Assert.False(offer.IsConnected);
