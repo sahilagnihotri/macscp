@@ -8,7 +8,7 @@ the PC or the test server is at fault and the run proves nothing. Which test not
 A failure only counts when it happens twice: with several builds at once, a test can also fail because the PC is slow. The real sources are never touched. Exit code 1 when a defect goes unnoticed.
 Never add a defect that can reach anything outside the folders of its test: the broken code really runs.
 """
-import json, msvcrt, os, queue, re, subprocess, sys, threading
+import json, msvcrt, os, queue, re, shutil, subprocess, sys, threading
 from concurrent.futures import ThreadPoolExecutor
 here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 repo, work = os.path.dirname(os.path.dirname(here)), os.path.join(here, 'artifacts', 'falsify')
@@ -540,8 +540,15 @@ def prepare(n):
         for folder, names, files in os.walk(os.path.join(repo, part)):
             names[:] = [x for x in names if x not in ('bin', 'obj', 'artifacts')]
             to = os.path.join(slot, os.path.relpath(folder, repo)); os.makedirs(to, exist_ok=True)
+            for x in os.listdir(to):   # A test that is gone from the sources would still run.
+                if x not in names + files + ['bin', 'obj', 'artifacts']: discard(os.path.join(to, x))
             for x in files: copy(os.path.join(folder, x), os.path.join(to, x))
     slots.put(slot)
+def discard(path):
+    """Only below the copies, and links are not followed."""
+    if not os.path.realpath(path).startswith(os.path.realpath(work) + os.sep): raise RuntimeError(path + ' is not in the copies')
+    if os.path.isdir(path): shutil.rmtree(path)
+    else: os.remove(path)
 def copy(a, b):
     data = open(a, 'rb').read()
     if not os.path.exists(b) or open(b, 'rb').read() != data: open(b, 'wb').write(data)

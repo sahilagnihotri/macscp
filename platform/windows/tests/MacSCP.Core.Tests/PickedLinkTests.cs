@@ -138,7 +138,8 @@ public sealed class PickedLinkTests(TestServer server) : QueueTestBase(server), 
         await Settle(q);
         Assert.True(swapped);
         Assert.Contains("was replaced", Assert.Single(q.Snapshot(), j => j.State == TransferState.Failed).Reason);
-        Assert.Empty(Directory.GetFiles(server.Local, "secret", SearchOption.AllDirectories));
+        // Only here: other tests put links that lead round in a circle beside it.
+        Assert.Empty(Directory.Exists(L("t-folder")) ? Directory.GetFiles(L("t-folder"), "secret", SearchOption.AllDirectories) : []);
     }
 
     [Fact]
