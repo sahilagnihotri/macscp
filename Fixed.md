@@ -2,7 +2,7 @@
 
 ## 2027-01-01 Windows version, third round: smaller items
 Plan: documentation/plans/2027-01-01-windows-small-items.md.
-- W-link-target-all (dbc836e): an answer for the rest about a file does not count for links. The first link asks again. A link with the size and time of an agreed file is no longer replaced without a question.
+- W-link-target-all (dbc836e): an answer for the rest about a file does not count for links. The first link asks again. A link with the size and time of an agreed file is no longer replaced without a question. "Replace" also works for a link to a folder on this PC: only the link goes, what it leads to stays (9556a06).
 - W-picked-links (a0ac539, be32469): a picked link is copied as the file or folder it leads to. It is followed once, and a folder that is swapped afterwards is not read (found by a security review). Moving a link is refused, and links inside a folder stay out. A folder copied onto a link asks first and never writes through it.
 - W-delete-near-root (1038a7b): folders at the top of a server can be deleted when that root is clearly the user's own, and at the top of a built-in disk that Windows does not start from. The question names each one in full, eight at most.
 - W-bad-utf8 (6f1a943): a request for a name that is not UTF-8 could reach another file with a similar name, also a delete. Such names are refused now, before anything is done.
