@@ -27,3 +27,12 @@
 - A connection that was lent to the other kind while it was free stays with it, and the new login takes its place.
 - The limit of three logins in all (`MaxLogins`) is only a backstop: no test reaches it, because the rule of one login for each kind stops before it.
 - Tested by the opener alone in both orders, and by the window model with a slow line, a running upload and a dragged file.
+
+## W-otp-info
+- A text without a question is now shown in the "Connecting" box while the server waits, and the login gets two minutes instead of ten seconds. The address of a page can be selected and copied. It is no link, because the server wrote it.
+- OpenSSH sends such a text only as a banner, so the container has a user with a banner and a wait of 8 seconds (`web`). A conversation with no question at all was tried once with a small server made with asyncssh: both texts arrived, the login worked after 8 seconds, and without somebody who sees the text it ended after the normal limit.
+- With a banner in Latin-1 the library ends the login as soon as somebody listens to banners (`InvalidDataException`, seen with the user `badtext`). So the app then logs in once more without listening.
+- When the login took longer than 3 seconds after the address, the later sessions share its connection, or each would need the page again.
+- Left: when the queue has to log in again by itself after its connection broke, nothing is shown and the normal time limit counts. A key that the server refused still ends the login before such a page, as before. Not tried with a real service.
+- Found beside it: Tmds.Ssh 0.91.0 cannot connect to a server that sends an ignore message (`SSH_MSG_IGNORE`) before it accepts the login service. asyncssh 2.14.2 sends one before each packet, so the message is "Cannot set up a secure connection: The packet contains an unexpected value". RFC 4253 section 11 allows such messages at any time. Not in the plan, nothing was changed for it.
+- The image of the test container is now `macscp-test-otp:6`. `scripts/test.ps1` replaces an older one by itself.

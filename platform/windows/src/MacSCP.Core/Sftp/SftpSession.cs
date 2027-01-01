@@ -44,6 +44,13 @@ public sealed partial class SftpSession(ConnectionSettings settings) : IAsyncDis
     public async Task ConnectAsync(CancellationToken ct = default)
     {
         if (_client is not null) throw new MacScpException(ErrorKind.AlreadyConnected, "Already connected");
+        // The library ends the login when a text of the server is not valid UTF-8. That text is not worth a login, so it is tried once more without listening.
+        if (!await LogInAsync(Settings.ServerSays is not null, ct).ConfigureAwait(false)) await LogInAsync(false, ct).ConfigureAwait(false);
+    }
+
+    /// <returns>False when a text of the server could not be read, which happens only while listening.</returns>
+    private async Task<bool> LogInAsync(bool listen, CancellationToken ct)
+    {
         _hostKeyError = null;
         var known = KnownHostsFiles();
         // Not the limit of the library, which goes on where it stopped: after an answer the server may need longer than before it.
@@ -65,7 +72,7 @@ public sealed partial class SftpSession(ConnectionSettings settings) : IAsyncDis
             UpdateKnownHostsFileAfterAuthentication = false,
             HostAuthentication = (context, t) => CheckHostKeyAsync(context, limit, t),
             SetNonInteractiveWhenConsoleIsRedirected = false,
-            BannerHandler = null,
+            BannerHandler = listen ? c => talk.Hear(c.Message, mayWait: false) : null,
         }, talk);
         limit.CancelAfter(Settings.ConnectTimeout);
         try
@@ -73,6 +80,7 @@ public sealed partial class SftpSession(ConnectionSettings settings) : IAsyncDis
             await ssh.ConnectAsync(limit.Token).ConfigureAwait(false);
             _client = await ssh.OpenSftpClientAsync(limit.Token).ConfigureAwait(false);
             _link = new(ssh);
+            return true;
         }
         catch (Exception e)
         {
@@ -81,9 +89,16 @@ public sealed partial class SftpSession(ConnectionSettings settings) : IAsyncDis
             ct.ThrowIfCancellationRequested();
             if (talk.Cancelled) throw new MacScpException(ErrorKind.LoginCancelled, $"The login on {Where} was cancelled.");
             if (limit.IsCancellationRequested) throw new MacScpException(ErrorKind.ConnectionFailed, $"{Where} did not answer in time.", e);
+            if (listen && !talk.Asked && IsUnreadableText(e)) return false;
             throw MapConnect(e, talk);
         }
-        finally { (AskedUser, AskedPassword) = (talk.Asked, talk.AskedPassword); }
+        finally { (AskedUser, AskedPassword) = (talk.Asked || talk.NeededPage, talk.AskedPassword); }
+    }
+
+    private static bool IsUnreadableText(Exception? e)
+    {
+        for (; e is not null; e = e.InnerException) if (e is InvalidDataException) return true;   // Measured with a banner in Latin-1.
+        return false;
     }
 
     /// <summary>A session of its own over a connection that is logged in. Takes over the share of the caller, also when it fails.</summary>

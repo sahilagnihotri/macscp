@@ -1,5 +1,8 @@
 # What each user is asked, in this order. Tests add users of their own whose names begin with "once", because a code counts one time.
 auth requisite pam_ask.so for=code,once*,phone,rude,keypass,google* ask=Password:_ want=testpass
+# These two get a text before the login: the address of a page, where the server then waits as if somebody logged in there, and a text that is not UTF-8.
+auth requisite pam_ask.so for=web ask=Password:_ want=testpass wait=8
+auth requisite pam_ask.so for=badtext ask=Password:_ want=testpass
 # This one says only after the code that the password was wrong.
 auth required pam_ask.so for=late ask=Password:_ want=testpass
 auth required pam_ask.so for=late ask=Verification_code:_ want=424242

@@ -85,7 +85,7 @@ public sealed partial class MainModel : Observable
                 SessionOpener? opener = null;
                 try
                 {
-                    var settings = site.ToConnection(secret, _prompter) with { ConnectTimeout = ConnectTimeout, LoginPrompter = _dialogs, KnownHostsPath = Profile.KnownHosts, SystemKnownHostsPath = Profile.SystemKnownHosts };
+                    var settings = site.ToConnection(secret, _prompter) with { ConnectTimeout = ConnectTimeout, LoginPrompter = _dialogs, ServerSays = Listen(), KnownHostsPath = Profile.KnownHosts, SystemKnownHostsPath = Profile.SystemKnownHosts };
                     opener = new(settings);
                     session = await opener.OpenAsync(mine.Token);
                     await CloseAsync();

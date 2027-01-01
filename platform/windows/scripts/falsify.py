@@ -499,6 +499,19 @@ M=[
 ('login: a lent connection is not replaced','Sftp/SessionOpener.cs','g.Session.Shared == own && g.Use != use','g.Session.Shared == null && g.Use != use','*OneTimeCodeTests'),
 ('login: a second worker takes the connection of the drag','Sftp/SessionOpener.cs','!_madeFor.ContainsKey(l) || !has)','!_madeFor.ContainsKey(l) || true)','*OneTimeCodeTests'),
 ('login: dragged files wait for the queue','App/Models/MainModel.DragOut.cs','opener.OpenForDragAsync','opener.OpenAsync','*LoginQuestionTests'),
+# What a server says without a question.
+('says: nobody is told','Sftp/LoginConversation.cs','            Hear($"{title}','            if (title == "?") Hear($"{title}','*OneTimeCodeTests'),
+('says: no time for the page','Sftp/LoginConversation.cs','if (page || mayWait) waiting(false);','if (mayWait) waiting(false);','*OneTimeCodeTests'),
+('says: waits although nobody sees it','Sftp/LoginConversation.cs','settings.ServerSays?.Invoke(text) != true)','settings.ServerSays?.Invoke(text) is null)','*OneTimeCodeTests'),
+('says: holds the login for ever','Sftp/LoginConversation.cs','++_texts > MaxTexts','++_texts > 999','*OneTimeCodeTests'),
+('says: hidden characters shown','Sftp/LoginConversation.cs','text = LoginQuestion.Clean(text, 1000, 12);','text = text.Trim();','*OneTimeCodeTests'),
+('says: each session needs the page again',S,'talk.Asked || talk.NeededPage','talk.Asked','*OneTimeCodeTests'),
+('says: not shown while connecting','App/Models/MainModel.cs','ServerSays = Listen(), ','','*LoginQuestionTests'),
+('says: text stays after the login','App/Models/MainModel.Connecting.cs','        ServerText = null;\n','','*LoginQuestionTests'),
+('says: window does not show it','App/Views/PaneView.xaml.cs','ServerSays.Visibility = said.Length > 0 ?','ServerSays.Visibility = said.Length < 0 ?','*LoginQuestionTests'),
+('says: Esc does nothing in the text','App/Views/PaneView.xaml.cs','if (e.Key == Key.Escape) { e.Handled','if (e.Key == Key.F24) { e.Handled','*LoginQuestionTests'),
+('says: unreadable text ends the login',S,'if (listen && !talk.Asked && IsUnreadableText(e)) return false;','','*OneTimeCodeTests'),
+('says: text before the login not heard',S,'listen ? c => talk.Hear(c.Message, mayWait: false) : null','null','*OneTimeCodeTests'),
 ]
 os.environ['MACSCP_PATIENCE'] = '40'   # Below the time limit of the test program, so that a wait in vain names its test.
 slots = queue.Queue(); writing = threading.Lock()

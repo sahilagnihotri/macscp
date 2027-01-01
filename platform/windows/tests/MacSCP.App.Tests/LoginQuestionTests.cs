@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using MacSCP.App.Models;
 using MacSCP.App.Views;
 using MacSCP.Core.Sftp;
@@ -130,6 +131,33 @@ public sealed class LoginQuestionTests(TestServer server) : MainTestBase(server)
         }
         finally { OtpServer.Remove(name); }
     }
+
+    /// <summary>The server sends the address of a page and waits 8 seconds, as if somebody logged in there.</summary>
+    [Fact]
+    public Task The_window_shows_what_a_server_says_while_it_waits() => WindowTests.WithAsync(L("window-says"), async (w, _, _) =>
+    {
+        var m = w.Current.Model;
+        var view = w.Current.RemoteView;
+        var (frame, text) = ((StackPanel)view.FindName("ServerSays"), (TextBox)view.FindName("ServerText"));
+        var first = w.Dispatcher.InvokeAsync(() => m.ConnectAsync(Site("web"), TestServer.Password, false)).Task.Unwrap();
+        Window? ask = null;
+        await Ui.UntilAsync(() => (ask = Application.Current.Windows.OfType<Window>().FirstOrDefault(x => x is not MainWindow && x.IsLoaded)) is not null, "the question about the key");
+        Assert.False(frame.IsVisible);
+        WindowTests.All<Button>(ask!).Single(b => AutomationProperties.GetAutomationId(b) == "AnswerTrustonce").RaiseEvent(new(ButtonBase.ClickEvent));
+        await Ui.UntilAsync(() => text.IsVisible, "the text");
+        Assert.Equal(("To log in, open https://login.example.test/a1b2c3", true), (text.Text, text.IsReadOnly));
+        Assert.True(await first);
+        Assert.Null(m.ServerText);
+        Assert.False(frame.IsVisible);
+
+        var second = m.ConnectAsync(Site("web"), TestServer.Password, false);
+        await Ui.UntilAsync(() => text.IsVisible, "the text again");
+        text.Focus();
+        text.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(text)!, 0, Key.Escape) { RoutedEvent = Keyboard.KeyDownEvent });   // Esc cancels from inside the text too.
+        Assert.False(await second);
+        Assert.True(m.ServerText is null && !frame.IsVisible);
+        Assert.Single(Application.Current.Windows.OfType<Window>());
+    });
 
     // "late" says only after the code that the password was wrong, and then asks for both again.
     [Theory]

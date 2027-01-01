@@ -330,6 +330,66 @@ public sealed class OneTimeCodeTests : IDisposable
         finally { OtpServer.Remove(name); }
     }
 
+    /// <summary>The server sends the address of a page with the login, and then waits 8 seconds, as if somebody logged in there.</summary>
+    [Fact]
+    public async Task The_address_of_a_page_is_shown_and_gives_time_to_log_in_there()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        List<string> said = [];
+        var settings = OtpServer.Settings("web", null) with { ConnectTimeout = TimeSpan.FromSeconds(5), ServerSays = t => { said.Add(t); return true; } };
+        await using var opener = new SessionOpener(settings);
+        await using var a = await opener.OpenAsync(ct);
+        Assert.Equal(["To log in, open https://login.example.test/a1b2c3"], said);
+        // The next session would need the page again, so it uses the same connection.
+        Assert.True(opener.AsksUser);
+        await using var b = await opener.OpenAsync(ct);
+        Assert.Same(a.Shared, b.Shared);
+        Assert.Single(said);
+
+        // Nobody sees it, so the login does not wait for somebody.
+        await using var unseen = new SftpSession(settings with { ServerSays = _ => false });
+        Assert.Contains("in time", (await Expect.Error(ErrorKind.ConnectionFailed, () => unseen.ConnectAsync(ct))).Message);
+    }
+
+    [Fact]
+    public async Task A_text_of_the_server_that_is_not_utf8_does_not_stop_the_login()
+    {
+        List<string> said = [];
+        await using var s = new SftpSession(OtpServer.Settings("badtext", null) with { ServerSays = t => { said.Add(t); return true; } });
+        await s.ConnectAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("/home/badtext", await s.RealPathAsync("."));
+        Assert.Empty(said);
+        Assert.False(s.AskedUser);
+    }
+
+    [Fact]
+    public async Task What_is_said_without_a_question_is_passed_on_at_once()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        List<string> said = [];
+        int more = 0;
+        bool seen = true;
+        var user = new Answers("7");
+        var talk = new LoginConversation(OtpServer.Settings("x", user) with { ServerSays = t => { said.Add(t); return seen; } }, "secret", false, waiting => { if (!waiting) more++; });
+        Assert.Equal([], await talk.AnswerAsync("Login", "Confirm on your\u202E phone\nnow", [], 1, ct));
+        Assert.Equal((1, false), (more, talk.Asked));
+        Assert.Equal(["Login\nConfirm on your phone\nnow"], said);
+        talk.Hear("Authorised users only", mayWait: false);   // Sent to everybody, and no reason to wait.
+        talk.Hear(" \n", mayWait: true);
+        Assert.Equal((1, 2), (more, said.Count));
+        talk.Hear("see HTTPS://x.test", mayWait: false);
+        Assert.Equal(2, more);
+        seen = false;
+        await talk.AnswerAsync("", "again", [], 1, ct);
+        Assert.Equal(2, more);
+        seen = true;
+        for (int i = 0; i < 30; i++) await talk.AnswerAsync("", "again", [], 1, ct);   // A server cannot hold the login for ever.
+        Assert.Equal((8, 10), (more, said.Count));
+        // It goes with the next question too, as before.
+        Assert.Equal(["7"], await talk.AnswerAsync("", "", [new("Code", true)], 1, ct));
+        Assert.StartsWith("Login\nConfirm on your phone", Assert.Single(user.Asked).Instruction);
+    }
+
     [Fact]
     public async Task Servers_that_ask_nothing_keep_a_connection_for_each_session()
     {

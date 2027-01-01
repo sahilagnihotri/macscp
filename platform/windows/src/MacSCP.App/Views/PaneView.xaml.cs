@@ -53,6 +53,14 @@ public partial class PaneView : UserControl
         Connecting.Visibility = connecting ? Visibility.Visible : Visibility.Collapsed;
         var to = connecting ? $"Connecting to {_main.ConnectingTo}" : "";
         if (ConnectingText.Text != to) { ConnectingText.Text = to; if (connecting) ConnectingText.Announce(); }
+        var said = connecting ? _main.ServerText ?? "" : "";
+        if (ServerText.Text != said)
+        {
+            ServerText.Text = said;
+            ServerSays.Visibility = said.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            ServerSaysText.Text = said.Length > 0 ? "The server says this, and may be waiting for you:" : "";
+            ServerSaysText.Announce();
+        }
         List.Visibility = _pane.HasSource ? Visibility.Visible : Visibility.Hidden;
         LoginButton.IsEnabled = !_main.IsConnecting;
         BackButton.IsEnabled = _pane.CanGoBack;
@@ -182,6 +190,8 @@ public partial class PaneView : UserControl
     private void OnCloseError(object s, RoutedEventArgs e) => _pane.Error = null;
     private void OnLogin(object s, RoutedEventArgs e) => LoginRequested?.Invoke();
     private void OnReconnect(object s, RoutedEventArgs e) => ReconnectRequested?.Invoke();
+    // The window leaves Esc to a text box, but this one has no use for it.
+    private void OnServerTextKey(object s, KeyEventArgs e) { if (e.Key == Key.Escape) { e.Handled = true; OnCancelConnecting(s, e); } }
     private void OnCancelConnecting(object s, RoutedEventArgs e) => CancelRequested?.Invoke();
     private void OnHead(object s, RoutedEventArgs e) { if (e.OriginalSource is GridViewColumnHeader { Tag: string tag }) _pane.Sort(Enum.Parse<SortColumn>(tag)); }
 

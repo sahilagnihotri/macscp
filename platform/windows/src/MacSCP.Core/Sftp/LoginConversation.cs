@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Tmds.Ssh;
@@ -11,14 +12,17 @@ namespace MacSCP.Core.Sftp;
 /// <param name="waiting">Told when the user is being asked, and when that is over.</param>
 internal sealed class LoginConversation(ConnectionSettings settings, string? password, bool isRepeated, Action<bool> waiting, bool isFurther = false) : ILoggerFactory, ILogger
 {
-    private const int MaxAttempts = 3, MaxQuestions = 10;
+    private const int MaxAttempts = 3, MaxQuestions = 10, MaxTexts = 10;
     // A hidden question with one of these words is not for the password, even when it says "one-time password".
     private static readonly string[] NotThePassword =
         ["code", "one-time", "one time", "onetime", "token", "verif", "factor", "authenticator", "challenge", "response", "new ", "einmal", "option"];
     private static readonly Regex Short = new(@"\b(otp|totp|hotp|2fa|mfa|pin|duo)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly Regex Page = new(@"\bhttps?://\S", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private bool _saidInDialog, _saidAsPassword;
-    private int _questions;
+    private int _questions, _texts;
+    private long? _toldAt;
     private string _heard = "";
 
     /// <summary>Asked the user, so nobody else can log in with the same answers.</summary>
@@ -28,6 +32,8 @@ internal sealed class LoginConversation(ConnectionSettings settings, string? pas
     public bool Cancelled { get; private set; }
     /// <summary>The server wanted an answer, and there is nobody to ask.</summary>
     public bool Unanswered { get; private set; }
+    /// <summary>The user was shown the address of a page, and the login then took as long as somebody needs there. So nobody else can log in without them either.</summary>
+    public bool NeededPage => _toldAt is { } at && Stopwatch.GetElapsedTime(at) > TimeSpan.FromSeconds(3);
     /// <summary>The server accepted one step, for example the key, and wants another.</summary>
     public bool Partial { get; private set; }
 
@@ -43,6 +49,7 @@ internal sealed class LoginConversation(ConnectionSettings settings, string? pas
         if (prompts.Count == 0)   // Only something to read. It goes with the next question.
         {
             if (_heard.Length < 4000) _heard = $"{_heard}\n{title}\n{instruction}".Trim();
+            Hear($"{title}\n{instruction}", mayWait: true);
             return [];
         }
         var answers = new string?[prompts.Count];
@@ -55,6 +62,17 @@ internal sealed class LoginConversation(ConnectionSettings settings, string? pas
             foreach (var (n, answer) in open.Zip(typed)) answers[n] = answer;
         }
         return answers!;
+    }
+
+    /// <summary>Passes on what the server says without a question. The server may wait for the user after it, so there is more time then, but not without end.</summary>
+    /// <param name="mayWait">False when many servers send such a text to everybody and do not wait. Then only the address of a page gives more time.</param>
+    public void Hear(string text, bool mayWait)
+    {
+        text = LoginQuestion.Clean(text, 1000, 12);
+        if (text.Length == 0 || ++_texts > MaxTexts || settings.ServerSays?.Invoke(text) != true) return;
+        bool page = Page.IsMatch(text);
+        if (page) _toldAt = Stopwatch.GetTimestamp();
+        if (page || mayWait) waiting(false);
     }
 
     /// <summary>For the servers that take a password without a conversation.</summary>

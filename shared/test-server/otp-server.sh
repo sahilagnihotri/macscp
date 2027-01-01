@@ -9,7 +9,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 NAME="${NAME:-macscp-test-otp}"
 # Raise the tag when something in otp/ changes, so that old images are rebuilt.
-IMAGE="macscp-test-otp:5"
+IMAGE="macscp-test-otp:6"
 PORT="${PORT:-2223}"
 KEYDIR="${KEYDIR:-$HERE/.keys}"
 

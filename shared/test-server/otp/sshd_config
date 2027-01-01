@@ -11,8 +11,12 @@ Match User oncesingle*
 # They see a folder of their own as "/". Tests make these users, and they log in with the key.
 Match User jail*
   ChrootDirectory /srv/%u
+Match User web
+  Banner /etc/ssh/banner-web
+Match User badtext
+  Banner /etc/ssh/banner-bad
 # The password and then a code, both in one conversation.
-Match User code,late,once*,phone,rude,google*
+Match User code,late,once*,phone,rude,web,badtext,google*
   AuthenticationMethods keyboard-interactive
 # The password of the older kind, and then a code.
 Match User pin

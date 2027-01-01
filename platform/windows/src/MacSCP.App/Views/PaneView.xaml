@@ -88,6 +88,11 @@
             <Border x:Name="Connecting" Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="16" Padding="24,18" CornerRadius="4" Background="{DynamicResource Paper}" BorderBrush="{DynamicResource Line}" BorderThickness="1" Visibility="Collapsed">
                 <StackPanel>
                     <TextBlock x:Name="ConnectingText" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="320" Foreground="{DynamicResource Ink}" AutomationProperties.AutomationId="Connecting" AutomationProperties.LiveSetting="Polite"/>
+                    <StackPanel x:Name="ServerSays" Margin="0,12,0,0" MaxWidth="420" Visibility="Collapsed">
+                        <TextBlock x:Name="ServerSaysText" Foreground="{DynamicResource Quiet}" TextWrapping="Wrap" AutomationProperties.AutomationId="ServerSays" AutomationProperties.LiveSetting="Polite"/>
+                        <!-- Can be selected and copied, but is no link: the address comes from the server. -->
+                        <TextBox x:Name="ServerText" Margin="0,4,0,0" Padding="6" IsReadOnly="True" KeyDown="OnServerTextKey" TextWrapping="Wrap" MaxHeight="180" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Text from the server" AutomationProperties.AutomationId="ServerText"/>
+                    </StackPanel>
                     <Button x:Name="CancelConnectingButton" Content="Cancel" ToolTip="Stop connecting (Esc)" MinWidth="88" Margin="0,12,0,0" HorizontalAlignment="Center" AutomationProperties.AutomationId="CancelConnecting" Click="OnCancelConnecting"/>
                 </StackPanel>
             </Border>

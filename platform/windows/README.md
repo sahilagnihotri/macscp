@@ -7,6 +7,7 @@ server gets a tab of its own. The layout and the keys follow WinSCP Commander. W
 
 - Log in with a password, a private key file (OpenSSH format) or the keys in the Windows SSH agent.
 - Log in on servers that ask for more, such as a one time code. The app shows the question of the server, and saves no answer.
+  What a server says without asking, such as the address of a page where you have to log in, is shown while it waits. Copy the address yourself: it is no link, because the server wrote it.
   One answer is enough for the list and the transfers, until the connection breaks.
   A server that allows one session for each login asks once more for the transfers, and once more when you drag files to another program while a transfer runs.
 - Save sites in folders, and import them from an OpenSSH config file.
