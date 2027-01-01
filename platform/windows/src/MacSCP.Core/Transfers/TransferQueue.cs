@@ -24,6 +24,7 @@ public sealed class TransferQueue : IAsyncDisposable
         public int Failures;                 // Network errors in a row without a new byte in between.
         public long Furthest;
         public FileStamp? Replace = job.Request.Replaces;   // The user said to replace this file. Holds for another try, while it is still the same file.
+        public bool ReplaceLink;             // What they saw then was a link.
     }
 
     private readonly Lock _lock = new();
@@ -47,7 +48,7 @@ public sealed class TransferQueue : IAsyncDisposable
     private DateTime _offlineUntil;                          // No connection at all: nobody tries before this.
     private int _working, _connected, _logins;               // Workers, those with an open session, and how often one was opened.
     private TaskCompletionSource _work = NewSignal(), _idle = NewSignal();
-    private readonly Dictionary<Guid, ConflictAction> _answers = [];   // "Do the same for all", per batch.
+    private readonly Dictionary<(Guid Batch, bool Links), ConflictAction> _answers = [];   // "Do the same for all", per batch. Whoever said it about a file did not mean links.
     private ConflictPolicy _policy;
 
     public event Action<TransferChange, TransferJob>? Changed;
@@ -145,7 +146,8 @@ public sealed class TransferQueue : IAsyncDisposable
         {
             if (_shutdown.IsCancellationRequested || Get(id) is not { } e || !from.Contains(e.Job.State)) return;
             (e.NotBefore, e.Failures, e.Furthest, _offlineUntil) = (default, 0, 0, default);
-            if (_answers.GetValueOrDefault(e.Job.Batch) == ConflictAction.Cancel) _answers.Remove(e.Job.Batch);   // Changed their mind, so ask.
+            foreach (var key in new[] { (e.Job.Batch, false), (e.Job.Batch, true) })
+                if (_answers.GetValueOrDefault(key) == ConflictAction.Cancel) _answers.Remove(key);   // Changed their mind, so ask.
             Move(e, TransferState.Queued, j => j with { Attempts = 0, IsLeftOver = false, Reason = null, BytesPerSecond = 0, Remaining = null });
             StartWorkers();
             Wake();
@@ -343,7 +345,7 @@ public sealed class TransferQueue : IAsyncDisposable
                 case Outcome.CancelledByUser: Move(entry, TransferState.Cancelled); break;
                 case Outcome.Expanded x:
                     // A cancel that came while the folder was read holds for what was found in it.
-                    var state = _answers.TryGetValue(entry.Job.Batch, out var all) && all == ConflictAction.Cancel ? TransferState.Cancelled : stopped ? entry.StopAs : TransferState.Queued;
+                    var state = _answers.TryGetValue((entry.Job.Batch, false), out var all) && all == ConflictAction.Cancel ? TransferState.Cancelled : stopped ? entry.StopAs : TransferState.Queued;
                     foreach (var child in x.Children)
                         Add(new TransferJob(Guid.NewGuid(), child.Request) { Root = entry.Job.Root, Batch = entry.Job.Batch, SourceFolder = child.SourceFolder, State = child.SkipReason is null ? state : TransferState.Skipped, Reason = child.SkipReason });
                     Move(entry, TransferState.Done, j => j with { Reason = x.Remark });
@@ -469,13 +471,14 @@ public sealed class TransferQueue : IAsyncDisposable
                 ConflictDecision decision;
                 try { decision = await queue._resolver.ResolveAsync(info, ct).ConfigureAwait(false); }
                 finally { lock (queue._lock) queue.Move(entry, TransferState.Running); }
-                if (decision.Action == ConflictAction.Overwrite) entry.Replace = new(info.DestinationSize, info.DestinationModified);
+                if (decision.Action == ConflictAction.Overwrite) (entry.Replace, entry.ReplaceLink) = (new(info.DestinationSize, info.DestinationModified), info.DestinationIsLink);
                 if (decision.ApplyToAll)
                 {
                     List<Guid> rest = [];
                     lock (queue._lock)
                     {
-                        queue._answers[entry.Job.Batch] = decision.Action;
+                        queue._answers[(entry.Job.Batch, info.DestinationIsLink)] = decision.Action;
+                        if (decision.Action == ConflictAction.Cancel) queue._answers[(entry.Job.Batch, !info.DestinationIsLink)] = decision.Action;
                         if (decision.Action == ConflictAction.Cancel)
                             rest = [.. queue._entries.Where(e => e != entry && e.Job.Batch == entry.Job.Batch && (e.Job.State.IsActive() || e.Job.State == TransferState.Paused)).Select(e => e.Job.Id)];
                     }
@@ -486,14 +489,14 @@ public sealed class TransferQueue : IAsyncDisposable
             finally { queue._prompt.Release(); }
 
             // A file that was agreed to before is no question, so an answer for "the rest" does not mean it. Only a cancel means everything.
-            ConflictDecision? Known() => FromPolicy() is var policy && policy?.Action != ConflictAction.Cancel && entry.Replace == new FileStamp(info.DestinationSize, info.DestinationModified)
+            ConflictDecision? Known() => FromPolicy(info) is var policy && policy?.Action != ConflictAction.Cancel && entry.Replace == new FileStamp(info.DestinationSize, info.DestinationModified) && entry.ReplaceLink == info.DestinationIsLink
                 ? new(ConflictAction.Overwrite) : policy;
         }
 
-        private ConflictDecision? FromPolicy()
+        private ConflictDecision? FromPolicy(ConflictInfo info)
         {
             lock (queue._lock)
-                if (queue._answers.TryGetValue(entry.Job.Batch, out var action)) return new(action);
+                if (queue._answers.TryGetValue((entry.Job.Batch, info.DestinationIsLink), out var action)) return new(action);
             return queue.Policy switch
             {
                 ConflictPolicy.Overwrite => new(ConflictAction.Overwrite),

@@ -251,6 +251,7 @@ The source has 124 C# files and 10 XAML files: 38 and 10 in the app, 36 in Core,
 | `PartFileTests.cs` | `PartFileTests` | Which part files are removed after a new version, and which stay |
 | `KeptTransfersTests.cs` | `KeptTransfersTests` | Transfers kept between runs: what comes back, damaged lists, two programs at once |
 | `QueueTests.cs` | `QueueTestBase`, `QueueTests`, `ReplaceQueueTests` | The queue with real transfers |
+| `LinkQueueTests.cs` | `LinkQueueTests` | The question when a link is where a file goes |
 | `SiteTests.cs` | `SiteTests`, `SshConfigTests` | Site file, Credential Manager, ssh config import |
 | `EditTests.cs` | `EditFolderTests`, `EditorTests` | Local copies and starting editors |
 | `LeftoverTests.cs` | `LeftoverTests` | Copies that an earlier run left behind |
@@ -395,7 +396,7 @@ sequenceDiagram
     Q-->>M: news through TransfersModel, the lists refresh
 ```
 
-1. **Queue.** `SessionView.Press` finds the command for the key. `MainModel.Transfer` builds one `TransferRequest` for each row and calls `TransferQueue.Enqueue`. All of them share a batch. "Do the same for all" holds for this batch and no further.
+1. **Queue.** `SessionView.Press` finds the command for the key. `MainModel.Transfer` builds one `TransferRequest` for each row and calls `TransferQueue.Enqueue`. All of them share a batch. "Do the same for all" holds for this batch and no further. Files and links have an answer each, because whoever wants all files replaced may not know that a link is among them. Only Cancel counts for both.
 2. **Workers.** Nothing a worker does for one job may grow with the length of the list, so the queue keeps the waiting jobs, the running jobs and the number of active ones apart (`Count` moves a job between them). Two workers run `TransferQueue.WorkAsync`. Each takes the first queued job that is due and whose target no other running job writes to (`IsClaimed`). A worker without work closes its session and waits.
 3. **Folders.** `TransferRunner.ExpandAsync` lists the folder, makes the target folder and returns one child for each entry. The folder job is then done and the children are queued. Links, special files and names Windows cannot hold become skipped jobs with a reason.
 4. **Files.** `TransferRunner.TransferFileAsync` finds the source without following a link, checks the target folder, and asks when the name is taken. The question says when a link is in the way, because "Replace" removes the link and does not write to what it points at: whoever made the link would choose that file.

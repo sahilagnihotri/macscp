@@ -21,12 +21,14 @@ public sealed partial class ServerWindowTests
         {
             Assert.True(m.Transfer(m.Local, [m.Local.Rows.Single(r => r.Name == name)]));
             var ask = await DialogAsync($"\"{name}\" is already there");
-            var text = string.Join('\n', WindowTests.All<TextBlock>(ask).Select(t => t.Text));
+            var text = string.Join('\n', WindowTests.All<TextBlock>(ask).Select(t => t.Text).Append((string)WindowTests.All<CheckBox>(ask).Single().Content));
             Press(ask, "AnswerReplace");
             await Ui.UntilAsync(() => m.Transfers.Rows.Any(r => r.Name == name && r.Job.State == TransferState.Done), name);
             return text;
         }
-        Assert.Contains(says, await AskedAsync("server.conf"));
+        var about = await AskedAsync("server.conf");
+        Assert.Contains(says, about);
+        Assert.Contains("the other links of this transfer", about);
         Assert.DoesNotContain("link", await AskedAsync("plain.conf"));
         Assert.Equal("new old regular file", TestServer.Shell($"cd {server.Remote} && echo $(cat server.conf) $(cat goal.conf) $(stat -c %F server.conf)"));
     });

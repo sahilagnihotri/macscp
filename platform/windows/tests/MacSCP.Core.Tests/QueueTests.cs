@@ -829,11 +829,14 @@ public sealed class QueueTests(TestServer server) : QueueTestBase(server), IClas
         Assert.Equal(2, most);
     }
 
-    [Fact]
-    public async Task Cancel_for_all_holds_for_a_folder_that_is_being_read()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cancel_for_all_holds_for_a_folder_that_is_being_read(bool link)
     {
         const int n = 800; int slow = 40;
         File.WriteAllText(L("c"), "new"); Remote("c", "old");
+        if (link) TestServer.Shell($"cd {server.Remote} && mv {_id}-c {_id}-goal && ln -s {_id}-goal {_id}-c");
         for (int i = 0; i < n; i++) { Directory.CreateDirectory(Path.Combine(L("t"), $"{i}")); File.WriteAllText(Path.Combine(L("t"), $"{i}", "f"), "x"); }
         bool answered = false;
         await using var q = Queue(new Resolver(async (_, _) => { await Task.Delay(100); return new(ConflictAction.Cancel, true); }));

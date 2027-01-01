@@ -73,11 +73,12 @@ internal static class TransferRunner
         bool overwrite = false;
         var like = job.Replaced ?? job.Request.Like;
         FileStamp? agreed = null;
+        var agreedKind = FileKind.File;
         if (await target.FindAsync(to, ct).ConfigureAwait(false) is { } existing)
         {
             if (existing.IsDirectory) throw MacScpException.AlreadyExists(to);
             hooks.SetReplaced(like = existing);
-            agreed = FileStamp.Of(existing);
+            (agreed, agreedKind) = (FileStamp.Of(existing), existing.Kind);
             var decision = await hooks.DecideAsync(new(target.LastComponent(to), job.Request.Direction, src.Size, src.Modified, existing.Size, existing.Modified, existing.Kind == FileKind.Symlink), ct).ConfigureAwait(false);
             // It arrived completely before the question, and nobody will continue it now.
             if (arrived is not null && decision.Action != ConflictAction.Overwrite)
@@ -141,7 +142,8 @@ internal static class TransferRunner
         }
         async Task EnsureSameAsync()
         {
-            if (await target.FindAsync(to, ct).ConfigureAwait(false) is { } now && FileStamp.Of(now) != agreed) throw new TargetChangedException();
+            var now = await target.FindAsync(to, ct).ConfigureAwait(false);
+            if (now is not null && now.Kind != agreedKind || now is not null && FileStamp.Of(now) != agreed) throw new TargetChangedException();
         }
         try
         {
