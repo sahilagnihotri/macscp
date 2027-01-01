@@ -45,6 +45,26 @@ public sealed class KeptTransfersTests(TestServer server) : QueueTestBase(server
     }
 
     [Fact]
+    public async Task A_list_that_cannot_be_written_promises_nothing_until_it_can()
+    {
+        await using var q = Idle();
+        await using var kept = new KeptTransfers(Folder, Me, q);
+        await kept.Taken;
+        Assert.True(kept.IsWorking);
+        var mine = Path.ChangeExtension(Assert.Single(Files("*.lock")), ".tmp");
+        using (new FileStream(mine, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            q.Restore([Job("a")], []);
+            await WaitAsync(() => !kept.IsWorking);
+            Assert.Empty(Files());
+        }
+        await WaitAsync(() => kept.IsWorking);
+        Assert.Single(Files());
+
+        static async Task WaitAsync(Func<bool> done) { for (var end = DateTime.UtcNow.AddSeconds(60); !done(); await Task.Delay(20)) Assert.True(DateTime.UtcNow < end, "Waited in vain"); }
+    }
+
+    [Fact]
     public async Task Everything_the_checks_need_comes_back_and_nothing_starts()
     {
         var time = new DateTimeOffset(2026, 5, 4, 3, 2, 1, TimeSpan.Zero).AddTicks(1234567);

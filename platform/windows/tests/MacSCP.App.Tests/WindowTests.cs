@@ -159,9 +159,9 @@ public sealed class WindowTests : IDisposable
     {
         for (int i = 0; i < 300; i++) File.WriteAllText(Path.Combine(Files, "sub", $"n{i}"), "");
         await pane.GoAsync(Path.Combine(Files, "sub"));
-        list.ScrollIntoView(pane.Rows[^1]);
         var scroll = All<ScrollViewer>(list).First();
-        await Ui.UntilAsync(() => { Pump(); return scroll.VerticalOffset > 200; }, "the list to scroll");
+        // Asked again when needed: WPF can drop a request that comes while it still carries out the one before.
+        await Ui.UntilAsync(() => { if (scroll.VerticalOffset <= 200) list.ScrollIntoView(pane.Rows[^1]); Pump(); return scroll.VerticalOffset > 200; }, "the list to scroll");
         w.Current.LocalView.FocusPath();
         var m = w.Current.Model;
         m.Active = m.Remote;
@@ -175,6 +175,43 @@ public sealed class WindowTests : IDisposable
         if (!onRow) return;
         Assert.Equal(["n296"], pane.Selected.Select(r => r.Name));
         Assert.Equal("n296", Cursor);
+    });
+
+    /// <summary>A folder is read again after each transfer, also while someone looks further down.</summary>
+    [Theory, InlineData(true), InlineData(false)]
+    public Task A_refresh_leaves_the_list_where_it_was(bool focused) => WithAsync(async (w, list, pane) =>
+    {
+        for (int i = 0; i < 300; i++) File.WriteAllText(Path.Combine(Files, "sub", $"n{i:000}"), "");
+        await pane.GoAsync(Path.Combine(Files, "sub"));
+        w.Current.LocalView.FocusList();
+        Assert.Equal("..", Cursor);
+        if (!focused) { w.Current.LocalView.FocusPath(); w.Current.Model.Active = w.Current.Model.Remote; }
+        var scroll = All<ScrollViewer>(list).First();
+        await Ui.UntilAsync(() => { if (scroll.VerticalOffset != 150) scroll.ScrollToVerticalOffset(150); Pump(); return scroll.VerticalOffset == 150; }, "the list to scroll");
+        await pane.RefreshAsync();
+        Pump();
+        Assert.Equal(150, scroll.VerticalOffset);
+        if (focused) Assert.Equal("..", Cursor);
+        // Another order shows the cursor.
+        pane.Sort(SortColumn.Size);
+        Pump();
+        Assert.Equal(0, scroll.VerticalOffset);
+        pane.Sort(SortColumn.Name);
+        // A cursor that can be seen stays in sight, also when other files push it down.
+        await pane.RefreshAsync("n250");
+        w.Current.LocalView.FocusList();
+        Pump();
+        Assert.Equal("n250", Cursor);
+        if (!focused) { w.Current.LocalView.FocusPath(); w.Current.Model.Active = w.Current.Model.Remote; }
+        for (int i = 0; i < 100; i++) File.WriteAllText(Path.Combine(Files, "sub", $"a{i:000}"), "");
+        await pane.RefreshAsync();
+        Pump();
+        Assert.Equal("n250", ((Row)list.Items[351]).Name);
+        Assert.InRange(351, scroll.VerticalOffset, scroll.VerticalOffset + scroll.ViewportHeight);
+        // Another folder starts at its top.
+        await pane.GoAsync(Files);
+        Pump();
+        Assert.Equal(0, scroll.VerticalOffset);
     });
 
     [Fact]

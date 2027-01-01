@@ -18,6 +18,7 @@ public partial class PaneView : UserControl
     private Row? _pressedOnSelected;
     private ListViewItem? _dropRow;
     private (string Path, string Name, int Index) _cursor;
+    private (string Path, SortColumn By, bool Descending) _shown;
 
     public event Action? LoginRequested, ReconnectRequested, CancelRequested;
 
@@ -101,6 +102,11 @@ public partial class PaneView : UserControl
     private void SelectNames(IReadOnlyCollection<string> names, bool keepCursor)
     {
         bool focused = List.IsKeyboardFocusWithin || _main.Active == _pane && !IsTextFocused();
+        // The same list again, after a transfer for example. Someone who looks at another part of it than the cursor stays there.
+        var showing = (_pane.Path, _pane.SortBy, _pane.Descending);
+        double? stay = keepCursor && _shown == showing && Scroll is { } scroll && !(_cursor.Path == _pane.Path && _cursor.Index >= scroll.VerticalOffset && _cursor.Index < scroll.VerticalOffset + scroll.ViewportHeight)
+            ? scroll.VerticalOffset : null;   // In rows, and still that of the old list.
+        _shown = showing;
         var wanted = names.ToHashSet();
         var rows = _pane.Rows.Where(r => wanted.Contains(r.Name)).ToList();
         List.SelectOnly(rows);
@@ -109,7 +115,16 @@ public partial class PaneView : UserControl
             target = _pane.Rows.FirstOrDefault(r => r.Name == _cursor.Name) ?? _pane.Rows[Math.Clamp(_cursor.Index, 0, _pane.Rows.Count - 1)];
         target ??= rows.FirstOrDefault() ?? _pane.Rows.FirstOrDefault();
         if (target is null) return;
-        if (focused && Window.GetWindow(this)?.IsActive == true) FocusRow(target); else List.ScrollIntoView(target);
+        if (focused && Window.GetWindow(this)?.IsActive == true) FocusRow(target); else if (stay is null) List.ScrollIntoView(target);
+        if (stay is { } offset) Scroll?.ScrollToVerticalOffset(offset);
+    }
+
+    private ScrollViewer? Scroll => Find(List);
+    private static ScrollViewer? Find(DependencyObject o)
+    {
+        if (o is ScrollViewer s) return s;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++) if (Find(VisualTreeHelper.GetChild(o, i)) is { } found) return found;
+        return null;
     }
 
     private static bool IsTextFocused() => Keyboard.FocusedElement is TextBox;

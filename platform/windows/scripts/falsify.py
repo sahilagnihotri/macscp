@@ -412,6 +412,10 @@ M=[
 ('kept: leaving asks about untouched ones','App/Models/TransfersModel.cs','IsLeftOver: false }','Attempts: >= 0 }','*KeptTransfersTests'),
 ('kept: nobody says that it is a move','App/Models/TransfersModel.cs','IsOldMove => Job.IsLeftOver && Job.Request.Move;','IsOldMove => false;','*KeptTransfersTests'),
 ('kept: saved before the queue has ended','App/Models/MainModel.cs','        if (queue is not null) await queue.DisposeAsync();\n        if (kept is not null) await kept.DisposeAsync();','        if (kept is not null) _ = kept;\n        if (queue is not null) await queue.DisposeAsync();','*KeptTransfersTests'),
+('kept: later failure to write not said',"Transfers/KeptTransfers.cs",'{ return IsWorking = false; }','{ return false; }','*KeptTransfersTests'),
+('refresh: list jumps to the cursor','App/Views/PaneView.xaml.cs','if (stay is { } offset) Scroll','if (stay is { } offset && offset < 0) Scroll','*WindowTests'),
+('refresh: another order does not show the cursor','App/Views/PaneView.xaml.cs','keepCursor && _shown == showing','keepCursor && _shown.Path == showing.Path','*WindowTests'),
+('refresh: cursor in sight is lost','App/Views/PaneView.xaml.cs','&& !(_cursor.Path == _pane.Path && _cursor.Index >=','&& !(_cursor.Path is null && _cursor.Index >=','*WindowTests'),
 ]
 os.environ['MACSCP_PATIENCE'] = '40'   # Below the time limit of the test program, so that a wait in vain names its test.
 slots = queue.Queue(); writing = threading.Lock()
