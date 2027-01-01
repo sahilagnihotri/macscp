@@ -32,6 +32,7 @@ Needs .NET SDK 11, PowerShell 7, Git and Docker, and Inno Setup 7 and the Window
 
 ## Where to look
 
+- Continuing in a new session or on a Mac: [HANDOVER.md](HANDOVER.md).
 - What is open: [TODO.md](TODO.md). What was done: [Fixed.md](Fixed.md). Who works on what: [tasks.md](tasks.md).
 - How the repository is put together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - Why it is built this way: `docs/superpowers/specs/`. Plans: `documentation/plans/`.

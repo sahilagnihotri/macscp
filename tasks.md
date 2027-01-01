@@ -3,7 +3,7 @@
 ## CURRENT (2026-12-31) Windows version
 | ID | Goal | Owned paths | Status | TODO |
 |----|------|-------------|--------|------|
-| W1 | Folder split | platform/osx/, shared/ | awaiting-verification (needs a Mac run) | W1-mac-verify |
+| W1 | Folder split | platform/osx/, shared/ | awaiting-verification (needs a Mac run, steps in HANDOVER.md) | W1-mac-verify |
 
 ## 2027-01-01 Windows version, third round
 Verified on 5f8b845 and closed: 631 Core and 217 App tests in debug and release, 0 skipped, 500 of 500 defects noticed, installer test passed. Results are in Fixed.md, what is left is in TODO.md. Nobody is working on anything now.

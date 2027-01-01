@@ -1,6 +1,6 @@
 # MacSCP
 
-A native SFTP client with the WinSCP Commander layout, for macOS and Windows. Pre-alpha. In a hurry: [TLDR.md](TLDR.md).
+A native SFTP client with the WinSCP Commander layout, for macOS and Windows. Pre-alpha. In a hurry: [TLDR.md](TLDR.md). Continuing the work, above all on a Mac: [HANDOVER.md](HANDOVER.md).
 
 | Folder | What |
 |---|---|
