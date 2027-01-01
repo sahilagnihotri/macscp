@@ -502,6 +502,7 @@ Explorer names no folder when something is dropped on it, so the queue cannot do
 * When Explorer ends or the user presses its Cancel, `OfferedFiles.Rest` stops the reading and closes the session. A session nobody uses for two minutes closes too.
 * Leaving during such a copy asks first (`MainModel.IsCopyingOut`). It counts from the first request of the other program until the program says it has ended, or until two minutes without a request, because a program that crashed says nothing. After "yes", and on every disconnect, `OfferedFiles.EndAsync` closes the session for good: a later read gets an error and does not log in again.
 * The other pane of the same window recognises the drag by `VirtualFiles.From` and uses the queue, as for every drag between the panes.
+* `PaneView.OnDrop` takes the folder from the position of the drop itself. The frame around a row (`MarkDrop`) follows the moves and is only for the eye.
 * The format `ZoneIdentifier` has Windows mark the copies as files from the internet.
 
 ### Comparing and synchronising

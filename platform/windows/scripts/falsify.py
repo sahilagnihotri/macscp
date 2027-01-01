@@ -462,6 +462,7 @@ M=[
 ('left copy: offered before the login','App/Models/LeftoversModel.cs','public bool CanSend => canSend;','public bool CanSend => true;','*LeftoverSendDialogTests'),
 ('left copy: keep after the login asks again','App/Models/LeftoversModel.cs','Keep(afterLogin: canSend)','Keep()','*LeftoverSendTests'),
 ('left copy: login does not ask','App/Views/SessionView.xaml.cs','        await _model.OfferLeftoversAsync();\n','','*ServerWindowTests'),
+('drop: the last move decides','App/Views/PaneView.xaml.cs','var folder = FolderAt(e)?.Content','var folder = _dropRow?.Content','*ServerWindowTests'),
 ('refresh: list jumps to the cursor','App/Views/PaneView.xaml.cs','if (stay is { } offset) Scroll','if (stay is { } offset && offset < 0) Scroll','*WindowTests'),
 ('refresh: another order does not show the cursor','App/Views/PaneView.xaml.cs','keepCursor && _shown == showing','keepCursor && _shown.Path == showing.Path','*WindowTests'),
 ('refresh: cursor in sight is lost','App/Views/PaneView.xaml.cs','&& !(_cursor.Path == _pane.Path && _cursor.Index >=','&& !(_cursor.Path is null && _cursor.Index >=','*WindowTests'),

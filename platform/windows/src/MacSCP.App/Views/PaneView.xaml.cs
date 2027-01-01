@@ -263,8 +263,10 @@ public partial class PaneView : UserControl
         e.Handled = true;
         bool yes = Accepts(e);
         e.Effects = yes ? DragDropEffects.Copy : DragDropEffects.None;
-        MarkDrop(yes && RowAt(e.OriginalSource) is { Content: Row { Entry.IsDirectory: true } } row ? row : null);
+        MarkDrop(yes ? FolderAt(e) : null);
     }
+
+    private static ListViewItem? FolderAt(DragEventArgs e) => RowAt(e.OriginalSource) is { Content: Row { Entry.IsDirectory: true } } row ? row : null;
 
     private void OnDragLeave(object s, DragEventArgs e) => MarkDrop(null);
 
@@ -284,7 +286,8 @@ public partial class PaneView : UserControl
     private void OnDrop(object s, DragEventArgs e)
     {
         e.Handled = true;
-        var folder = _dropRow?.Content is Row r ? r.IsParent ? _pane.Source!.Parent(_pane.Path) : _pane.Source!.Join(_pane.Path, r.Name) : null;
+        // Not the marked row: a drop can come without a move over the list before it.
+        var folder = FolderAt(e)?.Content is Row r ? r.IsParent ? _pane.Source!.Parent(_pane.Path) : _pane.Source!.Join(_pane.Path, r.Name) : null;
         MarkDrop(null);
         if (!Accepts(e)) return;
         if (IsNeighbour(e, out var from)) _main.Transfer(from, from.Selected, folder);

@@ -12,3 +12,7 @@
 - Two copies of one file: both uploads start together, and the queue still asks, because it looks at the file once more before it replaces it. A lock of its own in EditsModel changed nothing in the test, so there is none.
 - Copies of versions that did not write down the rights: a file that is gone on the server by then comes back with 600.
 - scripts/falsify.py kept a test file in its copy that was no longer in the tree it was started from, and then said "proves nothing" about it.
+
+## W-drop-first-move
+- Reproduced: a drop event on a folder row without a move before it went to the open folder. A drop on another row than the last move went to the row of the move.
+- Now `PaneView.OnDrop` looks at the row under the drop itself.
