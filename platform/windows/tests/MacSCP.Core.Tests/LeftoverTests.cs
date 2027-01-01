@@ -65,6 +65,112 @@ public sealed class LeftoverTests : IDisposable
         Assert.Empty(All);
     }
 
+    private EditedFile Changed(EditOrigin origin)
+    {
+        var f = _folder.Open("/srv/a.txt", _entry with { Permissions = 0x1A0, Owner = (1000, 100) }, origin);
+        File.WriteAllText(f.LocalPath, "one"); File.SetLastWriteTimeUtc(f.LocalPath, _time);
+        f.Arrived();
+        Save(f, "two"); End(f);
+        return f;
+    }
+
+    private string[] Offered(EditOrigin server, Action<Leftover>? answer = null)
+    {
+        var found = _folder.FindLeftovers(server);
+        foreach (var l in found) { answer?.Invoke(l); l.Dispose(); }
+        return [.. found.Select(l => l.Folder)];
+    }
+
+    [Fact]
+    public void A_login_gets_only_the_copies_of_its_own_server_and_user()
+    {
+        var f = Changed(_origin);
+        var same = Opened(); End(same);   // What the server has goes quietly, but only at its own server.
+        foreach (var other in new[] { _origin with { Host = "example.net" }, _origin with { Port = 22 }, _origin with { User = "Me" } }) Assert.Empty(Offered(other));
+        Assert.True(File.Exists(same.LocalPath));
+        Assert.Equal([f.Folder], Offered(_origin with { Host = "EXAMPLE.org" }));
+        Assert.False(Directory.Exists(same.Folder));
+    }
+
+    [Fact]
+    public void A_copy_that_was_kept_at_the_start_is_offered_after_the_login_until_it_is_kept_there()
+    {
+        var f = Changed(_origin);
+        foreach (var l in _folder.FindLeftovers()) l.Keep();
+        Assert.Empty(_folder.FindLeftovers());
+        Assert.Equal([f.Folder], Offered(_origin));
+        Assert.Equal([f.Folder], Offered(_origin, l => l.Keep(afterLogin: true)));
+        Assert.Empty(Offered(_origin));
+        Assert.Empty(_folder.FindLeftovers());
+        Assert.Equal("two", File.ReadAllText(f.LocalPath));
+    }
+
+    [Fact]
+    public void A_kept_copy_that_is_what_the_server_has_is_neither_offered_nor_deleted()
+    {
+        var f = Changed(_origin);
+        foreach (var l in _folder.FindLeftovers()) l.Keep();
+        File.WriteAllText(f.LocalPath, "one");
+        Assert.Empty(Offered(_origin));
+        Assert.Equal("one", File.ReadAllText(f.LocalPath));
+    }
+
+    [Fact]
+    public void A_copy_goes_back_to_the_file_it_came_from_and_replaces_only_what_was_there()
+    {
+        var f = Changed(_origin);
+        foreach (var l in _folder.FindLeftovers()) l.Keep();
+        var again = Assert.Single(_folder.FindLeftovers(_origin)).Reopen()!;
+        Assert.True(again.HasUnsent);
+        var upload = again.Check()!;
+        Assert.Equal(new(Transfers.TransferDirection.Upload, f.LocalPath, "/srv/a.txt", Replaces: new(3, _entry.Modified), TargetFolder: "/srv", Like: _entry with { Permissions = 0x1A0, Owner = (1000, 100) }), upload);
+        End(again);   // The app ends before it has arrived: the next start asks.
+        OnlyFound(f.Folder);
+        again = Assert.Single(_folder.FindLeftovers(_origin)).Reopen()!;
+        Assert.NotNull(again.Check());
+        again.Saved(new(3, _time));
+        Assert.True(_folder.Close(again));
+        Assert.Empty(All);
+    }
+
+    [Fact]
+    public void Without_known_rights_a_file_that_is_gone_becomes_a_private_one()
+    {
+        var f = Changed(_origin);
+        var record = f.Folder + ".json";
+        File.WriteAllText(record, File.ReadAllText(record).Replace("\"ServerMode\":416,\"ServerUid\":1000,\"ServerGid\":100,", ""));
+        Assert.DoesNotContain("ServerMode", File.ReadAllText(record));
+        var again = Assert.Single(_folder.FindLeftovers(_origin)).Reopen()!;
+        Assert.Equal((0x180, null), (again.Check()!.Like!.Permissions, again.Check()?.Like!.Owner));
+        End(again);
+    }
+
+    [Theory, InlineData("gone"), InlineData("half"), InlineData("folder is a link"), InlineData("another name")]
+    public void What_is_not_surely_the_copy_cannot_be_sent(string what)
+    {
+        var f = Changed(_origin);
+        var away = Directory.CreateDirectory(Path.Combine(_root, "away")).FullName;
+        File.WriteAllText(Path.Combine(away, "a.txt"), "secret");
+        string record = f.Folder + ".json";
+        if (what == "gone") File.Move(f.LocalPath, f.LocalPath + ".bak");
+        if (what == "half") File.WriteAllText(record, File.ReadAllText(record).Replace("\"Arrived\":true", "\"Arrived\":false"));
+        if (what == "folder is a link") { Directory.Delete(f.Folder, true); Junction.Create(f.Folder, away); }
+        if (what == "another name") File.WriteAllText(record, File.ReadAllText(record).Replace("/srv/a.txt", "/srv/b.txt"));
+        Assert.Empty(Offered(_origin));
+        if (what == "folder is a link") Directory.Delete(f.Folder);
+        else if (what != "another name") Assert.Single(Directory.GetFiles(f.Folder));
+    }
+
+    [Fact]
+    public void A_copy_that_goes_while_the_question_is_open_is_not_sent()
+    {
+        var f = Changed(_origin);
+        var l = Assert.Single(_folder.FindLeftovers(_origin));
+        File.Delete(f.LocalPath);
+        Assert.Null(l.Reopen());
+        l.Dispose();
+    }
+
     [Fact]
     public void The_copies_of_a_running_app_are_left_alone()
     {

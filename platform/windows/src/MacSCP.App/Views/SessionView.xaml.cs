@@ -205,6 +205,7 @@ public partial class SessionView : UserControl
     {
         if (!await _model.ConnectAsync(choice.Site, choice.Secret, choice.IsSaved)) return false;
         if (_host.Current == this) RemoteView.FocusList();
+        await _model.OfferLeftoversAsync();
         return true;
     }
 

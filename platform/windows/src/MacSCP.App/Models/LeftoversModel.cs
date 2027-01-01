@@ -16,9 +16,13 @@ public sealed class LeftoverRow(Leftover copy)
     public override string ToString() => $"{Name}. {From}. {Changed}";
 }
 
-/// <summary>The copies of earlier runs that may hold changes the server does not have. What is not deleted is kept.</summary>
-public sealed class LeftoversModel(IEnumerable<Leftover> copies, ILocalRemover remover, Action<string> show) : IDisposable
+/// <summary>The copies of earlier runs that may hold changes the server does not have. What is not deleted or sent is kept.</summary>
+/// <param name="canSend">There is a connection to the server that all of these came from.</param>
+public sealed class LeftoversModel(IEnumerable<Leftover> copies, ILocalRemover remover, Action<string> show, bool canSend = false) : IDisposable
 {
+    private readonly List<Leftover> _toSend = [];
+    public bool CanSend => canSend;
+
     public ObservableCollection<LeftoverRow> Rows { get; } = [.. copies.Select(c => new LeftoverRow(c))];
 
     public void ShowFolder(LeftoverRow row, IDialogs dialogs)
@@ -26,6 +30,12 @@ public sealed class LeftoversModel(IEnumerable<Leftover> copies, ILocalRemover r
         try { show(row.Folder); }
         catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception) { dialogs.Error("Cannot open the folder", e.Message); }
     }
+
+    /// <summary>It goes to the server when the question is closed, because another question can follow from it.</summary>
+    public void Send(LeftoverRow row) { if (canSend && Rows.Remove(row)) _toSend.Add(row.Copy); }
+
+    /// <summary>What the user wants to send. The caller looks after these from now on.</summary>
+    internal IReadOnlyList<Leftover> TakeToSend() { var all = _toSend.ToList(); _toSend.Clear(); return all; }
 
     public void Delete(LeftoverRow row, IDialogs dialogs)
     {
@@ -44,7 +54,7 @@ public sealed class LeftoversModel(IEnumerable<Leftover> copies, ILocalRemover r
     }
 
     /// <summary>The user has seen them all. Nobody asks about the rest again.</summary>
-    internal void KeepRest() { foreach (var row in Rows) row.Copy.Keep(); }
+    internal void KeepRest() { foreach (var row in Rows) row.Copy.Keep(afterLogin: canSend); }
 
-    public void Dispose() { foreach (var row in Rows) row.Copy.Dispose(); }
+    public void Dispose() { foreach (var copy in Rows.Select(r => r.Copy).Concat(_toSend)) copy.Dispose(); }
 }

@@ -9,7 +9,10 @@ using Microsoft.Win32.SafeHandles;
 namespace MacSCP.Core.Editing;
 
 /// <summary>Whose file a copy is. No secrets: this is written to the disk.</summary>
-public sealed record EditOrigin(string Host, int Port, string User);
+public sealed record EditOrigin(string Host, int Port, string User)
+{
+    internal bool Is(EditOrigin? other) => other is not null && string.Equals(Host, other.Host, StringComparison.OrdinalIgnoreCase) && Port == other.Port && User == other.User;
+}
 
 /// <summary>What is known about a copy when the app that made it is gone.</summary>
 internal sealed record EditRecord
@@ -19,12 +22,18 @@ internal sealed record EditRecord
     /// <summary>The file on the server as it was opened or last saved.</summary>
     public long ServerSize { get; init; }
     public DateTimeOffset ServerModified { get; init; }
+    /// <summary>Its rights and owner, for the case that it is gone by then. Null in the records of older versions.</summary>
+    public int? ServerMode { get; init; }
+    public int? ServerUid { get; init; }
+    public int? ServerGid { get; init; }
     /// <summary>The download was complete. Before that the folder holds nothing of the user.</summary>
     public bool Arrived { get; init; }
     /// <summary>SHA-256 of the content that the server is known to have. Null when that is not certain.</summary>
     public string? Sha256 { get; init; }
     /// <summary>The user was asked about this copy and wants to keep it.</summary>
     public bool Kept { get; init; }
+    /// <summary>The same after a login to its server, where it could have been sent.</summary>
+    public bool KeptAfterLogin { get; init; }
 }
 
 /// <summary>
@@ -53,11 +62,13 @@ internal sealed class EditNote : IDisposable
             if (new FileInfo(Record).Length > 1 << 20) return null;
             var r = JsonSerializer.Deserialize<EditRecord>(File.ReadAllBytes(Record));
             if (r is null or { Kept: true }) return r;
-            bool good = r.Origin is { Host.Length: > 0, User: not null } && r.RemotePath is ['/', ..] && WindowsNames.Problem(PosixPath.LastComponent(r.RemotePath)) is null;
+            bool good = IsUsable(r);
             return good ? r : null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or NotSupportedException) { return null; }
     }
+
+    internal static bool IsUsable(EditRecord r) => r.Origin is { Host.Length: > 0, User: not null } && r.RemotePath is ['/', ..] && WindowsNames.Problem(PosixPath.LastComponent(r.RemotePath)) is null;
 
     /// <summary>All or nothing. Not forced to the disk: after a power cut a damaged record only means one question more.</summary>
     public void Write(EditRecord record)
@@ -110,8 +121,14 @@ public sealed class Leftover : IDisposable
     private static bool IsLink(FileSystemInfo e) => e.Attributes.HasFlag(FileAttributes.ReparsePoint);
     private static bool Holds(DirectoryInfo folder) => folder.EnumerateFileSystemInfos().Any(e => IsLink(e) || e is DirectoryInfo d && Holds(d));
 
-    /// <summary>The copy stays, and nobody is asked about it again.</summary>
-    public void Keep() { _note.Write((_record ?? new()) with { Kept = true }); Dispose(); }
+    /// <summary>It is known where on the server the copy belongs, and it is a plain file in its own folder.</summary>
+    public bool CanSend => _record is { Arrived: true, Origin: not null } && new FileInfo(Path.Combine(Folder, Name)) is { Exists: true } f && !IsLink(f) && !IsLink(new DirectoryInfo(Folder));
+
+    /// <summary>The copy as an edited file again, whose first check sends it. It must go to <see cref="Origin"/> and nowhere else. Null when it cannot be sent.</summary>
+    public EditedFile? Reopen() => CanSend ? new(_note, _record!) : null;
+
+    /// <summary>The copy stays. Nobody is asked about it again at the start, and after the answer of a login not there either.</summary>
+    public void Keep(bool afterLogin = false) { _note.Write((_record ?? new()) with { Kept = true, KeptAfterLogin = afterLogin || _record is { KeptAfterLogin: true } }); Dispose(); }
 
     /// <summary>The folder was deleted.</summary>
     public void Gone() { if (!Directory.Exists(Folder)) _note.Delete(); Dispose(); }
@@ -125,7 +142,8 @@ public sealed partial class EditFolder
     /// Looks at the copies that no running app looks after. Those the server has are deleted. The others are returned,
     /// except those the user wanted to keep.
     /// </summary>
-    public IReadOnlyList<Leftover> FindLeftovers()
+    /// <param name="server">After a login: only the copies from there that can be sent, also those that were kept at the start.</param>
+    public IReadOnlyList<Leftover> FindLeftovers(EditOrigin? server = null)
     {
         var result = new List<Leftover>();
         List<string> names;
@@ -140,27 +158,36 @@ public sealed partial class EditFolder
         {
             if (EditNote.TryTake(Path.Combine(root, name)) is not { } note) continue;
             Leftover? found = null;
-            try { found = Look(note); }
+            try { found = Look(note, server); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // In use just now. The next start looks again.
             if (found is null) note.Dispose(); else result.Add(found);
         }
         return result;
     }
 
-    private static Leftover? Look(EditNote note)
+    private static Leftover? Look(EditNote note, EditOrigin? server)
     {
         var folder = new DirectoryInfo(note.Folder);
         if (!folder.Exists) { note.Delete(); return null; }
         if (folder.Attributes.HasFlag(FileAttributes.ReparsePoint)) return null;   // Not made by this app.
         var record = note.Read();
-        if (record is { Kept: true }) return null;
+        if (server is not null && !server.Is(record?.Origin)) return null;
         var entries = folder.GetFileSystemInfos();
+        if (record is { Kept: true })
+        {
+            if (server is null || record.KeptAfterLogin || entries.Length == 0 || !EditNote.IsUsable(record)) return null;
+            var kept = new Leftover(note, record, entries);
+            return kept.CanSend && (record.Sha256 is null || CopyFile.Hash(Path.Combine(note.Folder, kept.Name)) != record.Sha256) ? kept : null;
+        }
         // A download that did not finish. Everything of the user is still on the server.
         if (record is { Arrived: false } && entries.All(e => e is FileInfo && e.Name.EndsWith(SftpSession.PartSuffix, StringComparison.Ordinal)))
             foreach (var part in entries) part.Delete();
         else if (entries.Length > 0
               && !(record is { Sha256: { } hash } && entries is [FileInfo copy] && copy.Name == PosixPath.LastComponent(record.RemotePath) && CopyFile.DeleteIfSame(copy.FullName, hash)))
-            return new(note, record, entries);
+        {
+            var left = new Leftover(note, record, entries);
+            return server is null || left.CanSend ? left : null;
+        }
         folder.Delete();   // Only when it is empty.
         note.Delete();
         return null;

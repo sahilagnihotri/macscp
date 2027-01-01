@@ -18,6 +18,20 @@ public sealed class EditedFile
         Remember();
     }
 
+    /// <summary>A copy that an earlier run left behind. The server does not have it, and its next check sends it.</summary>
+    internal EditedFile(EditNote note, EditRecord record)
+    {
+        var name = PosixPath.LastComponent(record.RemotePath);
+        (Note, _origin, RemotePath, LocalPath) = (note, record.Origin, record.RemotePath, Path.Combine(note.Folder, name));
+        _opened = new(name, FileKind.File, record.ServerSize, record.ServerModified, record.ServerMode ?? NoRights, record is { ServerUid: { } uid, ServerGid: { } gid } ? (uid, gid) : null);
+        Server = FileStamp.Of(_opened);
+        (_seen, Sent) = (Now(), Nothing);
+        Remember();   // No longer one that the user has put aside.
+    }
+
+    private const int NoRights = 0x180;   // octal 600, when an older version did not write them down: better too few than too many.
+    private static readonly FileStamp Nothing = new(-1, DateTimeOffset.MinValue);
+
     internal EditNote Note { get; }
     internal string Folder => Note.Folder;
     public string LocalPath { get; }
@@ -36,7 +50,8 @@ public sealed class EditedFile
     {
         var hash = Sent is not null && _sending is null ? CopyFile.Hash(LocalPath) : null;
         if (Now() != Sent) hash = null;   // Saved again meanwhile.
-        Note.Write(new() { Origin = _origin, RemotePath = RemotePath, ServerSize = Server.Size, ServerModified = Server.Modified, Arrived = Sent is not null, Sha256 = hash });
+        Note.Write(new() { Origin = _origin, RemotePath = RemotePath, ServerSize = Server.Size, ServerModified = Server.Modified, Arrived = Sent is not null, Sha256 = hash,
+            ServerMode = _opened.Permissions, ServerUid = _opened.Owner?.Uid, ServerGid = _opened.Owner?.Gid });
     }
 
     private FileStamp? Now()
@@ -96,7 +111,7 @@ public sealed class EditedFile
     public void Saved(FileStamp? server)
     {
         Sent = _sending ?? Sent;
-        Server = server ?? new(-1, DateTimeOffset.MinValue);
+        Server = server ?? Nothing;
         (_sending, _again) = (null, false);
         Remember();
     }

@@ -79,9 +79,13 @@ have your last changes, and the app tells you where it is before you leave. It a
 the app ends unexpectedly.
 
 **The next start looks at the copies that stayed.** It quietly deletes those that are exactly what the server got. The others
-it shows once, before the login: open the folder to upload the file yourself, delete the copy (it goes to the Recycle Bin), or
-keep it. Nothing is uploaded by itself. What you keep stays until you delete it yourself. Copies above 64 MB, copies of older
-versions and copies with another file beside them always count as changed.
+it shows once, before the login: open the folder, delete the copy (it goes to the Recycle Bin), or keep it. Copies above 64 MB,
+copies of older versions and copies with another file beside them always count as changed.
+
+**After the login** to the same server, port and user the app shows the copies from there once more, also those you kept at the
+start. "Send" puts a copy back where it came from. When the file there has changed since you opened it, you are asked as above.
+A copy that arrived is deleted. Nothing is sent by itself. What you keep now stays until you delete it yourself. Copies of very
+old versions, for which the app does not know the server, are not offered.
 
 Good to know:
 

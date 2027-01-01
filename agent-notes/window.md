@@ -5,3 +5,10 @@
 - 50,001 transfers in the queue: the question on leaving names the limit and the rest. The list that is written holds the first 50,000 and the number of the others.
 - A last save that fails is told after the sessions have ended. With the real window: the message stayed open for more than 9 seconds, longer than the 8 seconds the window waits for its sessions.
 - Lists of a server that nobody logs in to again stay on the disk, because there is nobody to tell.
+
+## W-edit-leftovers-rest
+- After a login the app looks again at the copies of earlier runs, but only at those whose record has the same host, port and user. "Send" makes an edited file out of the record, and its first check sends it with the recorded size and time. So the question about a file that changed on the server is the same one as for every save.
+- With the real program: a copy that was changed after a forced end was kept at the next start, sent after the login of the third start, and was gone from this PC after that.
+- Two copies of one file: both uploads start together, and the queue still asks, because it looks at the file once more before it replaces it. A lock of its own in EditsModel changed nothing in the test, so there is none.
+- Copies of versions that did not write down the rights: a file that is gone on the server by then comes back with 600.
+- scripts/falsify.py kept a test file in its copy that was no longer in the tree it was started from, and then said "proves nothing" about it.

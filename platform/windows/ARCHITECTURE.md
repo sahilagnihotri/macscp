@@ -184,7 +184,7 @@ The source has 124 C# files and 10 XAML files: 38 and 10 in the app, 36 in Core,
 | `PaneModel.cs` | `PaneModel`, `Row`, `SortColumn`, `Side` | One file list: its folder, rows, order, marks and history |
 | `TransfersModel.cs` | `TransfersModel`, `TransferRow` | The transfer list. Brings news of the queue to the UI thread |
 | `EditsModel.cs` | `EditsModel`, `EditRow` | The files open in an editor. Looks at them every second |
-| `LeftoversModel.cs`, `MainModel.Leftovers.cs`, `IDialogs.Leftovers.cs` | `LeftoversModel`, `LeftoverRow` | The question at the start about copies of an earlier run |
+| `LeftoversModel.cs`, `MainModel.Leftovers.cs`, `IDialogs.Leftovers.cs` | `LeftoversModel`, `LeftoverRow` | The question at the start and after a login about copies of an earlier run |
 | `SyncModel.cs` | `SyncModel`, `SyncRow` | The window "Synchronise folders" |
 | `LoginModel.cs` | `LoginModel`, `SiteNode` | The login window: the tree of sites and the fields of one |
 | `Profile.cs` | `Profile`, `AppState` | Where this copy of the app keeps its data, and the remembered settings |
@@ -276,7 +276,8 @@ The source has 124 C# files and 10 XAML files: 38 and 10 in the app, 36 in Core,
 | `EditSyncTests.cs` | `EditTestBase`, `EditSyncTests`, `OfflineEditTests` | Editing, comparing and synchronising on the models. The slow test without a connection has its own class, so that it runs beside the others |
 | `SendAgainTests.cs` | `SendAgainTests` | "Send again" while the queue is ahead of the screen. The test holds back the news of the queue and each login, so the order is always the same |
 | `LeftoverTests.cs`, `FakeDialogs.Leftovers.cs` | `LeftoverTests` | The question about copies of an earlier run |
-| `LeftoverEndToEndTests.cs` | `LeftoverEndToEndTests` | The real program, ended by force and started again |
+| `LeftoverSendTests.cs`, `ServerWindowTests.Leftovers.cs` | `LeftoverSendTests`, `LeftoverSendDialogTests` | Sending such a copy after the login, with the test server, and the dialog for it |
+| `LeftoverEndToEndTests.cs` | `LeftoverEndToEndTests` | The real program, ended by force, started again, and the copy sent after the login |
 | `KeptTransfersTests.cs` | `KeptTransfersTests`, `KeptTransfersLimitTests`, `KeptTransfersEndToEndTests` | Transfers of an earlier run in the list, on the model and in the real program, and what is said about old ones, too many and a list that was not saved |
 | `PaneTests.cs` | `PaneTests` | One file list without a window |
 | `LoginTests.cs` | `LoginTests` | `LoginModel` |
@@ -488,6 +489,8 @@ sequenceDiagram
 * Beside the folder of each copy are `<guid>.json` (`EditRecord`: server, path, and the SHA-256 of what the server is known to have) and `<guid>.lock`. The lock is an open file. Windows closes it with the process, so a copy whose lock can be taken belongs to no running app.
 * The hash is taken out of the record before each upload and comes back when it arrived. So a record with a hash always means "the server had exactly this".
 * At the start `MainModel.AskAboutLeftoversAsync` calls `EditFolder.FindLeftovers`. It deletes a copy only when its hash matches and nothing else is in the folder. Without a usable record a copy counts as changed. Links are never followed.
+* After a login `MainModel.OfferLeftoversAsync` calls it again with the `EditOrigin` of the session. Then it returns only copies whose record has the same host, port and user and that are plain files. A copy kept at the start (`Kept`) comes again, one kept after a login (`KeptAfterLogin`) does not.
+* "Send" makes an `EditedFile` out of the record (`Leftover.Reopen`) and `EditsModel.Send` puts it in the list of open files. Its first check sends it like any save, with the recorded size and time in `Replaces`. So there is no second way to the server, and the question about a changed file is the same. Two copies of one file do not replace each other in silence either, because the queue looks at the file once more before it replaces it.
 
 ### Dragging files from the server to Explorer
 
@@ -619,6 +622,7 @@ These rules protect the files and passwords of the user. Do not weaken one to ma
 | A name Windows cannot hold is refused, never changed | `WindowsNames`, `TransferRunner.RefuseBadLocalName`, `OfferedFiles.Usable`, `VirtualFiles.Write` |
 | A file from the server is never run | `Editors.StartInfo` |
 | A copy that an earlier run left behind is deleted quietly only when the server had exactly this content | `EditFolder.FindLeftovers`, `CopyFile.DeleteIfSame` |
+| Such a copy is sent only when the user says so, and only to the server, port and user it came from | `EditOrigin.Is`, `MainModel.OfferLeftoversAsync`, `EditsModel.Send` |
 | Synchronising changes nothing before the list was shown, and checks each delete again | `SyncModel`, `FolderSync.DeleteAsync` |
 | A damaged `sites.json` is moved aside. One from a newer version is not changed | `SiteStore.Load`, `SiteStore.Writable` |
 

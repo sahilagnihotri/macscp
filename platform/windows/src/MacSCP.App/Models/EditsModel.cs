@@ -14,6 +14,8 @@ public sealed class EditRow(EditedFile file) : Observable
     /// <summary>The job that brings the copy or sends it back, while there is one.</summary>
     internal Guid? Job { get; set; }
     internal string Program { get; set; } = "";
+    /// <summary>It is here only to be sent, and no editor was started for it. So the row and the copy go once the server has it.</summary>
+    internal bool IsOnlySent { get; set; }
     public string Name => File.Name;
     public string RemotePath => File.RemotePath;
     public string LocalPath => File.LocalPath;
@@ -86,7 +88,7 @@ public sealed class EditsModel : Observable
             if (_transfers.Queue != queue) return;   // Disconnected meanwhile.
             if (Rows.FirstOrDefault(r => r.RemotePath == path) is { } open)
             {
-                open.Program = program;
+                (open.Program, open.IsOnlySent) = (program, false);
                 if (open.IsHere) Start(program, open.LocalPath);
                 if (!open.IsProblem || open.IsHere) return;
                 Stop(open);   // It did not open. This is another try.
@@ -100,6 +102,16 @@ public sealed class EditsModel : Observable
             if (!_watching) _ = WatchAsync();
         }
         catch (MacScpException e) { _dialogs.Error($"Cannot edit \"{row.Name}\"", e.Message); }
+    }
+
+    /// <summary>A copy of an earlier run goes to the file it came from, like any save: when that one has changed since, the user is asked.</summary>
+    internal void Send(Leftover copy)
+    {
+        if (copy.Reopen() is not { } file) { copy.Dispose(); _dialogs.Error($"\"{copy.Name}\" was not sent", $"The copy is gone or is no plain file any more. Look here:\n{copy.Folder}"); return; }
+        var row = new EditRow(file) { IsOnlySent = true };
+        Rows.Add(row);
+        row.Tell("Saving to the server");
+        if (!_watching) _ = WatchAsync();
     }
 
     private void Queue(TransferQueue queue, EditRow row, TransferRequest request, string? from)
@@ -177,10 +189,19 @@ public sealed class EditsModel : Observable
         }
         else if (now is not null) row.File.SavedLater(now);
         if (row.File.HasUnsent && !current) return;
+        if (row.IsOnlySent && !row.File.HasUnsent) { Forget(row); return; }   // The list of transfers says that it arrived, and under which name.
         row.Tell((other is null ? $"Saved to the server at {DateTime.Now:T}" : $"Saved to the server as \"{other}\"") + (job.Reason is { } remark ? ", but " + remark : ""));
     }
 
-    public void OpenAgain(EditRow row) { if (row.IsHere) Start(row.Program, row.LocalPath); }
+    public void OpenAgain(EditRow row)
+    {
+        if (!row.IsHere) return;
+        if (row.Program.Length == 0) row.Program = Program(row.Name, false) ?? "";   // A copy of an earlier run.
+        if (row.Program.Length == 0) return;
+        row.IsOnlySent = false;
+        Start(row.Program, row.LocalPath);
+    }
+
     public void SendAgain(EditRow row)
     {
         if (row.Job is not { } job || !row.File.IsSending || _transfers.Queue is not { } queue) { row.File.SendAgain(); return; }
