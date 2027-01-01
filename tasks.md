@@ -5,11 +5,8 @@
 |----|------|-------------|--------|------|
 | W1 | Folder split | platform/osx/, shared/ | awaiting-verification (needs a Mac run) | W1-mac-verify |
 
-## CURRENT (2027-01-01) Windows version, third round: final runs
-All items are in Fixed.md. Plan: documentation/plans/done/2027-01-01-windows-small-items.md.
-| ID | Goal | Owned paths | Status | TODO |
-|----|------|-------------|--------|------|
-| R3.final | Full runs, every defect, both installers | platform/windows | in-progress (main session) | |
+## 2027-01-01 Windows version, third round
+Verified on 5f8b845 and closed: 631 Core and 217 App tests in debug and release, 0 skipped, 500 of 500 defects noticed, installer test passed. Results are in Fixed.md, what is left is in TODO.md. Nobody is working on anything now.
 
 ## 2027-01-01 Windows version, second round
 N1 to N4 are verified on 4cdebe1 and closed: 516 Core and 188 App tests in debug and release, installer test passed. Results are in Fixed.md, what is left is in TODO.md. Nobody is working on anything now.
