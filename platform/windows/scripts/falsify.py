@@ -347,6 +347,9 @@ M=[
 ('link: cancel for all means one kind',Q,'if (decision.Action == ConflictAction.Cancel) queue._answers[','if (false) queue._answers[','*.QueueTests'),
 ('link: taken for the agreed file',Q,' && entry.ReplaceLink == info.DestinationIsLink','','*LinkQueueTests'),
 ('link: put in the place of the agreed file on the way',R,'now is not null && now.Kind != agreedKind ||','','*LinkQueueTests'),
+('link: to a folder of this PC not replaced',T,'bool folderLink = overwrite && IsLinkToFolder(local);','bool folderLink = false;','*LinkQueueTests'),
+('link: folder in its place goes',T,'if (folderLink && IsLinkToFolder(local)) Dir','if (folderLink) Dir','*LinkQueueTests'),
+('link: mounted drive taken for one',T,'linkTarget.Contains("Volume{", StringComparison.OrdinalIgnoreCase)','false','*LinkQueueTests'),
 ('link: box for the rest does not name links','App/Views/Dialogs.cs','info.DestinationIsLink ? "other links"','false ? "other links"','*ServerWindowTests'),
 ('list of a swapped folder used',R,'if (real is not null && await source.RealFolderAsync(from, ct).ConfigureAwait(false) != real) throw Replaced(from);','','*.QueueTests'),
 # Picked links. Each of these stays in the folders of its test: what the links lead to is there, or is only looked up and never transferred.

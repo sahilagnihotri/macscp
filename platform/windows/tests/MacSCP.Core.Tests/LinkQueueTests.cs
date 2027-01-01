@@ -37,6 +37,50 @@ public sealed class LinkQueueTests(TestServer server) : QueueTestBase(server), I
         Assert.Equal("link new", Now("l3", "p3"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Replace_removes_only_a_link_to_a_folder_of_this_PC(bool dangling)
+    {
+        Remote("from", "new");
+        Directory.CreateDirectory(L("aim")); File.WriteAllText(L(@"aim\keep"), "keep");
+        Junction.Create(L("to"), L("aim"));
+        if (dangling) Directory.Move(L("aim"), L("moved"));
+        var resolver = new Resolver(ConflictAction.Overwrite);
+        await using var q = Queue(resolver, workers: 1);
+        var id = q.Enqueue(Down(R("from"), L("to")))[0];
+        await Settle(q);
+        Assert.Equal((TransferState.Done, null), (q.Find(id)!.State, q.Find(id)!.Reason));
+        Assert.True(Assert.Single(resolver.Asked).DestinationIsLink);
+        Assert.Equal("new", File.ReadAllText(L("to")));
+        Assert.Equal("keep", Assert.Single(Directory.GetFiles(L(dangling ? "moved" : "aim")).Select(File.ReadAllText)));
+    }
+
+    [Fact]
+    public async Task A_folder_that_took_the_place_of_the_link_stays()
+    {
+        TestServer.Shell($"head -c 20000000 /dev/zero > {R("from")}");
+        Directory.CreateDirectory(L("aim")); File.WriteAllText(L(@"aim\keep"), "keep");
+        Junction.Create(L("to"), L("aim"));
+        bool swapped = false;
+        // Straight to the session: nobody asks again, so its own check is the only one.
+        await Assert.ThrowsAsync<MacSCP.Core.MacScpException>(() => server.Session.DownloadAsync(R("from"), L("to"), overwrite: true, progress: (at, _) =>
+        {
+            if (swapped || at == 0) return;
+            swapped = true;
+            Directory.Delete(L("to"), recursive: false); Directory.CreateDirectory(L("to"));
+        }));
+        Assert.True(swapped);
+        Assert.True(Directory.Exists(L("to")));   // Even an empty one.
+        Assert.Equal("keep", File.ReadAllText(L(@"aim\keep")));
+    }
+
+    [Theory]
+    [InlineData(@"\\?\Volume{00000000-0000-0000-0000-000000000000}\", true)]
+    [InlineData(@"\??\volume{00000000-0000-0000-0000-000000000000}\", true)]
+    [InlineData(@"C:\Volumes\a", false)]
+    public void A_mounted_drive_is_no_link_to_a_folder(string target, bool drive) => Assert.Equal(drive, MacSCP.Core.Sftp.SftpSession.IsDrive(target));
+
     [Fact]
     public async Task A_link_that_took_the_place_of_the_agreed_file_is_asked_about()
     {

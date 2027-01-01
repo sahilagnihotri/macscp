@@ -24,6 +24,7 @@ server gets a tab of its own. The layout and the keys follow WinSCP Commander. W
   transfers names it. It is never deleted for you, because nobody can prove whose it is.
 - Ask when a file exists: replace, keep both, skip or cancel, for one file or for the rest of the transfer.
   An answer for the rest that was given about a file does not count for links. The first link asks again, and that answer counts for the other links.
+  "Replace" for a link removes only the link, never what it leads to.
 - Create, rename and delete, and change the rights of files on the server.
 - Mark every download as coming from the internet, as a browser does, so that Windows checks a program before it runs.
   Files dragged to Explorer are marked too. Another program that takes dragged files decides that itself.

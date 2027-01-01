@@ -18,14 +18,15 @@ public sealed partial class SftpSession
     /// continued. A cancelled or failed transfer keeps the part file.
     /// </summary>
     /// <param name="partId">Goes into the name of the part file. Transfers with another id never continue it.</param>
-    /// <param name="overwrite">Without it a file that is there, or appears meanwhile, is left alone and the transfer fails.</param>
+    /// <param name="overwrite">Without it a file that is there, or appears meanwhile, is left alone and the transfer fails. A link to a folder counts as a file: only the link goes.</param>
     /// <param name="ensureSame">Called when everything has arrived, just before an old file goes. Throws when that is not the one that may go. The part file stays.</param>
     public async Task DownloadAsync(string remote, string local, bool resume = false, bool overwrite = false, string? partId = null, Action<long, long>? progress = null, Func<Task>? ensureSame = null, CancellationToken ct = default)
     {
         WindowsNames.CheckDownload(remote, local);
         var info = await StatAsync(remote, ct).ConfigureAwait(false);
         if (info.Kind != FileKind.File) throw MacScpException.Local($"{remote} is not a regular file");
-        if (Directory.Exists(local) || !overwrite && File.Exists(local)) throw MacScpException.AlreadyExists(local);
+        bool folderLink = overwrite && IsLinkToFolder(local);
+        if (!folderLink && Directory.Exists(local) || !overwrite && File.Exists(local)) throw MacScpException.AlreadyExists(local);
         long total = info.Size;
         var part = PartPath(local, partId);
         var replaced = File.Exists(local) ? File.GetAttributes(local) : 0;
@@ -55,6 +56,9 @@ public sealed partial class SftpSession
                 File.SetLastWriteTimeUtc(file, info.Modified.UtcDateTime);
             }
             if (overwrite && ensureSame is not null) await ensureSame().ConfigureAwait(false);
+            // Windows moves nothing over a folder, and a link to one is a folder to it. Not recursive, so what it leads to stays,
+            // and a real folder that took its place meanwhile goes only when it is empty.
+            if (folderLink && IsLinkToFolder(local)) Directory.Delete(local, recursive: false);
             try { File.Move(part, local, overwrite); }
             catch (IOException) when (!overwrite && File.Exists(local)) { throw MacScpException.AlreadyExists(local); }
             if ((replaced & FileAttributes.Hidden) != 0)
@@ -212,6 +216,19 @@ public sealed partial class SftpSession
         await RemoveFileAsync(part, ct).ConfigureAwait(false);
         return true;
     }
+
+    private static bool IsLinkToFolder(string local)
+    {
+        try
+        {
+            var item = new DirectoryInfo(local);
+            return item.Exists && item.Attributes.HasFlag(FileAttributes.ReparsePoint) && item.LinkTarget is { } target && !IsDrive(target);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// <summary>A drive that is mounted in a folder can look like a link, and removing that would take the drive away from there.</summary>
+    internal static bool IsDrive(string linkTarget) => linkTarget.Contains("Volume{", StringComparison.OrdinalIgnoreCase);
 
     private static void CheckReplaceable(string local, FileAttributes attributes)
     {

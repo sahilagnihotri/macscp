@@ -27,3 +27,7 @@
 - A plain download of a folder never compared the real path, so a folder above a picked target that was swapped for a link was followed. Files were checked. Now a folder is checked too whenever it is known where it was, and so is everything below it.
 - When the target itself becomes a link, it was refused before as well. So the test has to swap a folder above it.
 - Old paused downloads in the kept list without that folder go on as before, without the check.
+
+## Replace for a link to a folder on this PC
+- It failed with "already exists". Now only the link is removed, after all bytes have arrived and after the last look, and only when it is still a link. What it leads to stays. A link that leads nowhere works too.
+- A drive that is mounted in a folder is refused as before. Not tried with a real mount: `mklink` takes no drive that does not exist, and a real one is not to be mounted for a test.
