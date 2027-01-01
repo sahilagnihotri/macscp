@@ -160,11 +160,11 @@ public sealed class WindowTests : IDisposable
         for (int i = 0; i < 300; i++) File.WriteAllText(Path.Combine(Files, "sub", $"n{i}"), "");
         await pane.GoAsync(Path.Combine(Files, "sub"));
         list.ScrollIntoView(pane.Rows[^1]);
-        Pump();
+        var scroll = All<ScrollViewer>(list).First();
+        await Ui.UntilAsync(() => { Pump(); return scroll.VerticalOffset > 200; }, "the list to scroll");
         w.Current.LocalView.FocusPath();
         var m = w.Current.Model;
         m.Active = m.Remote;
-        var scroll = All<ScrollViewer>(list).First();
         double before = scroll.VerticalOffset;
         Assert.True(before > 200);
         MouseDown(onRow ? All<ListViewItem>(list).Single(r => (r.Content as Row)?.Name == "n296") : scroll);

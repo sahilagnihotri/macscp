@@ -20,6 +20,7 @@ server gets a tab of its own. The layout and the keys follow WinSCP Commander. W
   login to the same server and user. They are paused until you continue them.
 - Ask when a file exists: replace, keep both, skip or cancel, for one file or for the rest of the transfer.
 - Create, rename and delete, and change the rights of files on the server.
+- Mark every download as coming from the internet, as a browser does, so that Windows checks a program before it runs.
 - Drag files between the panes, and to and from Explorer on either side. Explorer fetches files of the server itself and shows its own window with progress and Cancel.
 - Move files to another folder on the same side, make empty files, select by name, count the size of folders, and change the rights of everything in a folder.
 - Bookmarks for folders, kept for each server.

@@ -78,7 +78,7 @@ What may depend on what:
 
 ## 2. Files and classes
 
-The source has 115 C# files and 10 XAML files: 37 and 10 in the app, 34 in Core, 23 in the app tests, 20 in the Core tests, 1 beside the installer.
+The source has 124 C# files and 10 XAML files: 38 and 10 in the app, 36 in Core, 26 in the app tests, 23 in the Core tests, 1 beside the installer.
 
 ### Project files
 
@@ -254,6 +254,7 @@ The source has 115 C# files and 10 XAML files: 37 and 10 in the app, 34 in Core,
 | `SiteTests.cs` | `SiteTests`, `SshConfigTests` | Site file, Credential Manager, ssh config import |
 | `EditTests.cs` | `EditFolderTests`, `EditorTests` | Local copies and starting editors |
 | `LeftoverTests.cs` | `LeftoverTests` | Copies that an earlier run left behind |
+| `FileTreeTests.cs` | `FileTreeTests` | The size and the rights of everything inside a folder |
 | `SyncTests.cs` | `SyncTests` | Comparing, copying and deleting |
 | `OfferedFilesTests.cs` | `OfferedFilesTests` | Files for another program: safe names, reading, lost connections |
 | `VectorTests.cs` | `VectorTests` | The cases in `../../shared/test-vectors`, which the Mac version reads too |
@@ -279,7 +280,8 @@ The source has 115 C# files and 10 XAML files: 37 and 10 in the app, 34 in Core,
 | `ShellTests.cs` | `ShellTests` | Recycle Bin, remembered settings, number formats |
 | `DragOutTests.cs` | `DragOutTests`, `DragOutLoginTests` | Dragging from the server: the COM calls of Explorer, the shell of Windows as the target, and the window |
 | `WindowTests.cs` | `WindowTests` | The real window without a server: keys, focus, screen reader, themes |
-| `ServerWindowTests.cs` | `ServerWindowTests` | The real window and dialogs with the test server |
+| `CommandTests.cs` | `CommandTests` | New file, move on the same side, select by name, properties of a folder, bookmarks |
+| `ServerWindowTests.cs`, `.Commands.cs`, `.Links.cs` | `ServerWindowTests` | The real window and dialogs with the test server |
 | `EndingTests.cs` | `EndingTests` | Windows or a setup ends the app, with and without something unfinished |
 | `SlowLink.cs` | `SlowLink` | A slow line to the test server, so that a transfer lasts long enough. The installer test uses it too |
 | `EndToEndTests.cs` | `EndToEndTests`, `EditingEndToEndTests` | The real program, worked from outside |

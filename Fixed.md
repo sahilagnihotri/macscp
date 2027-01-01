@@ -15,6 +15,7 @@
 - W-drag-close (68fd1de): closing the app or the tab, disconnecting and upgrading ask while Explorer still copies dragged files. After a yes the copy ends for good, and its connection is closed even when the login finishes at that very moment.
 - W-motw (0f93207): downloads get the mark of the web, so Windows checks a program before it runs. The mark says nothing about the server. The SmartScreen window itself was not tested.
 - W-offline-test (73b051d): "Send again" for an edited file did nothing when the last try was just ending, and a save during a paused upload was tried twice. Both corrected. A test failed twice on a busy PC; this defect gives the same failure, but it is not proven that it was the cause those two times.
+- W-queue-kept (755d09f): transfers that were not finished when the app ended are in the list again after the next login to the same server and user, paused. Nothing starts by itself, and no password is stored.
 - `scripts/falsify.py --check` tells in a second which defects no longer match the code. Two had stopped testing anything.
 - `scripts/falsify.py` runs the tests that noticed something once more without a defect. Before, a broken test server made every defect look noticed. That happened when a defect followed a link out of its test and changed the rights of the home folder of the test server. The tests wait up to four minutes now, because the PC can be very busy.
 - Files from Explorer can be dropped on the pane of this PC, and Windows copies them with its own window (20075b0).
@@ -44,7 +45,7 @@
 - Developer guides for working without help: `docs/ARCHITECTURE.md` (repo), `platform/windows/ARCHITECTURE.md`, `platform/osx/ARCHITECTURE.md` (5b31e76, e6e4ab9, 0e62a33, 7941ae1, cd0ec43, 0e8f5ad). Every source file, how the main things work with diagrams, safety rules, build system, releases, troubleshooting.
 - Tests that depended on timing (cebbda0, 406b517): one looked at the queue too early, one read a file during its replacement, one hoped to stop an opening in time. On a PC at 100% CPU up to ten tests ran into limits of 15 to 90 seconds. Measured: the transfers went on, only at 200 KB/s. The queue tests now fail when nothing moves for 45 seconds and not after a fixed time, other limits are wider, and the test of a lost connection counts from the break only. `test-installer.ps1` used an old setup file without saying so, now it rebuilds it.
 - Final figures, 2026-12-31: 507 tests, none skipped, 95.4% of the lines of the Windows version, 169 of the 171 lines that the last reviews changed. The two others handle a second failure while cleaning up.
-- The notes of the workers (agent-notes/) are merged into this file and TODO.md. The originals are in git at 6052a06.
+- The notes of the workers (agent-notes/) are merged into this file and TODO.md. The originals are in git at 6052a06, those of the second round at 755d09f.
 - Every safety rule has a deliberate defect in `scripts/falsify.py` that the tests must notice.
 
 ## 2026-12-14 M3 site store, Keychain, ssh_config import
