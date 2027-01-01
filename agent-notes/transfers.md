@@ -12,3 +12,7 @@
 - "Replace" for a folder onto a link removes the link and makes a folder. Nothing is written through it, whatever the answer.
 - Links dragged to Explorer are still left out (OfferedFiles.cs, not part of this item).
 - `MainTests.A_folder_directly_below_the_root_goes_only_after_its_full_path_was_shown` fails at a9aacdd without these changes too.
+
+## W-recheck-test
+- The swap cannot be timed from outside, so the queue has `Listed`, a call for tests between the reading of a folder and the check after it.
+- Without the check, the names of the other folder got into the queue (57 tests of QueueTests passed with it, 0 skipped).

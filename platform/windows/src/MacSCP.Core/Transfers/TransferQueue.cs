@@ -56,6 +56,8 @@ public sealed class TransferQueue : IAsyncDisposable
     public int RefusedTransitions { get; private set; }
     /// <summary>How many queued jobs the workers looked at to find their next one. For tests.</summary>
     internal long Looked { get; private set; }
+    /// <summary>Called when a source folder was read, before anything is done with its list. For tests, which have no other way to meet that moment.</summary>
+    internal Action<string>? Listed { get; init; }
     /// <summary>Another number after every change that <see cref="Unfinished"/> tells about. Progress is none.</summary>
     internal long Revision { get { lock (_lock) return field; } private set; }
 
@@ -449,6 +451,7 @@ public sealed class TransferQueue : IAsyncDisposable
             }
         }
         public PartFiles Parts => queue._parts;
+        public void Listed(string folder) => queue.Listed?.Invoke(folder);
         public void SetSourceFolder(string folder) { lock (queue._lock) { queue.Revision++; queue.Update(entry, j => j with { SourceFolder = folder }); } }
         public void SetReplaced(FileEntry file) { lock (queue._lock) { queue.Revision++; queue.Update(entry, j => j with { Replaced = file }); } }
         public void SetTotal(long bytes) { lock (queue._lock) queue.Update(entry, j => j with { TotalBytes = bytes }); }

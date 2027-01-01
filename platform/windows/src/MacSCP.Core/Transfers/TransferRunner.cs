@@ -31,6 +31,8 @@ internal interface IJobHooks
     /// <summary>What is known about part files, for all jobs of the queue.</summary>
     PartFiles Parts { get; }
     void Progress(long done, long total, double speed, TimeSpan? remaining);
+    /// <summary>A source folder was read, and nothing was done with its list yet.</summary>
+    void Listed(string folder);
 }
 
 /// <summary>Runs one job on one session. Keeps no state.</summary>
@@ -287,6 +289,7 @@ internal static class TransferRunner
         bool upload = job.Request.Direction == TransferDirection.Upload;
         var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var (found, hidden) = await source.ListCountingAsync(from, ct).ConfigureAwait(false);
+        hooks.Listed(from);
         if (real is not null && await source.RealFolderAsync(from, ct).ConfigureAwait(false) != real) throw Replaced(from);
         foreach (var child in found.OrderBy(c => c.Name, StringComparer.Ordinal))
         {

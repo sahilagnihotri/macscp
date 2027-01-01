@@ -529,6 +529,36 @@ public sealed class QueueTests(TestServer server) : QueueTestBase(server), IClas
         Assert.False(File.Exists(L(@"swapped\sub\f")));
     }
 
+    [Theory]
+    [InlineData(TransferDirection.Upload)]
+    [InlineData(TransferDirection.Download)]
+    public async Task A_list_read_while_the_folder_was_swapped_for_a_link_is_not_used(TransferDirection direction)
+    {
+        bool up = direction == TransferDirection.Upload;
+        // Whoever reads "picked" now gets the names of "other".
+        foreach (var (folder, file) in new[] { ("picked", "mine"), ("other", "theirs") })
+            if (up) { Directory.CreateDirectory(L(folder)); File.WriteAllText(Path.Combine(L(folder), file), file); }
+            else TestServer.Shell($"mkdir {R(folder)} && printf {file} > {R(folder)}/{file}");
+        int listed = 0;
+        await using var q = new TransferQueue(_ => server.ConnectAsync(), retryDelay: TimeSpan.FromMilliseconds(100), remover: new OnlyInside(server.Local))
+        {
+            Listed = _ =>
+            {
+                listed++;
+                if (up) { Directory.Move(L("picked"), L("was")); Junction.Create(L("picked"), L("other")); }
+                else TestServer.Shell($"mv {R("picked")} {R("was")} && ln -s {R("other")} {R("picked")}");
+            },
+        };
+        q.Enqueue(up ? Up(L("picked"), R("copy"), true) : Down(R("picked"), L("copy"), true) with { Move = true });   // A plain download may read what the server likes.
+        await Settle(q);
+        Assert.Equal(1, listed);
+        // The folder itself fails, and not one name of the list gets into the queue.
+        var job = Assert.Single(q.Snapshot());
+        Assert.Equal(TransferState.Failed, job.State);
+        Assert.Contains("was replaced", job.Reason);
+        Assert.Equal("theirs mine", up ? $"{Path.GetFileName(Directory.GetFiles(L("other")).Single())} {Path.GetFileName(Directory.GetFiles(L("was")).Single())}" : TestServer.Shell($"echo $(ls {R("other")}) $(ls {R("was")})"));
+    }
+
     [Fact]
     public async Task Names_that_differ_only_in_case_never_replace_each_other()
     {
