@@ -7,7 +7,7 @@
   scripts/test-installer.ps1                    tests artifacts/installer, builds it first when it is missing or older than the sources
   scripts/test-installer.ps1 -Falsify           builds broken installers and checks that this test refuses each of them
   scripts/test-installer.ps1 -Setup FILE        tests another installer. Its MacSCP.cer must lie next to it
-  scripts/test-installer.ps1 -SkipEndToEnd      without the two end to end tests and the upgrade during a transfer (3 min, need the disposable SFTP container)
+  scripts/test-installer.ps1 -SkipEndToEnd      without the four end to end tests and the upgrade during a transfer (3 min, need the disposable SFTP container)
   scripts/test-installer.ps1 -SkipEndToEnd -Transfer     with the upgrade during a transfer all the same
 #>
 param([string]$Setup, [switch]$SkipEndToEnd, [switch]$Transfer, [switch]$Falsify)
@@ -258,7 +258,7 @@ try {
             if (Test-Path $tests) {
                 $before = $env:MACSCP_EXE
                 $env:MACSCP_EXE = $exe
-                try { $output = & $tests --progress off --timeout 3m --filter-class '*EndToEndTests' 2>&1 | Out-String; $code = $LASTEXITCODE }
+                try { $output = & $tests --progress off --timeout 6m --filter-class '*EndToEndTests' 2>&1 | Out-String; $code = $LASTEXITCODE }
                 catch { $output = "$_" }
                 finally { $env:MACSCP_EXE = $before }
             }
@@ -268,7 +268,7 @@ try {
         }
         if (-not $output) { throw "FAILED: $tests is missing. Build it with scripts/test.ps1." }
         Write-Host $output
-        Assert ($code -eq 0 -and $output -match '(?m)^\s*total:\s*2\s*$' -and $output -match '(?m)^\s*succeeded:\s*2\s*$' -and $output -match '(?m)^\s*skipped:\s*0\s*$') 'both end to end tests ran against the installed program and passed, none was skipped'
+        Assert ($code -eq 0 -and $output -match '(?m)^\s*total:\s*4\s*$' -and $output -match '(?m)^\s*succeeded:\s*4\s*$' -and $output -match '(?m)^\s*skipped:\s*0\s*$') 'all four end to end tests ran against the installed program and passed, none was skipped'
     }
 
     # An older version for the upgrade: the same app with two more files and one that differs.
