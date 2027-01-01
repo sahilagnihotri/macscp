@@ -1,5 +1,5 @@
 # What each user is asked, in this order. Tests add users of their own whose names begin with "once", because a code counts one time.
-auth requisite pam_ask.so for=code,once*,phone,rude,keypass ask=Password:_ want=testpass
+auth requisite pam_ask.so for=code,once*,phone,rude,keypass,google* ask=Password:_ want=testpass
 # This one says only after the code that the password was wrong.
 auth required pam_ask.so for=late ask=Password:_ want=testpass
 auth required pam_ask.so for=late ask=Verification_code:_ want=424242
@@ -9,6 +9,8 @@ auth requisite pam_ask.so for=code echo ask=Verification_code:_ want=424242 say=
 auth requisite pam_ask.so for=once* ask=One-time_password:_ want=424242 once
 auth requisite pam_ask.so for=phone ask=Passcode_or_1_for_a_push:_ want=1 wait=4
 auth requisite pam_ask.so for=rude rude want=424242
+# The real module of Google Authenticator, for users who have its file: google* after the password, keygoogle* after the key.
+auth required pam_google_authenticator.so nullok
 auth required pam_permit.so
 account required pam_permit.so
 session required pam_permit.so

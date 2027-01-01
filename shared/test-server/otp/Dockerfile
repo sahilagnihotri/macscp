@@ -1,5 +1,5 @@
 FROM alpine:3.20
-RUN apk add --no-cache openssh-server-pam openssh-sftp-server linux-pam && apk add --no-cache --virtual build gcc musl-dev linux-pam-dev
+RUN apk add --no-cache openssh-server-pam openssh-sftp-server linux-pam google-authenticator && apk add --no-cache --virtual build gcc musl-dev linux-pam-dev
 COPY pam_ask.c /tmp/
 RUN gcc -shared -fPIC -o /lib/security/pam_ask.so /tmp/pam_ask.c -lpam && apk del build && ssh-keygen -A
 COPY sshd_config /etc/ssh/sshd_config

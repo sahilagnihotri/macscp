@@ -6,3 +6,9 @@
 - A link to such a name, and half a surrogate pair in a name of this PC, gave an exception of the library that nothing handled. Now they give the same message.
 - A folder that holds such a name is refused before anything directly in it is deleted. Folders beside it that were deleted earlier in the same tree are gone.
 - A file whose real name contains U+FFFD is refused too, because it cannot be told from the others.
+
+## W-otp-real
+- The container has the real `pam_google_authenticator.so` (1.09, from Alpine 3.20) now. Each test makes a user with the program `google-authenticator` (`-t -d -f -C -q -r 3 -R 30 -w 3 -e 1`) and computes the code from the secret (RFC 6238), by the clock of the container.
+- Passed without a change in the app: password and code, key and code, one code for two sessions, a used code refused and asked again, the code for a lost phone. With a wrong step of 31 seconds in the test both cases fail, so the module really checks.
+- Not tried: a real Duo server and Windows OpenSSH.
+- A condition with a jump in the PAM file (`success=1`) breaks `pam_setcred` of every user in OpenSSH 9.7. So the module stands in the chain with `nullok` and skips users without its file.

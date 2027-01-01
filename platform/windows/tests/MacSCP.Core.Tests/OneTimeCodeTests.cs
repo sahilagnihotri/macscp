@@ -82,6 +82,32 @@ public sealed class OneTimeCodeTests : IDisposable
         Assert.Equal("PIN sent by mail:", Assert.Single(Assert.Single(user.Asked).Prompts).Text);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_real_google_authenticator(bool withKey)
+    {
+        var name = OtpServer.NewGoogleUser(withKey);
+        try
+        {
+            var (code, emergency) = OtpServer.GoogleCodes(name);
+            var authentication = withKey ? OtpServer.Key : null;
+            var user = new Answers(code);
+            await using (var opener = new SessionOpener(OtpServer.Settings(name, user, authentication)))
+            {
+                await using var list = await opener.OpenAsync(TestContext.Current.CancellationToken);
+                await using var transfers = await opener.OpenAsync(TestContext.Current.CancellationToken);
+                Assert.Equal("/home/" + name, await transfers.RealPathAsync("."));
+                Assert.Equal(new LoginPrompt("Verification code:", true), Assert.Single(Assert.Single(user.Asked).Prompts));
+            }
+            // The module takes no code twice. The code for a lost phone is asked for in the same way.
+            user = withKey ? new(code, emergency) : new(code, TestServer.Password, emergency);
+            await using (await LogInAsync(OtpServer.Settings(name, user, authentication))) { }
+            Assert.Equal(withKey ? [false, true] : [false, true, true], user.Asked.Select(q => q.IsRefused));
+        }
+        finally { OtpServer.Remove(name); }
+    }
+
     [Fact]
     public async Task A_key_that_is_refused_leads_to_no_question()
     {
