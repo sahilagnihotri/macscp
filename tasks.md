@@ -5,6 +5,15 @@
 |----|------|-------------|--------|------|
 | W1 | Folder split | platform/osx/, shared/ | awaiting-verification (needs a Mac run) | W1-mac-verify |
 
+## CURRENT (2027-01-01) Windows version, third round: smaller open items
+Plan, decisions, owned paths and rules: documentation/plans/2027-01-01-windows-small-items.md.
+| ID | Goal | Owned paths | Status | TODO |
+|----|------|-------------|--------|------|
+| R3.transfers | Links, older part files | see plan | in-progress | W-link-target-all, W-picked-links, W-recheck-test, W-part-orphans-old |
+| R3.server | Delete near the root, names that are not UTF-8, one time codes | see plan | in-progress | W-delete-near-root, W-bad-utf8, W-otp-real, W-otp-info, W-otp-sessions |
+| R3.window | Kept list, left copies, drag and drop | see plan | in-progress | W-kept-limits, W-edit-leftovers-rest, W-drop-first-move, W-drag-limits, W-drag-leave |
+| R3.checks | Defects seen only by a hang, ARM64, large drag | see plan | in-progress | W-falsify-hang, W-arm64, W-drag-check |
+
 ## 2027-01-01 Windows version, second round
 N1 to N4 are verified on 4cdebe1 and closed: 516 Core and 188 App tests in debug and release, installer test passed. Results are in Fixed.md, what is left is in TODO.md. Nobody is working on anything now.
 
