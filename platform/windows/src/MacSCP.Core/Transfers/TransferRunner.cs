@@ -254,7 +254,7 @@ internal static class TransferRunner
         if (!src.IsDirectory) throw MacScpException.Local(src.Kind == FileKind.Symlink ? $"{from} is a link, which is not followed" : $"{from} is not a folder");
 
         string? real = null;
-        if (NeedsRealFolder(job))
+        if (NeedsRealFolder(job) || job.SourceFolder is not null)   // A download of a picked link knows it too, and promises to read only that.
         {
             real = await source.RealFolderAsync(from, ct).ConfigureAwait(false);
             if (job.SourceFolder is { } around && real != source.Join(around, source.LastComponent(from))) throw Replaced(from);

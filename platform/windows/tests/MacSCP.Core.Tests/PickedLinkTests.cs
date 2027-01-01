@@ -106,6 +106,60 @@ public sealed class PickedLinkTests(TestServer server) : QueueTestBase(server), 
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_folder_on_the_way_to_the_target_that_was_swapped_is_not_read(bool duringTheList)
+    {
+        // "sub" stays a folder all the time. What is swapped for a link is the folder around it.
+        TestServer.Shell($"mkdir -p {R("t")}/real/sub {R("t")}/private/sub && cd {R("t")} && printf own > real/sub/f && printf private > private/sub/secret && ln -s real/sub folder");
+        void Swap() => TestServer.Shell($"cd {R("t")} && mv real was && ln -s private real");
+        var folder = await Follow(Down(R("t") + "/folder", L("t-folder"), true));
+        int listed = 0;
+        await using var q = new TransferQueue(_ => server.ConnectAsync(), retryDelay: TimeSpan.FromMilliseconds(100), remover: new PermanentRemover()) { Listed = _ => { if (listed++ == 0 && duringTheList) Swap(); } };
+        if (!duringTheList) Swap();
+        q.Enqueue([folder]);
+        await Settle(q);
+        Assert.Equal(duringTheList ? 1 : 0, listed);
+        var job = Assert.Single(q.Snapshot());   // Not one name of the other folder.
+        Assert.Equal(TransferState.Failed, job.State);
+        Assert.Contains("was replaced", job.Reason);
+        Assert.Empty(Directory.Exists(L("t-folder")) ? Directory.GetFileSystemEntries(L("t-folder")) : []);
+    }
+
+    [Fact]
+    public async Task A_folder_below_the_target_that_was_swapped_is_not_read()
+    {
+        TestServer.Shell($"mkdir -p {R("t")}/real/a/b {R("t")}/private/b && cd {R("t")} && printf own > real/a/b/f && printf private > private/b/secret && ln -s real folder");
+        await using var q = Queue(workers: 1);
+        bool swapped = false;
+        // "a" was read and checked, and "b" from its list waits.
+        q.Changed += (_, j) => { if (!swapped && j.Request.RemotePath.EndsWith("/a/b", StringComparison.Ordinal)) { swapped = true; TestServer.Shell($"cd {R("t")} && mv real/a was && ln -s ../private real/a"); } };
+        q.Enqueue([await Follow(Down(R("t") + "/folder", L("t-folder"), true))]);
+        await Settle(q);
+        Assert.True(swapped);
+        Assert.Contains("was replaced", Assert.Single(q.Snapshot(), j => j.State == TransferState.Failed).Reason);
+        Assert.Empty(Directory.GetFiles(server.Local, "secret", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task A_folder_directly_below_the_root_and_one_kept_since_the_last_start_still_arrive()
+    {
+        TestServer.Shell($"mkdir -p {R("k")}/real/sub && printf one > {R("k")}/real/sub/one && ln -s real {R("k")}/folder && ln -s /media {R("k")}/top");
+        var top = await Follow(Down(R("k") + "/top", L("k-top"), true));
+        Assert.Equal(("/media", "/", null), (top.Request.RemotePath, top.SourceFolder, top.Refused));
+        var picked = await Follow(Down(R("k") + "/folder", L("k-folder"), true));
+        var left = new TransferJob(Guid.NewGuid(), picked.Request) { SourceFolder = picked.SourceFolder, State = TransferState.Paused, IsLeftOver = true };
+        await using var q = Queue();
+        Assert.True(q.Restore([left], []));
+        q.Resume(left.Id);
+        q.Enqueue([top]);
+        await Settle(q);
+        Assert.All(q.Snapshot(), j => Assert.Equal(TransferState.Done, j.State));
+        Assert.Equal("one", File.ReadAllText(L(@"k-folder\sub\one")));
+        Assert.Equal(TestServer.Shell("ls /media | sort | tr '\\n' ' '").Trim(), string.Join(' ', Directory.GetDirectories(L("k-top")).Select(Path.GetFileName).Order(StringComparer.Ordinal)));
+    }
+
+    [Theory]
     [InlineData(TransferDirection.Upload, ConflictAction.Overwrite)]
     [InlineData(TransferDirection.Upload, ConflictAction.KeepBoth)]
     [InlineData(TransferDirection.Upload, ConflictAction.Skip)]

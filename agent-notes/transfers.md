@@ -22,3 +22,8 @@
 - Long names were cut for part names, so the name is made again with the id that was found and compared.
 - A first test had `...AB` and `...ab` in one folder. On Windows that is one file, so the second write went into the first.
 - The folder is read once for each queue. An old part file that appears later is not named.
+
+## Gap found by the review of a0ac539
+- A plain download of a folder never compared the real path, so a folder above a picked target that was swapped for a link was followed. Files were checked. Now a folder is checked too whenever it is known where it was, and so is everything below it.
+- When the target itself becomes a link, it was refused before as well. So the test has to swap a folder above it.
+- Old paused downloads in the kept list without that folder go on as before, without the check.
