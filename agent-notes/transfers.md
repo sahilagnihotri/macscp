@@ -16,3 +16,9 @@
 ## W-recheck-test
 - The swap cannot be timed from outside, so the queue has `Listed`, a call for tests between the reading of a folder and the check after it.
 - Without the check, the names of the other folder got into the queue (57 tests of QueueTests passed with it, 0 skipped).
+
+## W-part-orphans-old
+- Two older names exist: `<name>.<12 hex>.macscp-part` and `<name>.macscp-part`. The finished transfer names those beside its target, once for each queue, three at most and then how many more. Nothing is deleted.
+- Long names were cut for part names, so the name is made again with the id that was found and compared.
+- A first test had `...AB` and `...ab` in one folder. On Windows that is one file, so the second write went into the first.
+- The folder is read once for each queue. An old part file that appears later is not named.

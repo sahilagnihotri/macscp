@@ -109,6 +109,55 @@ public sealed class PartFileTests(TestServer server) : QueueTestBase(server), IC
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_part_with_a_name_from_before_is_named_once_and_stays(bool up)
+    {
+        Directory.CreateDirectory(L("to")); TestServer.Shell($"mkdir {R("to")}");
+        File.WriteAllText(L("source"), "new"); TestServer.Shell($"printf new > {R("source")}");
+        TransferRequest To(string name) => up ? Up(L("source"), R("to") + "/" + name) : Down(R("source"), Path.Combine(L("to"), name));
+        void Put(string name) { if (up) TestServer.Shell($"printf old > {R("to")}/{name}"); else File.WriteAllText(Path.Combine(L("to"), name), "old"); }
+        string longName = new('n', 250), id = ".0123456789ab", plain = "a.bin" + Part, withId = "a.bin" + id + Part, gone = "a.bin.222222222222" + Part, folder = "a.bin.333333333333" + Part;
+        string cut = longName[..(255 - id.Length - Part.Length)] + id + Part;
+        string[] others = ["b.bin" + Part, "b.bin" + id + Part, "xa.bin" + id + Part, "a.bin.FFFFFFFFFFFF" + Part, "a.bin.more" + id + Part, "a.bin.notes" + Part];
+        foreach (var n in new[] { plain, withId, gone, cut }.Concat(others)) Put(n);
+        if (up) TestServer.Shell($"mkdir {R("to")}/{folder}"); else Directory.CreateDirectory(Path.Combine(L("to"), folder));
+
+        await using var q = Queue(policy: ConflictPolicy.Overwrite, workers: 1);
+        async Task<string?> SendAsync(string name)
+        {
+            var id = q.Enqueue(To(name))[0];
+            await Settle(q);
+            Assert.Equal(TransferState.Done, q.Find(id)!.State);
+            return q.Find(id)!.Reason;
+        }
+        Assert.Null(await SendAsync("c.bin"));   // Reads the folder. None of them is beside this one.
+        if (up) TestServer.Shell($"rm {R("to")}/{gone}"); else File.Delete(Path.Combine(L("to"), gone));
+        var told = await SendAsync("a.bin");
+        Assert.EndsWith($"left there: {withId}, {plain}", told);
+        Assert.Null(await SendAsync("a.bin"));
+        Assert.EndsWith($"left there: {cut}", await SendAsync(longName));
+
+        Assert.Equal(new[] { "a.bin", "c.bin", longName, plain, withId, cut, folder }.Concat(others).Order(StringComparer.Ordinal), await NamesAsync(To("a.bin")));
+        foreach (var n in new[] { plain, withId, cut }.Concat(others))
+            Assert.Equal("old", up ? TestServer.Shell($"cat {R("to")}/{n}") : File.ReadAllText(Path.Combine(L("to"), n)));
+    }
+
+    [Fact]
+    public async Task Of_many_parts_from_before_three_are_named()
+    {
+        Directory.CreateDirectory(L("to"));
+        TestServer.Shell($"printf new > {R("source")}");
+        foreach (char c in "12345") File.WriteAllText(L(@"to\a.bin." + new string(c, 12) + Part), "old");
+        await using var q = Queue(workers: 1);
+        var id = q.Enqueue(Down(R("source"), L(@"to\a.bin")))[0];
+        await Settle(q);
+        string N(char c) => "a.bin." + new string(c, 12) + Part;
+        Assert.EndsWith($"left there: {N('1')}, {N('2')}, {N('3')} and 2 more", q.Find(id)!.Reason);
+        Assert.Equal(6, Directory.GetFiles(L("to")).Length);
+    }
+
+    [Theory]
     [InlineData("a.0123456789ab01234567.macscp-part", true)]
     [InlineData("0123456789ab01234567.macscp-part", false)]
     [InlineData("a.0123456789ab.macscp-part", false)]

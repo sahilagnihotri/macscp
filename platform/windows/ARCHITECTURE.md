@@ -136,7 +136,7 @@ The source has 124 C# files and 10 XAML files: 38 and 10 in the app, 36 in Core,
 | `TransferQueue.cs` | `TransferQueue` | The list of jobs and its workers: start, pause, retry, ask, report |
 | `TransferRunner.cs` | `TransferRunner`, `IJobHooks`, `Outcome` | Carries out one job: checks, the question, the transfer, the removal of a moved original |
 | `PickedLink.cs` | `PickedLink`, `PickedTransfer` | Finds what a link leads to that the user picked by itself, or the reason to refuse it |
-| `PartFiles.cs` | `PartFiles` | Finds the part files that an older version of the same source left behind |
+| `PartFiles.cs` | `PartFiles` | Finds the part files that an older version of the same source left behind, and those with a name from before |
 | `KeptTransfers.cs` | `KeptTransfers`, `TransferOwner` | Keeps the unfinished jobs of a queue on the disk, and puts those of an earlier run into the list, paused |
 | `ConflictNaming.cs` | `ConflictNaming` | The new name for "keep both": `report (2).pdf` |
 | `OfferedFiles.cs` | `OfferedFiles`, `OfferedItem` | Files of the server that another program may fetch: the tree with safe names, and the connection for it |
@@ -249,7 +249,7 @@ The source has 124 C# files and 10 XAML files: 38 and 10 in the app, 36 in Core,
 | `SourceTests.cs` | `LocalSourceTests`, `RemoteSourceTests`, `RecordingRemover` | Both file sources |
 | `QueueRuleTests.cs` | `QueueRuleTests` | State transitions, new names, speed, without a server |
 | `MarkOfTheWebTests.cs` | `MarkOfTheWebTests` | The mark on downloads that makes Windows check a program |
-| `PartFileTests.cs` | `PartFileTests` | Which part files are removed after a new version, and which stay |
+| `PartFileTests.cs` | `PartFileTests` | Which part files are removed after a new version, which stay, and which are only named |
 | `KeptTransfersTests.cs` | `KeptTransfersTests` | Transfers kept between runs: what comes back, damaged lists, two programs at once |
 | `QueueTests.cs` | `QueueTestBase`, `QueueTests`, `ReplaceQueueTests` | The queue with real transfers |
 | `LinkQueueTests.cs` | `LinkQueueTests` | The question when a link is where a file goes |
@@ -407,7 +407,7 @@ sequenceDiagram
 2. **Workers.** Nothing a worker does for one job may grow with the length of the list, so the queue keeps the waiting jobs, the running jobs and the number of active ones apart (`Count` moves a job between them). Two workers run `TransferQueue.WorkAsync`. Each takes the first queued job that is due and whose target no other running job writes to (`IsClaimed`). A worker without work closes its session and waits.
 3. **Folders.** `TransferRunner.ExpandAsync` lists the folder, makes the target folder and returns one child for each entry. The folder job is then done and the children are queued. When a link is where the folder goes, the user is asked as for a file, and "Replace" removes the link before the folder is made. Links in the folder, special files and names Windows cannot hold become skipped jobs with a reason.
 4. **Files.** `TransferRunner.TransferFileAsync` finds the source without following a link, checks the target folder, and asks when the name is taken. The question says when a link is in the way, because "Replace" removes the link and does not write to what it points at: whoever made the link would choose that file.
-5. **Part file.** The bytes go into `<name>.<id>.macscp-part` beside the target. The id has two halves. The first 12 characters are made from the PC, user, server, port, direction and both paths, the last 8 also from the size and time of the source. So a part file is continued only for the same, unchanged source. When a new version of the source has arrived, the part files with the same first half are of no use any more and are removed (`TransferRunner.RemoveOlderAsync`). When it exists, the transfer resumes. An upload goes back one window (512 KB) first, because the last blocks may have arrived out of order.
+5. **Part file.** The bytes go into `<name>.<id>.macscp-part` beside the target. The id has two halves. The first 12 characters are made from the PC, user, server, port, direction and both paths, the last 8 also from the size and time of the source. So a part file is continued only for the same, unchanged source. When a new version of the source has arrived, the part files with the same first half are of no use any more and are removed (`TransferRunner.RemoveOlderAsync`). Part files with a name from before (`<name>.<12 characters>.macscp-part` and `<name>.macscp-part`) do not say whose they are. The finished transfer names them once for each queue, and they stay (`PartFiles.TakeFromBefore`). When it exists, the transfer resumes. An upload goes back one window (512 KB) first, because the last blocks may have arrived out of order.
 6. **Finish.** `ensureSame` looks at the target once more. If it changed since the answer, the user is asked again, in three rounds at most. Then the part file gets the real name. SFTP version 3 cannot rename over a file, so an upload deletes the old file and then renames. That short step cannot be cancelled.
 7. **Move.** `RemoveOriginalAsync` deletes the original only when it is still the file that was copied. The last job of a moved folder removes the folders that are empty now (`FinishMoveAsync`).
 

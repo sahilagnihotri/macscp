@@ -163,7 +163,20 @@ internal static class TransferRunner
             try { stamp = await target.FindAsync(to, ct).ConfigureAwait(false) is { Kind: FileKind.File } now && now.Size == src.Size ? FileStamp.Of(now) : null; }
             catch (Exception e) when (e is MacScpException or OperationCanceledException) { }   // The file has arrived. That counts.
         var kept = job.Request.Move ? await RemoveOriginalAsync(source, from, src, around).ConfigureAwait(false) : null;
-        return new Outcome.Done(remark is null || kept is null ? remark ?? kept : $"{remark}; {kept}", stamp);
+        string?[] remarks = [remark, kept, await TellFromBeforeAsync().ConfigureAwait(false)];
+        return new Outcome.Done(remarks.Any(r => r is not null) ? string.Join("; ", remarks.Where(r => r is not null)) : null, stamp);
+
+        // Nobody can prove whose these are, so they are named and never removed.
+        async Task<string?> TellFromBeforeAsync()
+        {
+            var names = new List<string>();
+            foreach (var old in hooks.Parts.TakeFromBefore(target, to))
+                try { if (await target.FindAsync(old, ct).ConfigureAwait(false) is { Kind: FileKind.File }) names.Add(target.LastComponent(old)); }
+                catch (Exception e) when (e is MacScpException or OperationCanceledException) { }   // The file has arrived. That counts.
+            if (names.Count == 0) return null;
+            var list = string.Join(", ", names.Take(3)) + (names.Count > 3 ? $" and {names.Count - 3} more" : "");
+            return $"beside it is what looks like an unfinished transfer of an older MacSCP, which was left there: {list}";
+        }
 
         // The file has arrived. That counts, so whatever goes wrong here leaves the old part file where it is.
         async Task<bool> RemoveOlderAsync(string old)

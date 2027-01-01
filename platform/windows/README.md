@@ -20,6 +20,8 @@ server gets a tab of its own. The layout and the keys follow WinSCP Commander. W
   when everything has arrived. Transfers that were not finished when the app ended are in the list again after the next
   login to the same server and user. They are paused until you continue them. What you have not gone on with for 30 days,
   and everything after the first 50,000, is left out, and the app says so. The part files stay.
+  Older versions of the app gave part files other names. When one of those lies beside a file that has arrived, the list of
+  transfers names it. It is never deleted for you, because nobody can prove whose it is.
 - Ask when a file exists: replace, keep both, skip or cancel, for one file or for the rest of the transfer.
   An answer for the rest that was given about a file does not count for links. The first link asks again, and that answer counts for the other links.
 - Create, rename and delete, and change the rights of files on the server.
