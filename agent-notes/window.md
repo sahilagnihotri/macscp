@@ -16,3 +16,8 @@
 ## W-drop-first-move
 - Reproduced: a drop event on a folder row without a move before it went to the open folder. A drop on another row than the last move went to the row of the move.
 - Now `PaneView.OnDrop` looks at the row under the drop itself.
+
+## W-drag-limits
+- Microsoft's page on FILEDESCRIPTORW: `cFileName[MAX_PATH]`, "null-terminated". So 259 characters are all there is. A longer path cannot be dragged, and the queue (other pane) is the way for it.
+- The pane now counts such paths in one sentence and names the other pane, in place of one message for each name.
+- When the list of files cannot be had, the other program shows nothing. Now a message says so, once for each drag, not after a login the user cancelled and not after a disconnect.

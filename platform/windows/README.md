@@ -223,7 +223,8 @@ What it does in detail, and what the signature is worth: [installer/README.md](i
 
 - Recognise files that were deleted on one side when synchronising both ways. They are copied back.
 - Synchronise by itself when something changes.
-- Continue or list a copy that Explorer makes of server files. It is not in the list of transfers, a path over 259 characters is left out with a message,
+- Continue or list a copy that Explorer makes of server files. It is not in the list of transfers, paths over 259 characters do not go
+  that way (Windows has no room for more in a drag, so the app counts them and you copy such a folder to the other pane),
   and closing the app or disconnecting ends such a copy, after a question.
 - Show what a server says without a question, before its next question. Some servers send a web address to log in that way.
 - `Include` and `Match` in an OpenSSH config. They are skipped with a warning.

@@ -16,6 +16,7 @@ public sealed class OfferedFiles
     /// <summary>What a file descriptor of Windows can hold, without the zero at the end. A longer path is left out, never cut.</summary>
     public const int MaxName = 259;
     internal const int MaxItems = 100_000;
+    private const string TooLong = "too long";
 
     private readonly SessionFactory _connect;
     private readonly string _folder;
@@ -23,12 +24,13 @@ public sealed class OfferedFiles
     private readonly SemaphoreSlim _connecting = new(1, 1), _listing = new(1, 1);
     private readonly Lock _lock = new();   // Guards what follows. Nothing is waited for under it.
     private readonly Dictionary<string, string> _problems = [];
+    private readonly HashSet<string> _tooLong = [];
     private readonly HashSet<OfferedStream> _reading = [];
     private SftpSession? _session;
     private MacScpException? _refused;
     private Timer? _watch;
     private CancellationTokenSource _connects = new();   // Ends an attempt to connect.
-    private bool _inUse, _ended;
+    private bool _inUse, _ended, _refusalTold;
     private int _busy;
     private long _lastUse;
     private volatile IReadOnlyList<OfferedItem>? _all;
@@ -45,6 +47,12 @@ public sealed class OfferedFiles
     /// <summary>After this time without a request the connection is closed. The next request opens another one.</summary>
     public TimeSpan IdleLimit { get; init; } = TimeSpan.FromMinutes(2);
 
+    /// <summary>
+    /// Called once when the list cannot be had, on any thread. Explorer then does nothing and says nothing, so this must be seen.
+    /// Not called when the user wanted it so.
+    /// </summary>
+    public Action<string>? NothingCopied { get; init; }
+
     // The same rules as for a folder in the queue: links are not followed, and a name Windows cannot hold is refused, not changed.
     private List<OfferedItem> Usable(string parent, string remoteParent, IEnumerable<FileEntry> entries)
     {
@@ -53,14 +61,16 @@ public sealed class OfferedFiles
         foreach (var e in entries)
         {
             var name = parent.Length == 0 ? e.Name : $"{parent}\\{e.Name}";
+            var path = PosixPath.Join(remoteParent, e.Name);
             var reason = !PosixPath.IsSafeName(e.Name) ? "the name cannot be used" : e.Kind switch
             {
                 FileKind.Symlink => "a link, which is not followed",
                 FileKind.Other => "not a regular file",
-                _ => WindowsNames.Problem(e.Name) ?? (name.Length > MaxName ? "the path is too long to be dragged" : taken.Add(e.Name) ? null : "differs from another name only in upper and lower case"),
+                _ => WindowsNames.Problem(e.Name) ?? (name.Length > MaxName ? TooLong : taken.Add(e.Name) ? null : "differs from another name only in upper and lower case"),
             };
-            var path = PosixPath.Join(remoteParent, e.Name);
-            if (reason is null) good.Add(new(name, path, e)); else lock (_lock) _problems[path] = $"\"{e.Name}\": {reason}";
+            if (reason is null) good.Add(new(name, path, e));
+            else if (reason == TooLong) lock (_lock) _tooLong.Add(path);
+            else lock (_lock) _problems[path] = $"\"{e.Name}\": {reason}";
         }
         return good;
     }
@@ -101,7 +111,7 @@ public sealed class OfferedFiles
             Tell();
             return _all;
         }
-        catch (MacScpException e) { Failed(_folder, e); Rest(); throw; }   // Without a list nobody copies.
+        catch (MacScpException e) { Refuse(e); Rest(); throw; }   // Without a list nobody copies.
         finally { _listing.Release(); }
     }
 
@@ -203,12 +213,25 @@ public sealed class OfferedFiles
 
     private void Tell()
     {
-        string text;
+        var parts = new List<string>();
         lock (_lock)
         {
-            if (_problems.Count == 0) return;
-            text = "Not everything was copied. " + string.Join("; ", _problems.Values.Take(3)) + (_problems.Count > 3 ? $"; and {_problems.Count - 3:N0} more" : "");
+            if (_problems.Count > 0) parts.Add(string.Join("; ", _problems.Values.Take(3)) + (_problems.Count > 3 ? $"; and {_problems.Count - 3:N0} more" : ""));
+            if (_tooLong.Count > 0)
+                parts.Add((_tooLong.Count == 1 ? "1 path is" : $"{_tooLong.Count:N0} paths are") + $" too long for Explorer, which takes at most {MaxName} characters from a drag. Copy the folder to the other pane, where long paths arrive too");
         }
-        _problem(text);
+        if (parts.Count > 0) _problem("Not everything was copied. " + string.Join(". ", parts));
+    }
+
+    private void Refuse(MacScpException e)
+    {
+        bool tell;
+        lock (_lock)
+        {
+            tell = !_refusalTold && !_ended && e.Kind != ErrorKind.LoginCancelled;
+            _refusalTold |= tell;
+        }
+        _problem("Nothing was copied. " + e.Message);
+        if (tell) NothingCopied?.Invoke(e.Message);
     }
 }

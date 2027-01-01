@@ -62,8 +62,39 @@ public sealed class OfferedFilesTests(TestServer server) : IClassFixture<TestSer
         Assert.Equal(1, _connections);
         var said = Assert.Single(_told);
         Assert.StartsWith("Not everything was copied. \"top\": a link, which is not followed; ", said);
-        Assert.EndsWith("more", said);
+        Assert.Contains(" more. 1 path is too long for Explorer, which takes at most 259 characters from a drag. ", said);
         offer.Rest();
+    }
+
+    [Fact]
+    public async Task Long_paths_are_counted_and_the_queue_is_named_as_the_way_for_them()
+    {
+        var folder = New("long");
+        string a = new('a', 120), b = new('b', 130), fits = new('c', 259 - 120 - 130 - 2);
+        TestServer.Shell($"cd {folder} && mkdir -p {a}/{b} && touch {a}/{b}/{fits} {a}/{b}/{fits}1 {a}/{b}/{fits}2 && mkdir {a}/{b}/{fits}3 && touch {a}/{b}/{fits}3/not-counted");
+        var offer = await OfferAsync(folder);
+        Assert.Equal([a, $@"{a}\{b}", $@"{a}\{b}\{fits}"], (await offer.ListAsync()).Select(i => i.Name));
+        Assert.Equal("Not everything was copied. 3 paths are too long for Explorer, which takes at most 259 characters from a drag. Copy the folder to the other pane, where long paths arrive too", Assert.Single(_told));
+        offer.Rest();
+    }
+
+    [Fact]
+    public async Task A_list_that_cannot_be_had_is_told_once_and_not_after_the_users_own_no()
+    {
+        var refused = new List<string>();
+        var kind = ErrorKind.ConnectionFailed;
+        OfferedFiles New() => new(_ => throw new MacScpException(kind, "the reason"), "/none", [], _told.Enqueue) { NothingCopied = refused.Add };
+        var offer = New();
+        for (int i = 0; i < 2; i++) await Assert.ThrowsAsync<MacScpException>(() => offer.ListAsync());   // Explorer may try again.
+        Assert.Equal(["the reason"], refused);
+        Assert.Equal(["Nothing was copied. the reason", "Nothing was copied. the reason"], _told);
+        kind = ErrorKind.LoginCancelled;
+        await Assert.ThrowsAsync<MacScpException>(() => New().ListAsync());
+        kind = ErrorKind.ConnectionFailed;
+        offer = New();
+        await offer.EndAsync();   // The user has disconnected.
+        await Assert.ThrowsAsync<MacScpException>(() => offer.ListAsync());
+        Assert.Single(refused);
     }
 
     [Fact]

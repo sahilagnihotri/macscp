@@ -282,6 +282,7 @@ The source has 124 C# files and 10 XAML files: 38 and 10 in the app, 36 in Core,
 | `PaneTests.cs` | `PaneTests` | One file list without a window |
 | `LoginTests.cs` | `LoginTests` | `LoginModel` |
 | `ShellTests.cs` | `ShellTests` | Recycle Bin, remembered settings, number formats |
+| `DragOutRefusedTests.cs` | `DragOutRefusedTests` | The message when a drag brings nothing, because the folder cannot be read |
 | `DragOutTests.cs` | `DragOutTests`, `DragOutLoginTests` | Dragging from the server: the COM calls of Explorer, the shell of Windows as the target, and the window |
 | `WindowTests.cs` | `WindowTests` | The real window without a server: keys, focus, screen reader, themes |
 | `CommandTests.cs` | `CommandTests` | New file, move on the same side, select by name, properties of a folder, bookmarks |
@@ -498,7 +499,8 @@ Explorer names no folder when something is dropped on it, so the queue cannot do
 
 * `VirtualFiles` offers a list of names (`FileGroupDescriptorW`) and a stream for each file (`FileContents`). Explorer reads the streams in the background and shows its own window. Only a copy is allowed, never a move.
 * While the mouse moves, only the names on screen are given and the server is asked nothing. After the button is released `OfferedFiles.ListAsync` reads the whole tree. Links and names Windows cannot hold are left out, and the pane says so.
-* An error goes to Explorer as a code, so it shows the error and keeps no half file. When the tree itself cannot be read, Explorer stays silent and only the pane says why.
+* Paths over 259 characters are left out too. `FILEDESCRIPTORW.cFileName` is an array of `MAX_PATH` characters with a zero at the end. The pane says how many there are and that the other pane takes them, because the queue has no such limit.
+* An error goes to Explorer as a code, so it shows the error and keeps no half file. When the tree itself cannot be read, Explorer stays silent. Then a message says why (`OfferedFiles.NothingCopied`), once for each drag.
 * When Explorer ends or the user presses its Cancel, `OfferedFiles.Rest` stops the reading and closes the session. A session nobody uses for two minutes closes too.
 * Leaving during such a copy asks first (`MainModel.IsCopyingOut`). It counts from the first request of the other program until the program says it has ended, or until two minutes without a request, because a program that crashed says nothing. After "yes", and on every disconnect, `OfferedFiles.EndAsync` closes the session for good: a later read gets an error and does not log in again.
 * The other pane of the same window recognises the drag by `VirtualFiles.From` and uses the queue, as for every drag between the panes.
