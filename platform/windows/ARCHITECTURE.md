@@ -1031,6 +1031,7 @@ There is no build server and no script that publishes. A release is made by hand
 |---|---|
 | "Docker does not answer" | Start Docker Desktop |
 | Many tests fail at once with a connection error | The test server is not running or stuck. In Git Bash: `../../shared/test-server/sftp-server.sh status`. If it is stuck, `reset` removes it with its keys, and `start` makes a new one |
+| Logins of every user fail after a change of the PAM file of `macscp-test-otp` | A condition with a jump, such as `success=1`, breaks `pam_setcred` in OpenSSH 9.7. Use `nullok` for users without the module |
 | A change to the `Dockerfile` of the test server has no effect | Raise the number in `IMAGE` in `sftp-server.sh`, then run its `start`. `test.ps1` does not start the server again when it is already running |
 | `publish.ps1` or `installer.ps1` fails in the restore | They accept only what the lock files say, and a package version changed. Run `dotnet restore MacSCP.slnx --force-evaluate` and commit the lock files |
 | The build stops on a warning | Warnings are errors here. Fix the cause |
@@ -1040,6 +1041,7 @@ There is no build server and no script that publishes. A release is made by hand
 | "Something went wrong" in the app | An error no code expected. `App.xaml.cs` shows it and goes on. The whole error goes to the error output. Run in the debugger to see it |
 | "The key of ... is not the one recorded in ..." | `SftpSession.CheckHostKeyAsync`. Only if the server was really set up again, remove its line from `known_hosts` |
 | Login works in `ssh` but not here | `SftpSession.Credentials`. PuTTY keys are not supported. For servers that ask questions, `LoginConversation`. For the agent, the Windows service must run |
+| "Cannot set up a secure connection: The packet contains an unexpected value" | The server sends an SSH ignore message early, which Tmds.Ssh 0.91.0 does not expect. asyncssh 2.14.2 does so. Only the library can fix it (W-ssh-ignore in TODO.md) |
 | A transfer stays in "queued" | Another job writes to the same file (`IsClaimed`), or the queue waits two seconds after a network error (`NotBefore`, `_offlineUntil`) |
 | All transfers are paused with the same reason | No connection could be made. See `TransferQueue.Finish`. After the cause is gone, choose Continue |
 | A transfer starts from 0 and does not resume | The source changed, or the part file on the server is open to others, or the target has another name. Then the id or the checks do not match |
