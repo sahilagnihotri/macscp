@@ -218,6 +218,7 @@ adds no certificate to Windows.
 scripts/installer.ps1        # builds and signs artifacts/installer/MacSCP-<version>-setup.exe
 scripts/test-installer.ps1   # installs it into a temporary folder, tests it there, upgrades it and removes it
 scripts/check-editors.ps1    # saves in the real VS Code of this PC and checks that the file reaches the server
+scripts/check-large-drag.ps1 # drags a file of 4.3 GB from the window to another program and compares all of it (minutes)
 ```
 
 What it does in detail, and what the signature is worth: [installer/README.md](installer/README.md).

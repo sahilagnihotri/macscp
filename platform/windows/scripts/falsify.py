@@ -387,6 +387,8 @@ M=[
 ('drag logs in on its own','App/Models/MainModel.DragOut.cs','new OfferedFiles(opener.OpenForDragAsync,','new OfferedFiles(async ct => { var s = new MacSCP.Core.Sftp.SftpSession(_settings!); await s.ConnectAsync(ct); return s; },','*DragOutLoginTests'),
 ('drag keeps its connection','App/Shell/VirtualFiles.cs','{ _running = false; files.Rest(); }','{ _running = false; }','*DragOutTests'),
 ('drag size over 4 GB cut','App/Shell/VirtualFiles.cs','(uint)(e.Size >> 32)','0u','*DragOutTests'),
+('drag: another program gets no mark','App/Shell/VirtualFiles.cs','Copy = 1, Internet = 3','Copy = 1, Internet = 0','*DragOutProcessTests'),
+('drag: another program gets an empty folder','App/Shell/VirtualFiles.cs','_dropped ? files.ListAsync().GetAwaiter().GetResult() : files.Top','files.Top','*DragOutProcessTests'),
 ('drag from the server not known to the other pane','App/Views/PaneView.xaml.cs',' ?? Shell.VirtualFiles.From','','*DragOutTests'),
 ('orphans: never removed',R,'foreach (var old in older) if','foreach (var old in older.Take(0)) if','*PartFileTests'),
 ('orphans: folder not looked at',"Transfers/PartFiles.cs",'e.Kind == FileKind.File && IsPart(e.Name)','false','*PartFileTests'),

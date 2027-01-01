@@ -285,6 +285,7 @@ The source has 124 C# files and 10 XAML files: 38 and 10 in the app, 36 in Core,
 | `DragOutRefusedTests.cs` | `DragOutRefusedTests` | The message when a drag brings nothing, because the folder cannot be read |
 | `DragOutTakerTests.cs` | `DragOutTakerTests` | Another program that crashes or waits during the copy, and closing the real window meanwhile |
 | `DragOutTests.cs` | `DragOutTests`, `DragOutLoginTests` | Dragging from the server: the COM calls of Explorer, the shell of Windows as the target, and the window |
+| `DragOutProcessTests.cs` | `DragOutProcessTests` | Dragging from the real window to another program, which the test starts itself. The file over 4 GB is only built by `scripts/check-large-drag.ps1` |
 | `WindowTests.cs` | `WindowTests` | The real window without a server: keys, focus, screen reader, themes |
 | `CommandTests.cs` | `CommandTests` | New file, move on the same side, select by name, properties of a folder, bookmarks |
 | `PickedLinkTests.cs` | `PickedLinkTests` | Links picked in a pane or dropped from Explorer |
@@ -306,6 +307,7 @@ The source has 124 C# files and 10 XAML files: 38 and 10 in the app, 36 in Core,
 | `scripts/installer.ps1` | Builds and signs the installer |
 | `scripts/test-installer.ps1` | Installs, tests, upgrades and removes the app for real |
 | `scripts/check-editors.ps1` | Checks that saving in the real Visual Studio Code reaches the server. Not a part of the standard tests |
+| `scripts/check-large-drag.ps1` | Drags a whole file over 4 GB to another program. Not a part of the standard tests |
 | `scripts/icon.ps1` | Draws the icon |
 | `installer/MacSCP.iss` | The Inno Setup script |
 | `installer/HiddenDesktop.cs` | Starts a program on a desktop nobody sees. Used by the installer test |
@@ -859,6 +861,7 @@ They find their files by their own place, so you can start them from any folder.
 | `installer.ps1` | Inno Setup, Windows SDK | Calls the two above. Empties `artifacts/installer` and fills it again. `-Timestamp` contacts a public service |
 | `test-installer.ps1` | The test server, a debug build of the app tests, Inno Setup | Installs and removes the app. Calls `installer.ps1` when the setup file is missing or older than the sources. `-Setup FILE`, `-SkipEndToEnd`, `-Transfer`, `-Falsify`. `MACSCP_TEST_CONTAINER` and `MACSCP_TEST_PORT` name another test server for the upgrade during a transfer |
 | `check-editors.ps1` | The test server, Visual Studio Code | Build in `artifacts/check-editors`. Starts its own Visual Studio Code on a desktop nobody sees, with temporary settings. Notepad is not checked: the one of Windows 11 opens the earlier tabs of the user again, so a script cannot keep apart from them. Exit code 1 or more when the check failed |
+| `check-large-drag.ps1` | The test server, 6 GB free in the temporary folder | Build in `artifacts/check-large-drag`. Takes two to four minutes. `-Configuration Release`. Exit code 1 or more when the check failed |
 | `icon.ps1` | | Draws the icon into the file named with `-Out`. Only when the icon changes: `scripts/icon.ps1 -Out src/MacSCP.App/MacSCP.ico` |
 
 The order for a release is `test.ps1`, `falsify.py`, `installer.ps1`, `test-installer.ps1`. See [Making a release](#making-a-release).
