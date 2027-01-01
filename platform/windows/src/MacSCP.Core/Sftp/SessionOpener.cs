@@ -4,13 +4,18 @@ namespace MacSCP.Core.Sftp;
 /// Opens the sessions of one site, each with a connection of its own. When the server asked the user something, such as a one time code, the later sessions
 /// use the connection that is logged in already, because the user would have to answer again for each.
 /// Some servers allow one session for each connection. There the user logs in once more, and that second connection serves the transfers one after the other.
+/// Files dragged to another program do not wait for the transfers: when both want a connection at the same time, the user logs in a third time.
 /// </summary>
 public sealed class SessionOpener(ConnectionSettings settings) : IAsyncDisposable
 {
     private readonly Lock _lock = new();
     private readonly SemaphoreSlim _one = new(1, 1);   // One question at a time, and the others use what it leads to.
-    private const int MaxLogins = 2;
+    private const int MaxLogins = 3;   // The list, the transfers, and a drag.
+    private enum Use { ListOrTransfer, Drag }
     private readonly List<SftpSession.Link> _kept = [];
+    // Only for servers with one session for each connection: whom a further login was made for, and who uses which connection now. Both only while holding _one.
+    private readonly Dictionary<SftpSession.Link, Use> _madeFor = [];
+    private readonly List<(SftpSession Session, Use Use)> _given = [];
     private MacScpException? _refused;
     private int _refusals;
     private bool _closed;
@@ -19,7 +24,12 @@ public sealed class SessionOpener(ConnectionSettings settings) : IAsyncDisposabl
     public bool AsksUser { get; private set; }
 
     /// <summary>A connected session. The caller disposes it.</summary>
-    public async Task<SftpSession> OpenAsync(CancellationToken ct = default)
+    public Task<SftpSession> OpenAsync(CancellationToken ct = default) => OpenAsync(Use.ListOrTransfer, ct);
+
+    /// <summary>As <see cref="OpenAsync(CancellationToken)"/>, for files that are dragged to another program.</summary>
+    public Task<SftpSession> OpenForDragAsync(CancellationToken ct = default) => OpenAsync(Use.Drag, ct);
+
+    private async Task<SftpSession> OpenAsync(Use use, CancellationToken ct)
     {
         if (!AsksUser) return await LogInAsync(false, ct).ConfigureAwait(false);
         int before = _refusals;
@@ -28,16 +38,35 @@ public sealed class SessionOpener(ConnectionSettings settings) : IAsyncDisposabl
         {
             List<SftpSession.Link> links;
             lock (_lock) links = [.. _kept.Where(l => l.IsAlive)];
+            _given.RemoveAll(g => !g.Session.IsConnected || g.Session.Shared is not { IsAlive: true });
+            foreach (var gone in _madeFor.Keys.Except(links).ToList()) _madeFor.Remove(gone);
+            bool IsOwn(SftpSession.Link l) => _madeFor.TryGetValue(l, out var made) && made == use;
+            // Who has a session already leaves the connection of the other alone.
+            bool has = _given.Any(g => g.Use == use);
             int full = 0;
-            foreach (var link in links.Where(l => l.TryShare()))
+            foreach (var link in links.Where(l => IsOwn(l) || !_madeFor.ContainsKey(l) || !has).OrderByDescending(IsOwn).Where(l => l.TryShare()))
             {
-                if (await SftpSession.OverAsync(settings, link, ct).ConfigureAwait(false) is { } session) return session;
+                if (await SftpSession.OverAsync(settings, link, ct).ConfigureAwait(false) is { } session)
+                {
+                    _given.Add((session, use));
+                    return session;
+                }
                 full++;
             }
             // Whoever waited while the user said no, or was refused, does not ask the same again.
             if (_refusals != before) throw new MacScpException(_refused!.Kind, _refused.Message, _refused);
-            if (full >= MaxLogins) throw new MacScpException(ErrorKind.ConnectionFailed, $"{settings.Host} allows only one session for each login, and all are in use. Wait until a transfer has ended and try again.");
-            return await LogInAsync(full > 0, ct).ConfigureAwait(false);
+            bool wait = links.Count >= MaxLogins;
+            if (links.FirstOrDefault(IsOwn) is { } own)
+            {
+                // Lent to the other while it was free: that one keeps it, and a new login replaces it. Otherwise it is free again soon.
+                if (_given.Any(g => g.Session.Shared == own && g.Use != use)) _madeFor[own] = use == Use.Drag ? Use.ListOrTransfer : Use.Drag;
+                else wait = true;
+            }
+            if (full > 0 && wait) throw new MacScpException(ErrorKind.ConnectionFailed, $"{settings.Host} allows only one session for each login, and all are in use. Wait until a transfer has ended and try again.");
+            var made = await LogInAsync(full > 0, ct).ConfigureAwait(false);
+            if (full > 0 && made.Shared is { } further) _madeFor[further] = use;
+            _given.Add((made, use));
+            return made;
         }
         finally { _one.Release(); }
     }

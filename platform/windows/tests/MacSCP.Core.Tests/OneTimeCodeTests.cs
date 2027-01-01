@@ -292,6 +292,44 @@ public sealed class OneTimeCodeTests : IDisposable
         finally { OtpServer.Remove(name); }
     }
 
+    [Theory]
+    [InlineData(true)]    // The drag begins while a transfer runs.
+    [InlineData(false)]   // A transfer begins while the drag uses its connection.
+    public async Task With_one_session_for_each_login_a_drag_and_a_transfer_do_not_stop_each_other(bool transferFirst)
+    {
+        var name = OtpServer.NewUser(single: true);
+        var user = new Answers([.. Enumerable.Repeat(OtpServer.Code, 9)]) { Before = () => { OtpServer.NewCode(name); return Task.CompletedTask; } };
+        var ct = TestContext.Current.CancellationToken;
+        try
+        {
+            await using var opener = new SessionOpener(OtpServer.Settings(name, user));
+            await using var list = await opener.OpenAsync(ct);
+            await using var first = await opener.OpenAsync(ct);
+            Assert.Equal(2, user.Asked.Count);
+            if (!transferFirst)
+            {
+                await first.DisposeAsync();
+                await Task.Delay(1000, ct);   // The server frees it a moment later.
+            }
+            await using var drag = await opener.OpenForDragAsync(ct);
+            Assert.Equal(transferFirst ? 3 : 2, user.Asked.Count);   // What is free is used without a question.
+            await using var transfer = transferFirst ? first : await opener.OpenAsync(ct);
+            Assert.Equal((3, true), (user.Asked.Count, user.Asked[2].IsFurther));
+            foreach (var s in new[] { list, drag, transfer }) Assert.Equal("/home/" + name, await s.RealPathAsync("."));
+            // The second worker of the queue, and a second drag, do not ask.
+            foreach (var open in new[] { opener.OpenAsync, (SessionFactory)opener.OpenForDragAsync })
+                Assert.Contains("one session for each login", (await Expect.Error(ErrorKind.ConnectionFailed, () => open(ct))).Message);
+            // The connection of the drag stays free for the next drag.
+            await drag.DisposeAsync();
+            await Task.Delay(1000, ct);
+            await Expect.Error(ErrorKind.ConnectionFailed, () => opener.OpenAsync(ct));
+            await using var next = await opener.OpenForDragAsync(ct);
+            Assert.Equal("/home/" + name, await next.RealPathAsync("."));
+            Assert.Equal(3, user.Asked.Count);
+        }
+        finally { OtpServer.Remove(name); }
+    }
+
     [Fact]
     public async Task Servers_that_ask_nothing_keep_a_connection_for_each_session()
     {

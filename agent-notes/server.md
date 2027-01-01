@@ -20,3 +20,10 @@
 - The question lists the full paths, at most 8. With more, none is named and each is refused with the reason.
 - Synchronise still refuses such folders, because its question does not name the full path.
 - 10 defects in the rules, 3 in the question, and the older ones of both guards were noticed. Also passed in release, because the real path comes from a native call.
+
+## W-otp-sessions
+- Reproduced with `MaxSessions 1`: the list had the first login, the queue the second. A drag to another program during a transfer got an error, and a transfer during a drag too.
+- Now a drag and the queue each get a further login of their own. Whoever comes first uses what is free without a question. The second one asks the user a third time. A second worker of the queue, or a second drag, is refused without a question, as before.
+- A connection that was lent to the other kind while it was free stays with it, and the new login takes its place.
+- The limit of three logins in all (`MaxLogins`) is only a backstop: no test reaches it, because the rule of one login for each kind stops before it.
+- Tested by the opener alone in both orders, and by the window model with a slow line, a running upload and a dragged file.

@@ -95,6 +95,42 @@ public sealed class LoginQuestionTests(TestServer server) : MainTestBase(server)
         finally { OtpServer.Remove(name); }
     }
 
+    [Fact]
+    public async Task A_server_with_one_session_for_each_login_gives_dragged_files_while_a_transfer_runs()
+    {
+        var name = OtpServer.NewUser(single: true);
+        try
+        {
+            await WithAsync(async (m, _) =>
+            {
+                int asked = 0;
+                _dialogs.OnLogin = q => { asked++; OtpServer.NewCode(name); return [OtpServer.Code]; };
+                using var line = new SlowLink(OtpServer.Port, 50_000_000);
+                var files = Directory.CreateDirectory(L("single-drag")).FullName;
+                File.WriteAllText(Path.Combine(files, "f"), "text");
+                Assert.True(await m.ConnectAsync(Site(name) with { Port = line.Port, LocalDirectory = files }, TestServer.Password, false));
+                Assert.True(m.Transfer(m.Local, [.. m.Local.Rows]));
+                await IdleAsync(m);
+                using (var big = File.Create(Path.Combine(files, "big"))) big.SetLength(50_000_000);
+                await m.Local.RefreshAsync();
+                await m.Remote.RefreshAsync();
+                line.BytesPerSecond = 300_000;
+                Assert.True(m.Transfer(m.Local, [Row(m.Local, "big")]));
+                await Ui.UntilAsync(() => m.Transfers.Rows.Any(r => r.Job.State == Core.Transfers.TransferState.Running), "the transfer to run");
+                await Ui.UntilAsync(() => asked == 2, "the login of the transfers");
+                var offer = m.Offer([Row(m.Remote, "f")])!;
+                var item = Assert.Single(await offer.ListAsync());
+                var read = new byte[4];
+                Assert.Equal(4, await Task.Run(() => offer.Open(item).Read(read)));
+                Assert.Equal("text"u8.ToArray(), read);
+                Assert.Equal(3, asked);
+                Assert.Equal(Core.Transfers.TransferState.Running, m.Transfers.Rows.Single(r => r.Job.Name == "big").Job.State);
+                offer.Rest();
+            }, connect: false);
+        }
+        finally { OtpServer.Remove(name); }
+    }
+
     // "late" says only after the code that the password was wrong, and then asks for both again.
     [Theory]
     [InlineData("late", "wrong", null)]

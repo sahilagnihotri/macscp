@@ -28,7 +28,7 @@ public sealed partial class MainModel
     {
         if (_opener is not { } opener || Remote.Source is not RemoteSource source || !Remote.IsInFolder) return null;
         var ui = SynchronizationContext.Current!;
-        var files = new OfferedFiles(opener.OpenAsync, Remote.Path, rows.Where(r => !r.IsParent).Select(r => r.Entry), text => ui.Post(_ => { if (Remote.Source == source) Remote.Error = text; }, null));
+        var files = new OfferedFiles(opener.OpenForDragAsync, Remote.Path, rows.Where(r => !r.IsParent).Select(r => r.Entry), text => ui.Post(_ => { if (Remote.Source == source) Remote.Error = text; }, null));
         _offered.RemoveAll(o => !o.TryGetTarget(out _));
         _offered.Add(new(files));
         return files;
