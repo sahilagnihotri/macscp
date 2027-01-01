@@ -90,4 +90,32 @@ public sealed class FileOperationTests(TestServer server) : IClassFixture<TestSe
         Assert.Null(await server.Session.FindAsync(link));
         Assert.NotNull(await server.Session.FindAsync(outside + "/keep"));
     }
+
+    // "a\377" and "a" with the sign for an unreadable letter look the same in the list, and only the second can be named.
+    [Fact]
+    public async Task A_name_that_is_not_utf8_never_leads_to_another_file()
+    {
+        var s = server.Session; var d = New();
+        TestServer.Shell($"mkdir {d} && cd {d} && bad=$(printf 'a\\377') && printf 123 > \"$bad\" && printf other > \"$(printf 'a\\357\\277\\275')\" && mkdir \"$(printf 'd\\377')\" && ln -s \"$bad\" link && ln -s \"$(printf 'd\\377')\" folder && touch good");
+        var before = TestServer.Shell($"ls -lA {d} | od -c");
+        Assert.Equal([5, 3], (await s.ListAsync(d)).Where(e => e.Name == "a\uFFFD").Select(e => e.Size).OrderDescending());   // Both are shown.
+        var bad = d + "/a\uFFFD";
+        Func<Task>[] all =
+        [
+            () => s.FindAsync(bad), () => s.StatAsync(bad), () => s.RemoveFileAsync(bad), () => s.RenameAsync(bad, d + "/b"), () => s.RenameAsync(d + "/good", d + "/new\uFFFD"), () => s.ChmodAsync(bad, 0x1FF),
+            () => s.ReadAsync(bad, 0, _ => { }, _ => default), () => s.DownloadAsync(bad, Path.Combine(server.Local, "never")), () => s.UploadAsync(server.LocalFile("up", [1]), bad),
+            () => s.ListAsync(d + "/d\uFFFD"), () => s.RemoveRecursiveAsync(d + "/d\uFFFD"), () => s.CreateSymlinkAsync("a\uFFFD", d + "/new"),
+            () => s.ReadLinkAsync(d + "/link"), () => s.RealPathAsync(d + "/folder"), () => s.MakeDirectoryAsync(d + "/half\uD83D"),
+        ];
+        foreach (var (action, n) in all.Select((a, n) => (a, n)))
+        {
+            var e = await Assert.ThrowsAsync<MacScpException>(action);
+            Assert.True(e.Kind == ErrorKind.Local && e.Message.Contains("not UTF-8"), $"{n}: {e.Message}");
+        }
+        Assert.Contains("was not deleted, because the name", (await Expect.Error(ErrorKind.Local, () => s.RemoveRecursiveAsync(d))).Message);
+        Assert.Equal(before, TestServer.Shell($"ls -lA {d} | od -c"));   // Nothing changed, also not the other files of the folder.
+        Assert.False(File.Exists(Path.Combine(server.Local, "never")));
+        await s.RenameAsync(d + "/good", d + "/\U0001F600 \u00E5");   // Every real letter still works.
+        Assert.Equal(ErrorKind.Local, Sftp.SftpSession.Map(new InvalidDataException(), d)!.Kind);
+    }
 }

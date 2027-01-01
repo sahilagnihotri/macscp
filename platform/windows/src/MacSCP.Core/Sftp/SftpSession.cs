@@ -1,3 +1,4 @@
+using System.Text;
 using MacSCP.Core.Files;
 using Tmds.Ssh;
 
@@ -224,6 +225,7 @@ public sealed partial class SftpSession(ConnectionSettings settings) : IAsyncDis
     private async Task<T> RunAsync<T>(string path, Func<SftpClient, CancellationTokenSource, Task<T>> operation, CancellationToken ct)
     {
         if (path.Contains('\0')) throw MacScpException.Local("The path contains a NUL character.");
+        if (!CanSend(path)) throw NotUtf8(path);
         var client = _client ?? throw new MacScpException(ErrorKind.NotConnected, "Not connected");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(Settings.OperationTimeout);
@@ -235,6 +237,19 @@ public sealed partial class SftpSession(ConnectionSettings settings) : IAsyncDis
     private Task RunAsync(string path, Func<SftpClient, CancellationToken, ValueTask> operation, CancellationToken ct) =>
         RunAsync(path, async (c, t) => { await operation(c, t.Token).ConfigureAwait(false); return true; }, ct);
 
+    /// <summary>
+    /// The library reads and writes names as UTF-8 only, and puts U+FFFD for each byte that is none. Such a name does not lead back to its file, and can be
+    /// the real name of another one. So no request is made with it. Half a surrogate pair, which Windows allows in a name, is no UTF-8 either.
+    /// </summary>
+    internal static bool CanSend(string path)
+    {
+        foreach (var rune in path.EnumerateRunes()) if (rune == Rune.ReplacementChar) return false;   // Also given for half a pair.
+        return true;
+    }
+
+    private static MacScpException NotUtf8(string path, Exception? e = null) =>
+        MacScpException.Local($"{path}: this name, or the one it leads to, has letters that are not UTF-8. MacSCP cannot reach such a file without the risk of taking another one. Rename it on the server with another program.", e);
+
     private MacScpException TimedOut() => new(ErrorKind.Ssh, $"{Settings.Host} stopped answering.");
 
     internal static MacScpException? Map(Exception e, string path) => e switch
@@ -244,6 +259,8 @@ public sealed partial class SftpSession(ConnectionSettings settings) : IAsyncDis
         SftpException { Error: SftpError.PermissionDenied } => MacScpException.PermissionDenied(path),
         SftpException s => new(ErrorKind.Sftp, $"The server refused ({s.Error}): {path}", e),
         SshException => new(ErrorKind.Ssh, $"The connection was lost: {e.Message}", e),
+        DecoderFallbackException or EncoderFallbackException => NotUtf8(path, e),
+        InvalidDataException => MacScpException.Local($"The server sent a name that is not allowed: {path}", e),
         ObjectDisposedException => new(ErrorKind.NotConnected, "Not connected", e),
         _ => null,
     };

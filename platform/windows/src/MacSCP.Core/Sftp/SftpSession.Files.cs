@@ -72,11 +72,11 @@ public sealed partial class SftpSession
         }, ct), ct);
 
     public Task CreateSymlinkAsync(string target, string path, CancellationToken ct = default) =>
-        PreciselyAsync(path, () => RunAsync(path, (c, t) => c.CreateSymbolicLinkAsync(path, target, t), ct), ct);
+        !CanSend(target) ? throw NotUtf8(target) : PreciselyAsync(path, () => RunAsync(path, (c, t) => c.CreateSymbolicLinkAsync(path, target, t), ct), ct);
 
     /// <summary>Never overwrites: SFTP refuses when the new name is taken.</summary>
     public Task RenameAsync(string from, string to, CancellationToken ct = default) =>
-        PreciselyAsync(to, () => RunAsync(from, (c, t) => c.RenameAsync(from, to, t), ct), ct);
+        !CanSend(to) ? throw NotUtf8(to) : PreciselyAsync(to, () => RunAsync(from, (c, t) => c.RenameAsync(from, to, t), ct), ct);
 
     // OpenSSH answers a bare "failure" when the name is taken. Give callers the precise reason.
     private async Task PreciselyAsync(string created, Func<Task> operation, CancellationToken ct)
@@ -116,6 +116,8 @@ public sealed partial class SftpSession
         var children = await ListAsync(path, ct).ConfigureAwait(false);
         if (await FindAsync(path, ct).ConfigureAwait(false) is not { IsDirectory: true })
             throw MacScpException.Local($"{path} changed while it was being deleted. Stopped.");
+        if (children.FirstOrDefault(c => !CanSend(c.Name)) is { } unreachable)   // Before anything in the folder is gone, because the folder itself has to stay.
+            throw MacScpException.Local($"{path} was not deleted, because the name \"{unreachable.Name}\" in it has letters that are not UTF-8, and MacSCP cannot reach that file. Delete the folder on the server with another program.");
         foreach (var child in children) await RemoveRecursiveAsync(PosixPath.Join(path, child.Name), ct).ConfigureAwait(false);
         await RemoveDirectoryAsync(path, ct).ConfigureAwait(false);
     }
