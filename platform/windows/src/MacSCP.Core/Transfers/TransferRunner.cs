@@ -44,7 +44,7 @@ internal static class TransferRunner
     }
 
     public static Task<Outcome> RunAsync(TransferJob job, SftpSession session, LocalSource local, IJobHooks hooks, CancellationToken ct) =>
-        job.Request.IsDirectory ? ExpandAsync(job, session, local, ct) : TransferFileAsync(job, session, local, hooks, ct);
+        job.Request.IsDirectory ? ExpandAsync(job, session, local, hooks, ct) : TransferFileAsync(job, session, local, hooks, ct);
 
     private static (IFileSource Source, string From, IFileSource Target, string To) Sides(TransferJob job, SftpSession session, LocalSource local)
     {
@@ -96,10 +96,8 @@ internal static class TransferRunner
                 case ConflictAction.Cancel: return new Outcome.CancelledByUser();
                 case ConflictAction.Overwrite: overwrite = true; break;
                 case ConflictAction.KeepBoth:
-                    var folder = target.Parent(to);
-                    var name = await ConflictNaming.UniqueNameAsync(target.LastComponent(to),
-                        async n => await target.FindAsync(target.Join(folder, n), ct).ConfigureAwait(false) is not null || !hooks.TryClaim(target.Join(folder, n))).ConfigureAwait(false);
-                    to = target.Join(folder, name);
+                    var name = await FreeNameAsync(target, to, hooks, ct).ConfigureAwait(false);
+                    to = target.Join(target.Parent(to), name);
                     RefuseBadLocalName(job, to);
                     hooks.SetDestinationName(name);
                     break;
@@ -177,6 +175,13 @@ internal static class TransferRunner
         }
     }
 
+    private static Task<string> FreeNameAsync(IFileSource target, string to, IJobHooks hooks, CancellationToken ct)
+    {
+        var folder = target.Parent(to);
+        return ConflictNaming.UniqueNameAsync(target.LastComponent(to),
+            async n => await target.FindAsync(target.Join(folder, n), ct).ConfigureAwait(false) is not null || !hooks.TryClaim(target.Join(folder, n)));
+    }
+
     private static string Hash(string text, int length) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..length];
 
     // A plain download has no need to know: a server can send what it likes under any name.
@@ -225,9 +230,10 @@ internal static class TransferRunner
     }
 
     /// <summary>Creates the folder and lists the source. Children become jobs. Links and special files are listed as skipped.</summary>
-    private static async Task<Outcome> ExpandAsync(TransferJob job, SftpSession session, LocalSource local, CancellationToken ct)
+    private static async Task<Outcome> ExpandAsync(TransferJob job, SftpSession session, LocalSource local, IJobHooks hooks, CancellationToken ct)
     {
         var (source, from, target, to) = Sides(job, session, local);
+        if (job.DestinationName is { } renamed) to = target.Join(target.Parent(to), renamed);
         RefuseBadLocalName(job, to);
         var src = await source.FindAsync(from, ct).ConfigureAwait(false) ?? throw MacScpException.NoSuchFile(from);
         if (!src.IsDirectory) throw MacScpException.Local(src.Kind == FileKind.Symlink ? $"{from} is a link, which is not followed" : $"{from} is not a folder");
@@ -242,12 +248,33 @@ internal static class TransferRunner
         }
 
         var into = job.Request.TargetFolder;
-        if (!await IsStillInAsync(target, to, into).ConfigureAwait(false)) throw Replaced(to);
-        if (await target.FindAsync(to, ct).ConfigureAwait(false) is { } existing)
+        for (int round = 1; ; round++)
         {
-            if (!existing.IsDirectory) throw MacScpException.AlreadyExists(to);
+            if (!await IsStillInAsync(target, to, into).ConfigureAwait(false)) throw Replaced(to);
+            var existing = await target.FindAsync(to, ct).ConfigureAwait(false);
+            if (existing is { IsDirectory: true }) break;
+            if (existing is null) { await target.MakeDirectoryAsync(to, ct).ConfigureAwait(false); break; }
+            if (existing.Kind != FileKind.Symlink) throw MacScpException.AlreadyExists(to);
+            // Writing through it would put the files where whoever made the link wanted them.
+            if (round > Rounds) throw MacScpException.Local($"{to} changes all the time, so it was not replaced");
+            var decision = await hooks.DecideAsync(new(target.LastComponent(to), job.Request.Direction, 0, src.Modified, existing.Size, existing.Modified, DestinationIsLink: true, SourceIsFolder: true), ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            switch (decision.Action)
+            {
+                case ConflictAction.Skip: return new Outcome.Skipped("already exists");
+                case ConflictAction.Cancel: return new Outcome.CancelledByUser();
+                case ConflictAction.KeepBoth:
+                    var name = await FreeNameAsync(target, to, hooks, ct).ConfigureAwait(false);
+                    to = target.Join(target.Parent(to), name);
+                    RefuseBadLocalName(job, to);
+                    hooks.SetDestinationName(name);
+                    break;
+                case ConflictAction.Overwrite:
+                    // The question may have been open for hours. Only the link that it was about goes, and never what it leads to.
+                    if (await IsStillInAsync(target, to, into).ConfigureAwait(false) && await target.FindAsync(to, ct).ConfigureAwait(false) == existing) await target.RemoveFileAsync(to, ct).ConfigureAwait(false);
+                    break;
+            }
         }
-        else await target.MakeDirectoryAsync(to, ct).ConfigureAwait(false);
         string? inside = null;
         if (into is not null)
         {

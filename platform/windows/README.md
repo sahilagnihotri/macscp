@@ -36,6 +36,9 @@ What it does to be safe:
   At the top, a folder can go only when nothing of a system is there: on a built-in disk that Windows does not start from, or on a server that shows you only your own folder. The question then shows the full path.
 - A name on the server that is not valid UTF-8 is shown, but nothing is done with it, because it could reach another file. The message says so.
 - Links are not followed when a folder is copied. They are listed as skipped.
+- A link that you pick yourself is copied as what it leads to: the file, or the folder with its contents. The copy has the name of the link.
+  It is refused, with the reason in the list, when the link leads nowhere or to a folder that contains it. A link is never moved, because that would delete what it leads to.
+- When a folder is copied to where a link is, the app asks. "Replace" removes the link and makes a folder. Nothing is ever written through the link.
 - A server file whose name Windows cannot hold, such as `a:b` or `CON`, is refused with the reason and never renamed silently.
 - Synchronising changes nothing before you have seen the list of what would happen.
 

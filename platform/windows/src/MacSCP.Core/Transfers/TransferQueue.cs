@@ -85,13 +85,16 @@ public sealed class TransferQueue : IAsyncDisposable
     public IReadOnlyList<Guid> Enqueue(IEnumerable<TransferRequest> requests, string? sourceFolder) => Enqueue(requests.Select(r => (r, sourceFolder)));
 
     /// <summary>For sources in several folders. All of them are one batch for "do the same for the rest".</summary>
-    public IReadOnlyList<Guid> Enqueue(IEnumerable<(TransferRequest Request, string? SourceFolder)> requests)
+    public IReadOnlyList<Guid> Enqueue(IEnumerable<(TransferRequest Request, string? SourceFolder)> requests) => Enqueue(requests.Select(r => new PickedTransfer(r.Request, r.SourceFolder)));
+
+    /// <summary>What was refused is only listed, with the reason.</summary>
+    public IReadOnlyList<Guid> Enqueue(IEnumerable<PickedTransfer> picked)
     {
         lock (_lock)
         {
             if (_shutdown.IsCancellationRequested) return [];
             var batch = Guid.NewGuid();
-            var added = requests.Select(r => Add(new TransferJob(Guid.NewGuid(), r.Request) { Batch = batch, SourceFolder = r.SourceFolder })).ToList();
+            var added = picked.Select(p => Add(new TransferJob(Guid.NewGuid(), p.Request) { Batch = batch, SourceFolder = p.SourceFolder, State = p.Refused is null ? TransferState.Queued : TransferState.Skipped, Reason = p.Refused })).ToList();
             StartWorkers();
             Wake();
             return added;

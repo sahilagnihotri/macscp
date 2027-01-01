@@ -4,3 +4,11 @@
 - "The same for the rest" is kept apart for files and for links. Cancel counts for both.
 - Found on the way: an agreed file was known by size and time only, so a link with the same size and time in its place was replaced without a question. Now the kind counts too, at the question and just before the replacing.
 - `touch -d 2020-01-01` in the test container (busybox) keeps the time of day of now. Two calls can differ by a second. Write the time out: `'2020-01-01 00:00:00'`.
+
+## W-picked-links
+- A picked link is looked up when it is picked, and the transfer gets the real path. So the rest of the transfer follows nothing, and the kept list needs no new field.
+- The list of transfers shows the name of the target. The copy has the name of the link.
+- The name of the link has to be checked as well: a link `a\b` to a file `b` would otherwise pass the check, which looks at the name of the source, and land in another folder.
+- "Replace" for a folder onto a link removes the link and makes a folder. Nothing is written through it, whatever the answer.
+- Links dragged to Explorer are still left out (OfferedFiles.cs, not part of this item).
+- `MainTests.A_folder_directly_below_the_root_goes_only_after_its_full_path_was_shown` fails at a9aacdd without these changes too.

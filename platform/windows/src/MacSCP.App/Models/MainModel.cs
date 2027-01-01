@@ -228,13 +228,12 @@ public sealed partial class MainModel : Observable
             _dialogs.Error("Some names are the same on Windows", $"{string.Join(", ", twice[0].Select(r => $"\"{r.Name}\""))} differ only in upper and lower case. Copy them one at a time, or rename one first.");
             return false;
         }
-        queue.Enqueue(rows.Select(r =>
+        return Transfers.Add(queue, source, rows.Select(r =>
         {
             string original = source.Join(here, r.Name), copy = target.Join(folder, r.Name);
-            return from.Side == Side.Local ? new TransferRequest(TransferDirection.Upload, original, copy, r.Entry.IsDirectory, move, TargetFolder: listedTo)
-                                           : new TransferRequest(TransferDirection.Download, copy, original, r.Entry.IsDirectory, move, TargetFolder: listedTo);
-        }), move || from.Side == Side.Local ? listed : null);   // What is deleted or sent out must come from the folder the list shows.
-        return true;
+            return (from.Side == Side.Local ? new TransferRequest(TransferDirection.Upload, original, copy, r.Entry.IsDirectory, move, TargetFolder: listedTo)
+                                            : new TransferRequest(TransferDirection.Download, copy, original, r.Entry.IsDirectory, move, TargetFolder: listedTo), r.IsLink);
+        }), listed, move || from.Side == Side.Local);   // What is deleted or sent out must come from the folder the list shows.
     }
 
     /// <summary>Whether a pane shows a folder that something is dropped on, and where it really was when the list was read.</summary>
@@ -260,7 +259,7 @@ public sealed partial class MainModel : Observable
         if (!IsListed(Remote, folder, out var listedTo)) return false;
         var requests = paths.Select(p => new TransferRequest(TransferDirection.Upload, p, PosixPath.Join(folder ?? Remote.Path, Local.Source!.LastComponent(p)), System.IO.Directory.Exists(p), TargetFolder: listedTo))
                             .Where(r => PosixPath.IsSafeName(PosixPath.LastComponent(r.RemotePath)) && !r.RemotePath.EndsWith(":\\")).ToList();
-        return requests.Count > 0 && queue.Enqueue(requests).Count > 0;
+        return Transfers.Add(queue, Local.Source!, requests.Select(r => (r, new System.IO.FileInfo(r.LocalPath).Attributes.HasFlag(System.IO.FileAttributes.ReparsePoint))), null, false);
     }
 
     // Shows what arrived, or what a move took away, in the folder on screen. Many ends in a row cause one refresh.

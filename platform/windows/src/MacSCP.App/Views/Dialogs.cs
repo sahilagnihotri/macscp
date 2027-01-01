@@ -271,7 +271,7 @@ public sealed partial class Dialogs(Window owner, Action? come = null) : IDialog
         static string Newer(DateTimeOffset a, DateTimeOffset b) => a - b >= TimeSpan.FromSeconds(2) ? ", newer" : "";
         bool up = info.Direction == TransferDirection.Upload;
         var table = box.Table();
-        box.Line(table, up ? "On this PC" : "On the server", $"{Format.Size(info.SourceSize)}, {Format.Time(info.SourceModified)}" + Newer(info.SourceModified, info.DestinationModified));
+        box.Line(table, up ? "On this PC" : "On the server", $"{(info.SourceIsFolder ? "Folder" : Format.Size(info.SourceSize))}, {Format.Time(info.SourceModified)}" + Newer(info.SourceModified, info.DestinationModified));
         box.Line(table, up ? "On the server" : "On this PC", $"{Format.Size(info.DestinationSize)}, {Format.Time(info.DestinationModified)}" + Newer(info.DestinationModified, info.SourceModified));
         var all = new CheckBox { Content = $"Do the same for the {(info.DestinationIsLink ? "other links" : "rest")} of this transfer", Margin = new(0, 14, 0, 0) };
         AutomationProperties.SetAutomationId(all, "ForAll");
@@ -282,7 +282,7 @@ public sealed partial class Dialogs(Window owner, Action? come = null) : IDialog
         box.Loaded += (_, _) => no.Focus();
         box.Ask();
         return new(action, all.IsChecked == true);
-    }, "File exists", $"\"{info.Name}\" is already there", info.DestinationIsLink ? $"\"{info.Name}\" is a link. Replacing it removes the link and puts a file there. What the link points at stays as it is." : null);
+    }, "File exists", $"\"{info.Name}\" is already there", info.DestinationIsLink ? $"\"{info.Name}\" is a link. Replacing it removes the link and puts a {(info.SourceIsFolder ? "folder" : "file")} there. What the link points at stays as it is." : null);
 
     // Two tabs can ask at the same time. One over the other would hide which server the visible question is about.
     private static readonly SemaphoreSlim OneQuestion = new(1);

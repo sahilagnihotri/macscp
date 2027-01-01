@@ -32,4 +32,23 @@ public sealed partial class ServerWindowTests
         Assert.DoesNotContain("link", await AskedAsync("plain.conf"));
         Assert.Equal("new old regular file", TestServer.Shell($"cd {server.Remote} && echo $(cat server.conf) $(cat goal.conf) $(stat -c %F server.conf)"));
     });
+
+    [Fact]
+    public Task The_question_about_a_folder_on_a_link_says_folder() => WindowTests.WithAsync(New("link-folder"), async (w, _, _) =>
+    {
+        var files = New("link-folder-files");
+        Directory.CreateDirectory(Path.Combine(files, "site")); File.WriteAllText(Path.Combine(files, "site", "f"), "new");
+        TestServer.Shell($"cd {server.Remote} && mkdir goal-folder && ln -s goal-folder site");
+        await ConnectAsync(w, files);
+        var m = w.Current.Model;
+        await m.Local.RefreshAsync();
+        Assert.True(m.Transfer(m.Local, [m.Local.Rows.Single(r => r.Name == "site")]));
+        var ask = await DialogAsync("\"site\" is already there");
+        var text = string.Join('\n', WindowTests.All<TextBlock>(ask).Select(t => t.Text));
+        Press(ask, "AnswerReplace");
+        await Ui.UntilAsync(() => m.Transfers.Rows.Any(r => r.Name == "f" && r.Job.State == TransferState.Done), "f");
+        Assert.Contains("Replacing it removes the link and puts a folder there.", text);
+        Assert.Contains("Folder, ", text);
+        Assert.Equal("directory new 0", TestServer.Shell($"cd {server.Remote} && echo $(stat -c %F site) $(cat site/f) $(ls goal-folder | wc -l)"));
+    });
 }

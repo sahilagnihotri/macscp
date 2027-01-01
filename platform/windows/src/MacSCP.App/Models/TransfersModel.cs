@@ -86,6 +86,25 @@ public sealed class TransfersModel(SynchronizationContext ui) : Observable
         };
     }
 
+    /// <summary>Queues what the user picked. Links are looked up first, so with one among them everything starts a moment later.</summary>
+    /// <param name="folder">Where the folder around the sources was when it was listed, without links. Null when nobody knows.</param>
+    /// <param name="check">Whether the other files have to come from that folder too. Links always do.</param>
+    /// <returns>False when nothing was picked or the queue has ended.</returns>
+    public bool Add(TransferQueue queue, IFileSource source, IEnumerable<(TransferRequest Request, bool IsLink)> picked, string? folder, bool check)
+    {
+        var all = picked.ToList();
+        if (!all.Exists(p => p.IsLink)) return queue.Enqueue(all.Select(p => p.Request), check ? folder : null).Count > 0;
+        _ = FollowAsync();
+        return true;
+
+        async Task FollowAsync()
+        {
+            var ready = new List<PickedTransfer>();
+            foreach (var (request, isLink) in all) ready.Add(isLink ? await PickedLink.FollowAsync(request, source, folder) : new(request, check ? folder : null));
+            queue.Enqueue(ready);   // All at once, because "the same for the rest" means them all.
+        }
+    }
+
     private void TakeIn()
     {
         Volatile.Write(ref _posted, 0);

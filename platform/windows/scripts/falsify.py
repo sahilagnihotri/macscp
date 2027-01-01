@@ -85,7 +85,7 @@ M=[
 ('changes in a swapped folder','App/Models/MainModel.cs','if (source is RemoteSource && await source.RealFolderAsync(path) != folder)','if (false)','*MainTests'),
 ('rename in a swapped folder','App/Models/MainModel.cs','await EnsureSameAsync(source, path, folder); await source.RenameAsync','await source.RenameAsync','*MainTests'),
 ('new folder in a swapped folder','App/Models/MainModel.cs','await EnsureSameAsync(source, path, folder); await source.MakeDirectoryAsync','await source.MakeDirectoryAsync','*MainTests'),
-('move from a swapped folder','App/Models/MainModel.cs','move || from.Side == Side.Local ? listed : null','null','*MainTests'),
+('move from a swapped folder','App/Models/MainModel.cs','}), listed, move || from.Side == Side.Local);','}), null, false);','*MainTests'),
 ('rights of a swapped link changed','App/Models/MainModel.cs','found?.Kind != t.Entry.Kind','false','*MainTests'),
 ('picked file not guarded',R,'if (around is null && NeedsRealFolder(job)) hooks','if (false) hooks','*QueueTests'),
 ('opened file not checked','Sftp/SftpSession.Transfer.cs','if (folder is not null && !NativeFile.IsIn(input, local, folder)) throw','if (false) throw','*TransferTests'),
@@ -226,8 +226,8 @@ M=[
         if (!await IsStillInAsync(target, to, into).ConfigureAwait(false)) throw Replaced(to);
         bool overwrite""","""        var into = job.Request.TargetFolder;
         bool overwrite""",'*SyncTests'),
-('target: folder made behind a link',R,"""        if (!await IsStillInAsync(target, to, into).ConfigureAwait(false)) throw Replaced(to);
-        if (await target""","""        if (await target""",'*SyncTests'),
+('target: folder made behind a link',R,"""            if (!await IsStillInAsync(target, to, into).ConfigureAwait(false)) throw Replaced(to);
+            var existing""","""            var existing""",'*SyncTests'),
 ('target: bytes sent before the look',T,"""        await EnsureFolderAsync().ConfigureAwait(false);
         progress?""","""        progress?""",'*TransferTests'),
 ('target: rights given before the look',T,"""        await EnsureFolderAsync().ConfigureAwait(false);
@@ -348,6 +348,20 @@ M=[
 ('link: taken for the agreed file',Q,' && entry.ReplaceLink == info.DestinationIsLink','','*LinkQueueTests'),
 ('link: put in the place of the agreed file on the way',R,'now is not null && now.Kind != agreedKind ||','','*LinkQueueTests'),
 ('link: box for the rest does not name links','App/Views/Dialogs.cs','info.DestinationIsLink ? "other links"','false ? "other links"','*ServerWindowTests'),
+# Picked links. Each of these stays in the folders of its test: what the links lead to is there, or is only looked up and never transferred.
+('picked link: moved',"Transfers/PickedLink.cs",'if (request.Move) return','if (false) return','*PickedLinkTests'),
+('picked link: folder around it taken',"Transfers/PickedLink.cs",'when Holds(','when real.Length == 0 && Holds(','*PickedLinkTests'),
+('picked link: its own name not checked',"Transfers/PickedLink.cs",'if (!upload && WindowsNames.Problem(name)','if (false && WindowsNames.Problem(name)','*PickedLinkTests'),
+('picked link: another folder than the one in the list',"Transfers/PickedLink.cs",'if (sourceFolder is not null && around != sourceFolder)','if (false)','*PickedLinkTests'),
+('picked link: target swapped while it waits',"Transfers/PickedLink.cs",'IsDirectory = found.IsDirectory }, folder)','IsDirectory = found.IsDirectory }, null)','*PickedLinkTests'),
+('picked link: refused one is started',Q,'State = p.Refused is null ?','State = true ?','*PickedLinkTests'),
+('picked link: not looked up','App/Models/TransfersModel.cs','if (!all.Exists(p => p.IsLink))','if (all.Count > 0)','*PickedLinkTests'),
+('picked link: dropped one not looked up','App/Models/MainModel.cs','.Attributes.HasFlag(System.IO.FileAttributes.ReparsePoint)','.Attributes.HasFlag(System.IO.FileAttributes.Offline)','*PickedLinkTests'),
+('folder on a link: written through it',R,'if (existing is { IsDirectory: true }) break;','if (existing is { IsDirectory: true } or { Kind: FileKind.Symlink }) break;','*PickedLinkTests'),
+('folder on a link: another one is removed',R,'ConfigureAwait(false) == existing) await','ConfigureAwait(false) is not null) await','*PickedLinkTests'),
+('folder on a link: never stops asking',R,'if (round > Rounds)','if (round > 9)','*PickedLinkTests'),
+('folder on a link: new name forgotten',R,'        if (job.DestinationName is { } renamed) to = target.Join(target.Parent(to), renamed);\n        RefuseBadLocalName(job, to);\n        var src','        RefuseBadLocalName(job, to);\n        var src','*PickedLinkTests'),
+('folder on a link: question says file','App/Views/Dialogs.cs','info.SourceIsFolder ? "folder"','false ? "folder"','*ServerWindowTests'),
 ('link: question does not say it','App/Views/Dialogs.cs','info.DestinationIsLink ? $','info.DestinationIsLink && info.Name.Length == 0 ? $','*ServerWindowTests'),
 # Files dragged to Explorer. The defects in the names run only against a test that lists, never against one that lets the shell write.
 ('dragged link offered','Transfers/OfferedFiles.cs','FileKind.Symlink => "a link, which is not followed",','','*OfferedFilesTests'),

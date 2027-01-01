@@ -135,6 +135,7 @@ The source has 124 C# files and 10 XAML files: 38 and 10 in the app, 36 in Core,
 | `TransferModel.cs` | `TransferJob`, `TransferRequest`, `TransferState`, `TransferStates`, `FileStamp`, `ConflictDecision`, `IConflictResolver`, `SessionFactory` | The data of the queue, and which state may follow which |
 | `TransferQueue.cs` | `TransferQueue` | The list of jobs and its workers: start, pause, retry, ask, report |
 | `TransferRunner.cs` | `TransferRunner`, `IJobHooks`, `Outcome` | Carries out one job: checks, the question, the transfer, the removal of a moved original |
+| `PickedLink.cs` | `PickedLink`, `PickedTransfer` | Finds what a link leads to that the user picked by itself, or the reason to refuse it |
 | `PartFiles.cs` | `PartFiles` | Finds the part files that an older version of the same source left behind |
 | `KeptTransfers.cs` | `KeptTransfers`, `TransferOwner` | Keeps the unfinished jobs of a queue on the disk, and puts those of an earlier run into the list, paused |
 | `ConflictNaming.cs` | `ConflictNaming` | The new name for "keep both": `report (2).pdf` |
@@ -252,6 +253,7 @@ The source has 124 C# files and 10 XAML files: 38 and 10 in the app, 36 in Core,
 | `KeptTransfersTests.cs` | `KeptTransfersTests` | Transfers kept between runs: what comes back, damaged lists, two programs at once |
 | `QueueTests.cs` | `QueueTestBase`, `QueueTests`, `ReplaceQueueTests` | The queue with real transfers |
 | `LinkQueueTests.cs` | `LinkQueueTests` | The question when a link is where a file goes |
+| `PickedLinkTests.cs` | `PickedLinkTests` | Links picked by themselves, and folders copied onto a link |
 | `SiteTests.cs` | `SiteTests`, `SshConfigTests` | Site file, Credential Manager, ssh config import |
 | `EditTests.cs` | `EditFolderTests`, `EditorTests` | Local copies and starting editors |
 | `LeftoverTests.cs` | `LeftoverTests` | Copies that an earlier run left behind |
@@ -282,6 +284,7 @@ The source has 124 C# files and 10 XAML files: 38 and 10 in the app, 36 in Core,
 | `DragOutTests.cs` | `DragOutTests`, `DragOutLoginTests` | Dragging from the server: the COM calls of Explorer, the shell of Windows as the target, and the window |
 | `WindowTests.cs` | `WindowTests` | The real window without a server: keys, focus, screen reader, themes |
 | `CommandTests.cs` | `CommandTests` | New file, move on the same side, select by name, properties of a folder, bookmarks |
+| `PickedLinkTests.cs` | `PickedLinkTests` | Links picked in a pane or dropped from Explorer |
 | `ServerWindowTests.cs`, `.Commands.cs`, `.Links.cs` | `ServerWindowTests` | The real window and dialogs with the test server |
 | `EndingTests.cs` | `EndingTests` | Windows or a setup ends the app, with and without something unfinished |
 | `SlowLink.cs` | `SlowLink` | A slow line to the test server, so that a transfer lasts long enough. The installer test uses it too |
@@ -396,9 +399,9 @@ sequenceDiagram
     Q-->>M: news through TransfersModel, the lists refresh
 ```
 
-1. **Queue.** `SessionView.Press` finds the command for the key. `MainModel.Transfer` builds one `TransferRequest` for each row and calls `TransferQueue.Enqueue`. All of them share a batch. "Do the same for all" holds for this batch and no further. Files and links have an answer each, because whoever wants all files replaced may not know that a link is among them. Only Cancel counts for both.
+1. **Queue.** `SessionView.Press` finds the command for the key. `MainModel.Transfer` builds one `TransferRequest` for each row, and `TransfersModel.Add` calls `TransferQueue.Enqueue`. A link among the rows is looked up first (`PickedLink.FollowAsync`): the request then has the real path of its target and the real folder around that, so the rest of the transfer follows no link. One that cannot be used is added as skipped, with the reason. All of them share a batch. "Do the same for all" holds for this batch and no further. Files and links have an answer each, because whoever wants all files replaced may not know that a link is among them. Only Cancel counts for both.
 2. **Workers.** Nothing a worker does for one job may grow with the length of the list, so the queue keeps the waiting jobs, the running jobs and the number of active ones apart (`Count` moves a job between them). Two workers run `TransferQueue.WorkAsync`. Each takes the first queued job that is due and whose target no other running job writes to (`IsClaimed`). A worker without work closes its session and waits.
-3. **Folders.** `TransferRunner.ExpandAsync` lists the folder, makes the target folder and returns one child for each entry. The folder job is then done and the children are queued. Links, special files and names Windows cannot hold become skipped jobs with a reason.
+3. **Folders.** `TransferRunner.ExpandAsync` lists the folder, makes the target folder and returns one child for each entry. The folder job is then done and the children are queued. When a link is where the folder goes, the user is asked as for a file, and "Replace" removes the link before the folder is made. Links in the folder, special files and names Windows cannot hold become skipped jobs with a reason.
 4. **Files.** `TransferRunner.TransferFileAsync` finds the source without following a link, checks the target folder, and asks when the name is taken. The question says when a link is in the way, because "Replace" removes the link and does not write to what it points at: whoever made the link would choose that file.
 5. **Part file.** The bytes go into `<name>.<id>.macscp-part` beside the target. The id has two halves. The first 12 characters are made from the PC, user, server, port, direction and both paths, the last 8 also from the size and time of the source. So a part file is continued only for the same, unchanged source. When a new version of the source has arrived, the part files with the same first half are of no use any more and are removed (`TransferRunner.RemoveOlderAsync`). When it exists, the transfer resumes. An upload goes back one window (512 KB) first, because the last blocks may have arrived out of order.
 6. **Finish.** `ensureSame` looks at the target once more. If it changed since the answer, the user is asked again, in three rounds at most. Then the part file gets the real name. SFTP version 3 cannot rename over a file, so an upload deletes the old file and then renames. That short step cannot be cancelled.
@@ -609,6 +612,7 @@ These rules protect the files and passwords of the user. Do not weaken one to ma
 | A folder directly below a root is deleted only when the question named its full path (`namedInFull`), and the root is no system's: a fixed disk without Windows and no system attribute, or a server where the user starts in `/` and sees no `etc`, `usr`, `bin`, `var`, `proc` or drives. What cannot be read counts as a system. Synchronise never passes `namedInFull` | `LocalSource.IsTopFolderDeletable`, `RemoteSource.IsOwnTopFolderAsync`, `MainModel.DeleteAsync` |
 | A path with a character that is not valid Unicode, or with U+FFFD, is never sent to the server. The library shows every wrong byte as U+FFFD, so it could mean another file | `SftpSession.CanSend` |
 | Links are removed, never followed, in a delete | `SftpSession.RemoveRecursiveAsync` |
+| Only a link that the user picked by itself is followed, once, when it is picked. It is never moved. A folder is never written through a link, and only the link that the question was about is removed | `PickedLink.FollowAsync`, `TransferRunner.ExpandAsync` |
 | Local deletes go to the Recycle Bin. Wildcards and relative paths are refused | `RecycleBin.Remove` |
 | Before a rename, delete, new folder or change of rights on the server, the folder must still be the one on screen | `MainModel.EnsureSameAsync` |
 | A name from the server must be one path component | `PosixPath.IsSafeName`, `SftpSession.ListAsync`, `RemoteSource` |
