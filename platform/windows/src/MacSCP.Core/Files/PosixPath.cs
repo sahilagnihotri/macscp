@@ -43,4 +43,24 @@ public static class PosixPath
         var homeNormalised = "/" + string.Join('/', home.Split('/', StringSplitOptions.RemoveEmptyEntries));
         return target != homeNormalised && !homeNormalised.StartsWith(target + "/", StringComparison.Ordinal);
     }
+
+    /// <summary>"/a", and nothing that only looks like it.</summary>
+    public static bool IsDirectlyBelowRoot(string path)
+    {
+        var name = LastComponent(path);
+        return IsSafeName(name) && (path == "/" + name || path == "/" + name + "/");
+    }
+
+    private static readonly string[] OfASystem = ["etc", "usr", "bin", "var", "proc"];
+
+    /// <summary>
+    /// Whether "/" belongs to the user alone, as on a server that shows them only their own folder. Then a folder directly below it is
+    /// no folder of the system. Servers on Windows can show their drives there, which are not the user's own either.
+    /// </summary>
+    /// <param name="home">The folder after the login.</param>
+    /// <param name="names">Everything in "/".</param>
+    public static bool IsRootOfUser(string home, IEnumerable<string> names) =>
+        home == "/" && !names.Any(n => OfASystem.Contains(n, StringComparer.OrdinalIgnoreCase) || IsDrive(n));
+
+    private static bool IsDrive(string name) => name is [>= 'A' and <= 'Z'] || name is [var letter, ':'] && char.IsAsciiLetter(letter);
 }

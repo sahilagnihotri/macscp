@@ -50,8 +50,8 @@ M=[
 ('missing file delete silent',F,'await LstatAsync(path, ct).ConfigureAwait(false);   // The library','// ','*FileOperationTests'),
 ('remote delete guard off','Files/PosixPath.cs','if (parts.Length < 2 ||','if (parts.Length < 1 ||','*'),
 ('remote guard home off','Files/PosixPath.cs','return target != homeNormalised && !','return target == "?" || !','*'),
-('local delete guard off',L,'if (!IsDeletable(path, _home)) throw','if (path == "?") throw','*LocalSourceTests'),
-('local guard depth',L,'if (below.Length < 2) return false;','','*PathRuleTests'),
+('local delete guard off',L,'if (IsDeletable(path, _home)) attributes','if (path != "?") attributes','*LocalSourceTests'),
+('local guard depth',L,'if (top ? below.Length != 1 || root.Length != 3 : below.Length < 2) return false;','','*PathRuleTests'),
 ('local rename overwrites',L,'throw MacScpException.AlreadyExists(to);\n        if (Win','{ }\n        if (Win','*LocalSourceTests'),
 ('no resolver overwrites',Q,'return new(ConflictAction.Skip);   //','return new(ConflictAction.Overwrite);   //','*QueueTests'),
 ('questions not one at a time',Q,'await queue._prompt.WaitAsync(ct).ConfigureAwait(false);','queue._prompt.Release();','*QueueTests'),
@@ -434,6 +434,25 @@ M=[
 ('refresh: list jumps to the cursor','App/Views/PaneView.xaml.cs','if (stay is { } offset) Scroll','if (stay is { } offset && offset < 0) Scroll','*WindowTests'),
 ('refresh: another order does not show the cursor','App/Views/PaneView.xaml.cs','keepCursor && _shown == showing','keepCursor && _shown.Path == showing.Path','*WindowTests'),
 ('refresh: cursor in sight is lost','App/Views/PaneView.xaml.cs','&& !(_cursor.Path == _pane.Path && _cursor.Index >=','&& !(_cursor.Path is null && _cursor.Index >=','*WindowTests'),
+# A folder directly below a root. The tests use a recorder, or a folder in the container that the user sees as "/".
+('top: folders of a system in the root not seen','Files/PosixPath.cs','home == "/" && !names.Any(n => OfASystem.Contains(n, StringComparer.OrdinalIgnoreCase) || IsDrive(n))','home == "/" && !names.Any(IsDrive)','*PathRuleTests'),
+('top: drives in the root not seen','Files/PosixPath.cs',' || IsDrive(n))',')','*PathRuleTests'),
+('top: root of somebody else','Files/PosixPath.cs','home == "/" && !names','!names','*PathRuleTests'),
+('top: unreadable root taken for the own','Files/RemoteSource.cs','{ return false; }   // Not known','{ return true; }   // Not known','*RemoteSourceTests'),
+('top: server folder without its full path','Files/RemoteSource.cs','!(namedInFull && await','!(await','*RemoteSourceTests'),
+('top: local folder without its full path',L,'else if (namedInFull && IsTop','else if (IsTop','*LocalSourceTests'),
+('top: system folder of Windows',L,' && !found.Attributes.HasFlag(FileAttributes.System)','','*PathRuleTests'),
+('top: disk without Recycle Bin',L,'found.Drive == DriveType.Fixed && ','','*PathRuleTests'),
+('top: drive that is another name for a folder',L,'&& string.Equals(found.RealPath,','&& !string.Equals(found.RealPath, "?" +','*PathRuleTests'),
+('top: drive of Windows',L,'&& !string.Equals(Path.GetPathRoot(plain),','&& !string.Equals("?" + Path.GetPathRoot(plain),','*PathRuleTests'),
+('top: full path not told','App/Models/MainModel.cs','if (tops.Count > 0) text =','if (tops.Count > 99) text =','*MainTests'),
+('top: agreed path not passed on','App/Models/MainModel.cs','namedInFull: tops.Contains(target))','namedInFull: false)','*MainTests'),
+('top: more than the question can name','App/Models/MainModel.cs','if (tops.Count > MaxNamed) tops = [];','','*MainTests'),
+# Names that are not UTF-8.
+('utf8: unreadable name sent',S,'if (!CanSend(path)) throw NotUtf8(path);','','*FileOperationTests'),
+('utf8: unreadable new name sent',F,'!CanSend(to) ? throw NotUtf8(to) : ','','*FileOperationTests'),
+('utf8: folder half emptied',F,'FirstOrDefault(c => !CanSend(c.Name))','FirstOrDefault(c => c.Name.Length == 0)','*FileOperationTests'),
+('utf8: unreadable target of a link not explained',S,'DecoderFallbackException or EncoderFallbackException =>','EncoderFallbackException =>','*FileOperationTests'),
 ]
 os.environ['MACSCP_PATIENCE'] = '40'   # Below the time limit of the test program, so that a wait in vain names its test.
 slots = queue.Queue(); writing = threading.Lock()

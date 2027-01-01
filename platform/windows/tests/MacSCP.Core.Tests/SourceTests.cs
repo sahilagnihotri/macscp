@@ -1,4 +1,5 @@
 using MacSCP.Core.Files;
+using MacSCP.Core.Sftp;
 
 namespace MacSCP.Core.Tests;
 
@@ -121,6 +122,31 @@ public sealed class LocalSourceTests : IDisposable
         Assert.Empty(_recorder.Asked);
     }
 
+    // What Windows would say is made up, and the remover only records, so no real drive is touched.
+    [Fact]
+    public async Task A_folder_at_the_top_of_another_drive_goes_when_its_full_path_was_agreed_to()
+    {
+        var found = new LocalSource.TopFolder(FileAttributes.Directory, DriveType.Fixed, @"\\?\Q:\old");
+        var source = new LocalSource(_recorder) { Look = _ => found };
+        Assert.Contains("only in the file list", (await Expect.Error(ErrorKind.Local, () => source.RemoveRecursiveAsync(@"Q:\old"))).Message);
+        await Expect.Error(ErrorKind.Local, () => source.RemoveRecursiveAsync(@"Q:\", namedInFull: true));
+        found = found with { Attributes = FileAttributes.Directory | FileAttributes.System };
+        Assert.Contains("marked it as a system folder", (await Expect.Error(ErrorKind.Local, () => source.RemoveRecursiveAsync(@"Q:\old", namedInFull: true))).Message);
+        Assert.Empty(_recorder.Asked);
+        found = found with { Attributes = FileAttributes.Directory };
+        await source.RemoveRecursiveAsync(@"Q:\old", namedInFull: true);
+        Assert.Equal([@"Q:\old"], _recorder.Asked);
+    }
+
+    [Fact]
+    public void Windows_tells_about_the_folder_it_runs_from()
+    {
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        var found = Recorded.Look(windows);
+        Assert.Equal((DriveType.Fixed, true), (found.Drive, found.Attributes.HasFlag(FileAttributes.Directory)));
+        Assert.Equal(@"\\?\" + windows, found.RealPath, ignoreCase: true);
+    }
+
     [Fact]
     public async Task Allowed_deletes_do_reach_the_remover()
     {
@@ -155,6 +181,45 @@ public sealed class RemoteSourceTests(TestServer server) : IClassFixture<TestSer
         Assert.Empty(asked);
         await source.RemoveRecursiveAsync("/home/tester/some");
         Assert.Equal(["/home/tester/some"], asked);
+    }
+
+    // Each in a jail of its own in the container: a server that shows the user one folder as "/".
+    [Fact]
+    public async Task A_folder_below_a_root_of_the_users_own_goes_when_its_full_path_was_agreed_to()
+    {
+        var jail = OtpServer.NewJail("mkdir -p data/in keep && touch data/in/x keep/k");
+        try
+        {
+            await using var s = new SftpSession(OtpServer.Settings(jail, null, OtpServer.Key));
+            await s.ConnectAsync();
+            var source = new RemoteSource(s, "x");
+            Assert.Equal("/", await source.HomeDirectoryAsync());
+            Assert.Contains("only in the file list", (await Expect.Error(ErrorKind.Local, () => source.RemoveRecursiveAsync("/data"))).Message);
+            await source.RemoveRecursiveAsync("/data", namedInFull: true);
+            Assert.Equal(["keep"], (await source.ListAsync("/")).Select(e => e.Name));
+            await Expect.Error(ErrorKind.Local, () => source.RemoveRecursiveAsync("/", namedInFull: true));
+            await source.MakeDirectoryAsync("/etc");
+            Assert.Contains("clearly your own", (await Expect.Error(ErrorKind.Local, () => source.RemoveRecursiveAsync("/keep", namedInFull: true))).Message);
+            Assert.NotNull(await source.FindAsync("/keep/k"));
+        }
+        finally { OtpServer.RemoveJail(jail); }
+    }
+
+    [Fact]
+    public async Task A_root_that_cannot_be_read_or_is_not_the_start_keeps_its_folders()
+    {
+        var jail = OtpServer.NewJail("mkdir keep && chmod 711 .", root: false);
+        try
+        {
+            var asked = new List<string>();
+            await using var s = new SftpSession(OtpServer.Settings(jail, null, OtpServer.Key));
+            await s.ConnectAsync();
+            await Expect.Error(ErrorKind.PermissionDenied, () => s.ListAsync("/"));
+            foreach (var session in new[] { s, server.Session })
+                Assert.Contains("clearly your own", (await Expect.Error(ErrorKind.Local, () => new RemoteSource(session, "x", (p, _) => { asked.Add(p); return Task.CompletedTask; }).RemoveRecursiveAsync("/keep", namedInFull: true))).Message);
+            Assert.Empty(asked);
+        }
+        finally { OtpServer.RemoveJail(jail); }
     }
 
     [Fact]

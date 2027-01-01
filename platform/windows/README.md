@@ -32,7 +32,9 @@ What it does to be safe:
 
 - A new server is trusted only after you have seen its fingerprint. A server whose key has changed is refused.
 - Files deleted on this PC go to the Recycle Bin. A server has none, so there a delete is final. The app always asks first.
-- Deleting a whole folder is refused for top level folders, your home folder and what lies above it.
+- Deleting a whole folder is refused for your home folder, what lies above it, and most folders at the top of a drive or a server.
+  At the top, a folder can go only when nothing of a system is there: on a built-in disk that Windows does not start from, or on a server that shows you only your own folder. The question then shows the full path.
+- A name on the server that is not valid UTF-8 is shown, but nothing is done with it, because it could reach another file. The message says so.
 - Links are not followed when a folder is copied. They are listed as skipped.
 - A server file whose name Windows cannot hold, such as `a:b` or `CON`, is refused with the reason and never renamed silently.
 - Synchronising changes nothing before you have seen the list of what would happen.

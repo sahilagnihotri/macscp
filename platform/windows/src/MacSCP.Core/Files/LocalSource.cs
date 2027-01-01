@@ -90,10 +90,15 @@ public sealed class LocalSource(ILocalRemover remover, string? home = null) : IF
         return true;
     }, ct);
 
-    public Task RemoveRecursiveAsync(string path, CancellationToken ct = default) => RunAsync(path, () =>
+    public Task RemoveRecursiveAsync(string path, CancellationToken ct = default, bool namedInFull = false) => RunAsync(path, () =>
     {
-        if (!IsDeletable(path, _home)) throw MacScpException.Local($"{path} was not deleted. MacSCP never deletes a folder at the top of a drive, your own main folders or those of Windows, because a slip there would cost too much. Explorer can delete it.");
-        var attributes = new DirectoryInfo(path).Attributes;
+        var attributes = (FileAttributes)(-1);
+        if (IsDeletable(path, _home)) attributes = new DirectoryInfo(path).Attributes;
+        else if (namedInFull && IsTopFolder(path, _home) && Look(path) is var top && IsTopFolderDeletable(path, top, Environment.SystemDirectory)) attributes = top.Attributes;
+        else throw MacScpException.Local(
+            !IsTopFolder(path, _home) ? $"{path} was not deleted. MacSCP never deletes a whole drive, your own main folders or those of Windows, because a slip there would cost too much. Explorer can delete it."
+            : !namedInFull ? $"{path} was not deleted. A folder at the top of a drive can be deleted only in the file list, and no more than 8 at once."
+            : $"{path} was not deleted. MacSCP deletes a folder at the top of a drive only on a built-in disk that Windows does not start from, and only when Windows has not marked it as a system folder. Explorer can delete it.");
         if ((int)attributes == -1) throw MacScpException.NoSuchFile(path);
         if (attributes.HasFlag(FileAttributes.ReparsePoint) && attributes.HasFlag(FileAttributes.Directory)) Directory.Delete(path, recursive: false);
         else if (attributes.HasFlag(FileAttributes.Directory)) remover.RemoveTree(path);
@@ -125,7 +130,29 @@ public sealed class LocalSource(ILocalRemover remover, string? home = null) : IF
     /// two folders deep, the profile folder and its parents, and the system folders. Same purpose as
     /// <see cref="PosixPath.IsDeletable"/>.
     /// </summary>
-    public static bool IsDeletable(string path, string home)
+    public static bool IsDeletable(string path, string home) => IsAllowed(path, home, top: false);
+
+    /// <summary>A folder directly below a drive such as D:\, and none of the user's own. Only the text is looked at.</summary>
+    internal static bool IsTopFolder(string path, string home) => IsAllowed(path, home, top: true);
+
+    /// <summary>What Windows knows about a folder directly below a drive.</summary>
+    /// <param name="RealPath">With every link resolved. A drive can be another name for a folder or a share.</param>
+    internal sealed record TopFolder(FileAttributes Attributes, DriveType Drive, string RealPath);
+
+    /// <summary>Replaced in tests, which never touch the top of a real drive.</summary>
+    internal Func<string, TopFolder> Look { get; init; } = path =>
+        new(new DirectoryInfo(path).Attributes, new DriveInfo(path).DriveType, NativeFile.RealFolder(path));
+
+    /// <summary>Only a fixed disk surely has a Recycle Bin, and everything at the top of the drive of Windows can matter to Windows.</summary>
+    internal static bool IsTopFolderDeletable(string path, TopFolder found, string systemFolder)
+    {
+        var plain = Path.TrimEndingDirectorySeparator(path);
+        return found.Drive == DriveType.Fixed && (int)found.Attributes != -1 && !found.Attributes.HasFlag(FileAttributes.System)
+            && string.Equals(found.RealPath, @"\\?\" + plain, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(Path.GetPathRoot(plain), Path.GetPathRoot(systemFolder), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsAllowed(string path, string home, bool top)
     {
         if (!Path.IsPathFullyQualified(path) || path.Contains('\0') || path.Contains('/')) return false;
         if (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal)) return false;
@@ -135,7 +162,7 @@ public sealed class LocalSource(ILocalRemover remover, string? home = null) : IF
         if (!string.Equals(Path.GetFullPath(target), target, StringComparison.Ordinal)) return false;
         var root = Path.GetPathRoot(target)!;
         var below = target[root.Length..].Split('\\', StringSplitOptions.RemoveEmptyEntries);
-        if (below.Length < 2) return false;
+        if (top ? below.Length != 1 || root.Length != 3 : below.Length < 2) return false;
         string[] roots = [home, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)];

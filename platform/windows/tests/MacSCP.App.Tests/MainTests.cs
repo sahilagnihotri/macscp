@@ -319,6 +319,39 @@ public sealed class MainTests(TestServer server) : MainTestBase(server), IClassF
         Assert.Equal(3, _dialogs.Said.Count);
     });
 
+    /// <summary>In a jail of its own in the container, a server that shows the user one folder as "/".</summary>
+    [Fact]
+    public async Task A_folder_directly_below_the_root_goes_only_after_its_full_path_was_shown()
+    {
+        var jail = OtpServer.NewJail("mkdir -p data/in n1 n2 n3 n4 n5 n6 n7 n8 n9 && touch data/in/x");
+        try
+        {
+            await WithAsync(async (m, _) =>
+            {
+                Directory.CreateDirectory(L("jail"));
+                Assert.True(await m.ConnectAsync(new() { Name = "Jail", Host = TestServer.Host, Port = OtpServer.Port, Username = jail, Auth = SiteAuth.KeyFile, KeyPath = TestServer.Key("id_ed25519"), LocalDirectory = L("jail") }, null, false), string.Join(" / ", _dialogs.Errors));
+                Assert.Equal("/", m.Remote.Path);
+                _dialogs.OnConfirm = _ => false;
+                await m.DeleteAsync(m.Remote, [Row(m.Remote, "data")]);
+                Assert.Contains("the top of the server:\n/data\n", _dialogs.Said.Last());
+                Assert.Contains(m.Remote.Rows, r => r.Name == "data");
+                _dialogs.OnConfirm = _ => true;
+                await m.DeleteAsync(m.Remote, [Row(m.Remote, "data")]);
+                Assert.Empty(_dialogs.Errors);
+                Assert.DoesNotContain(m.Remote.Rows, r => r.Name == "data");
+
+                // Nine do not fit into the question, so none of them goes.
+                var nine = m.Remote.Rows.Where(r => r.Name.StartsWith('n')).ToList();
+                Assert.Equal(9, nine.Count);
+                await m.DeleteAsync(m.Remote, nine);
+                Assert.DoesNotContain("/n1", _dialogs.Said.Last());
+                Assert.Contains("no more than 8 at once", Assert.Single(_dialogs.Errors));
+                Assert.Equal(9, m.Remote.Rows.Count(r => r.Name.StartsWith('n')));
+            }, connect: false);
+        }
+        finally { OtpServer.RemoveJail(jail); }
+    }
+
     [Fact]
     public Task What_cannot_be_deleted_is_reported() => WithAsync(async (m, _) =>
     {

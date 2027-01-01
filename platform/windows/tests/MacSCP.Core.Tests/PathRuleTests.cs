@@ -25,6 +25,20 @@ public class PathRuleTests
 
     [Fact] public void Remote_delete_guard_protects_parents_of_a_deep_home() => Assert.False(PosixPath.IsDeletable("/srv/users", "/srv/users/u/"));
 
+    [Theory]
+    [InlineData("/a", true)] [InlineData("/a/", true)]
+    [InlineData("/", false)] [InlineData("", false)] [InlineData("a", false)] [InlineData("/a/b", false)] [InlineData("//a", false)] [InlineData("/a//", false)]
+    [InlineData("/..", false)] [InlineData("/.", false)] [InlineData("/a\0", false)]
+    public void A_folder_directly_below_the_root(string path, bool expected) => Assert.Equal(expected, PosixPath.IsDirectlyBelowRoot(path));
+
+    [Theory]
+    [InlineData("/", "", true)] [InlineData("/", "data a www .ssh", true)]
+    [InlineData("/home/u", "data", false)] [InlineData("", "data", false)]
+    [InlineData("/", "data etc", false)] [InlineData("/", "usr", false)] [InlineData("/", "bin", false)] [InlineData("/", "var", false)] [InlineData("/", "proc", false)] [InlineData("/", "ETC", false)]
+    [InlineData("/", "C", false)] [InlineData("/", "d:", false)]
+    public void Only_a_root_without_folders_of_a_system_is_the_users_own(string home, string names, bool own) =>
+        Assert.Equal(own, PosixPath.IsRootOfUser(home, names.Split(' ', StringSplitOptions.RemoveEmptyEntries)));
+
     // Pure text checks: nothing here is ever handed to a remover.
     [Theory]
     [InlineData(@"D:\work\x", true)]
@@ -59,6 +73,24 @@ public class PathRuleTests
         foreach (var f in new[] { Environment.SpecialFolder.UserProfile, Environment.SpecialFolder.MyDocuments, Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.LocalApplicationData })
             Assert.False(LocalSource.IsDeletable(Environment.GetFolderPath(f), @"C:\Users\me"), f.ToString());
     }
+
+    [Theory]
+    [InlineData(@"D:\old", true)] [InlineData(@"D:\old\", true)] [InlineData(@"c:\old", true)]
+    [InlineData(@"D:\", false)] [InlineData("D:", false)] [InlineData(@"D:\a\b", false)] [InlineData(@"D:\a\..", false)] [InlineData(@"D:\old.", false)] [InlineData("D:/old", false)] [InlineData(@"D:old", false)]
+    [InlineData(@"\\server\share\old", false)] [InlineData(@"\\?\D:\old", false)] [InlineData(@"E:\me", false)] [InlineData(@"E:\", false)] [InlineData(@"C:\Users", false)] [InlineData(@"C:\Windows", false)]
+    public void A_folder_at_the_top_of_a_drive(string path, bool expected) => Assert.Equal(expected, LocalSource.IsTopFolder(path, path[0] == 'E' ? @"E:\me\home" : @"C:\Users\me"));
+
+    [Theory]
+    [InlineData(@"D:\old", FileAttributes.Directory, DriveType.Fixed, @"\\?\D:\old", true)]
+    [InlineData(@"d:\old\", FileAttributes.Directory | FileAttributes.Hidden, DriveType.Fixed, @"\\?\D:\Old", true)]
+    [InlineData(@"D:\old", FileAttributes.Directory | FileAttributes.System, DriveType.Fixed, @"\\?\D:\old", false)]
+    [InlineData(@"D:\old", (FileAttributes)(-1), DriveType.Fixed, @"\\?\D:\old", false)]
+    [InlineData(@"D:\old", FileAttributes.Directory, DriveType.Removable, @"\\?\D:\old", false)]
+    [InlineData(@"D:\old", FileAttributes.Directory, DriveType.Network, @"\\?\D:\old", false)]
+    [InlineData(@"D:\me", FileAttributes.Directory, DriveType.Fixed, @"\\?\C:\Users\me", false)]   // A drive made with "subst".
+    [InlineData(@"c:\old", FileAttributes.Directory, DriveType.Fixed, @"\\?\C:\old", false)]
+    public void A_folder_at_the_top_of_a_drive_goes_only_where_nothing_of_windows_is(string path, FileAttributes attributes, DriveType drive, string real, bool allowed) =>
+        Assert.Equal(allowed, LocalSource.IsTopFolderDeletable(path, new(attributes, drive, real), @"C:\Windows\system32"));
 
     [Theory]
     [InlineData("/", "/", "/")]

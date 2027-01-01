@@ -12,3 +12,11 @@
 - Passed without a change in the app: password and code, key and code, one code for two sessions, a used code refused and asked again, the code for a lost phone. With a wrong step of 31 seconds in the test both cases fail, so the module really checks.
 - Not tried: a real Duo server and Windows OpenSSH.
 - A condition with a jump in the PAM file (`success=1`) breaks `pam_setcred` of every user in OpenSSH 9.7. So the module stands in the chain with `nullok` and skips users without its file.
+
+## W-delete-near-root
+- On a server a folder directly below `/` can go when the login starts in `/` and the list of `/` has none of etc, usr, bin, var, proc and no drive (one capital letter, or `x:`, as some servers on Windows show them). A root that cannot be read keeps its folders. Tested with users in a jail of their own in the container (`OtpServer.NewJail`), never with a real root.
+- OpenSSH wants the folder of a jail to belong to root. So an ordinary jailed user gets "permission denied" from the server for a folder directly below it, after its content was deleted. The rule helps on other servers, and for content the user may change.
+- On this PC: a fixed disk, not the one of Windows, no system attribute, and a real path that equals the path (a drive made with `subst` or a mounted share is refused). The facts come through `LocalSource.Look`, which the tests replace. The app itself was never run against the top of a real drive.
+- The question lists the full paths, at most 8. With more, none is named and each is refused with the reason.
+- Synchronise still refuses such folders, because its question does not name the full path.
+- 10 defects in the rules, 3 in the question, and the older ones of both guards were noticed. Also passed in release, because the real path comes from a native call.

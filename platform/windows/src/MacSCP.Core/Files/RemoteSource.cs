@@ -39,9 +39,20 @@ public sealed class RemoteSource(SftpSession session, string displayName, Func<s
     public Task RemoveFileAsync(string path, CancellationToken ct = default) => Session.RemoveFileAsync(path, ct);
     public Task RenameAsync(string from, string to, CancellationToken ct = default) => Session.RenameAsync(from, to, ct);
 
-    public async Task RemoveRecursiveAsync(string path, CancellationToken ct = default)
+    public async Task RemoveRecursiveAsync(string path, CancellationToken ct = default, bool namedInFull = false)
     {
-        if (!PosixPath.IsDeletable(path, await HomeDirectoryAsync(ct).ConfigureAwait(false))) throw MacScpException.Local($"{path} was not deleted. MacSCP never deletes a folder directly below the root of a server, the home folder or a folder above it, because a slip there would cost too much. What is inside can be deleted.");
+        var home = await HomeDirectoryAsync(ct).ConfigureAwait(false);
+        if (!PosixPath.IsDeletable(path, home) && !(namedInFull && await IsOwnTopFolderAsync(path, home, ct).ConfigureAwait(false))) throw MacScpException.Local(
+            !PosixPath.IsDirectlyBelowRoot(path) || home == path.TrimEnd('/') ? $"{path} was not deleted. MacSCP never deletes the root of a server, the home folder or a folder above it, because a slip there would cost too much. What is inside can be deleted."
+            : !namedInFull ? $"{path} was not deleted. A folder directly below the root of a server can be deleted only in the file list, and no more than 8 at once."
+            : $"{path} was not deleted. MacSCP deletes a folder directly below the root of a server only when that root is clearly your own: you start in it, and it holds no folders of a system, such as etc or usr. What is inside can be deleted.");
         await (removeTree ?? Session.RemoveRecursiveAsync)(path, ct).ConfigureAwait(false);
+    }
+
+    private async Task<bool> IsOwnTopFolderAsync(string path, string home, CancellationToken ct)
+    {
+        if (!PosixPath.IsDirectlyBelowRoot(path) || home != "/") return false;
+        try { return PosixPath.IsRootOfUser(home, (await Session.ListAsync("/", ct).ConfigureAwait(false)).Select(e => e.Name)); }
+        catch (MacScpException e) when (e.Kind is not (ErrorKind.Ssh or ErrorKind.NotConnected)) { return false; }   // Not known, so not allowed.
     }
 }

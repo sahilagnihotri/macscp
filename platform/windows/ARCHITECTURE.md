@@ -606,6 +606,8 @@ These rules protect the files and passwords of the user. Do not weaken one to ma
 | The original of a move is deleted only when it is unchanged | `TransferRunner.RemoveOriginalAsync` |
 | A transfer of an earlier run starts only when the user continues it, with the same checks of its folders and its original. A list in which one of these values is missing is damaged, and nothing of it is used | `TransferQueue.Restore`, `KeptTransfers` |
 | A folder is not deleted when it is too high in the tree or a folder of the user | `LocalSource.IsDeletable`, `PosixPath.IsDeletable` |
+| A folder directly below a root is deleted only when the question named its full path (`namedInFull`), and the root is no system's: a fixed disk without Windows and no system attribute, or a server where the user starts in `/` and sees no `etc`, `usr`, `bin`, `var`, `proc` or drives. What cannot be read counts as a system. Synchronise never passes `namedInFull` | `LocalSource.IsTopFolderDeletable`, `RemoteSource.IsOwnTopFolderAsync`, `MainModel.DeleteAsync` |
+| A path with a character that is not valid Unicode, or with U+FFFD, is never sent to the server. The library shows every wrong byte as U+FFFD, so it could mean another file | `SftpSession.CanSend` |
 | Links are removed, never followed, in a delete | `SftpSession.RemoveRecursiveAsync` |
 | Local deletes go to the Recycle Bin. Wildcards and relative paths are refused | `RecycleBin.Remove` |
 | Before a rename, delete, new folder or change of rights on the server, the folder must still be the one on screen | `MainModel.EnsureSameAsync` |

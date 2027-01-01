@@ -137,7 +137,7 @@ public sealed class PaneTests : IDisposable
         public Task RenameAsync(string from, string to, CancellationToken ct = default) => throw new NotSupportedException();
         public Task MakeFileAsync(string path, CancellationToken ct = default) => throw new NotSupportedException();
         public Task RemoveFileAsync(string path, CancellationToken ct = default) => throw new NotSupportedException();
-        public Task RemoveRecursiveAsync(string path, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task RemoveRecursiveAsync(string path, CancellationToken ct = default, bool namedInFull = false) => throw new NotSupportedException();
         public Task RemoveEmptyFolderAsync(string path, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<string> HomeDirectoryAsync(CancellationToken ct = default) => inner.HomeDirectoryAsync(ct);
         public string Join(string folder, string name) => inner.Join(folder, name);

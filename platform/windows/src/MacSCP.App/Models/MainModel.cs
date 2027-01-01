@@ -339,6 +339,8 @@ public sealed partial class MainModel : Observable
 
     private static Task ShowAsync(PaneModel pane, string path, string name) => pane.Path == path ? pane.RefreshAsync(name) : Task.CompletedTask;
 
+    private const int MaxNamed = 8;
+
     public async Task DeleteAsync(PaneModel pane, IReadOnlyList<Row> rows)
     {
         rows = [.. rows.Where(r => !r.IsParent)];
@@ -346,6 +348,10 @@ public sealed partial class MainModel : Observable
         var (source, path, folder) = (pane.Source!, pane.Path, pane.RealPath);
         bool folders = rows.Any(r => r.Entry.IsDirectory);
         var text = (folders ? "Folders are deleted with everything in them. " : "") + (pane.Side == Side.Local ? "Files go to the Recycle Bin." : "The server has no recycle bin, so this cannot be undone.");
+        // A folder directly below a root goes only when the question named it in full. Too many to name are refused by the source.
+        List<string> tops = (pane.Side == Side.Local ? System.IO.Path.GetPathRoot(folder) == folder : folder == "/") ? [.. rows.Where(r => r.Entry.IsDirectory).Select(r => source.Join(folder, r.Name))] : [];
+        if (tops.Count > MaxNamed) tops = [];
+        if (tops.Count > 0) text = $"At the top of {(pane.Side == Side.Local ? "the drive" : "the server")}:\n{string.Join("\n", tops)}\n\n{text}";
         // While a folder is emptied, someone who can write next to it could swap it for a link. DEFER(M1-rmrf-race)
         if (folders && source is RemoteSource && await IsSharedAsync(source, folder)) text += SharedWarning;
         if (!_dialogs.Confirm(Ask("Delete", rows), text, "Delete", danger: true)) return;
@@ -354,7 +360,7 @@ public sealed partial class MainModel : Observable
         foreach (var row in rows)
         {
             var target = source.Join(folder, row.Name);
-            try { await EnsureSameAsync(source, path, folder); await (row.Entry.IsDirectory ? source.RemoveRecursiveAsync(target) : source.RemoveFileAsync(target)); }
+            try { await EnsureSameAsync(source, path, folder); await (row.Entry.IsDirectory ? source.RemoveRecursiveAsync(target, namedInFull: tops.Contains(target)) : source.RemoveFileAsync(target)); }
             catch (MacScpException e)
             {
                 failed.Add(e.Message);

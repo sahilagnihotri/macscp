@@ -27,7 +27,8 @@ public interface IFileSource
     /// <summary>Fails when the folder has anything in it.</summary>
     Task RemoveEmptyFolderAsync(string path, CancellationToken ct = default);
     /// <summary>Deletes a tree without following links. Refuses paths that the delete guard rejects.</summary>
-    Task RemoveRecursiveAsync(string path, CancellationToken ct = default);
+    /// <param name="namedInFull">The user agreed to this very path, so a folder directly below a root may go too, where that is safe.</param>
+    Task RemoveRecursiveAsync(string path, CancellationToken ct = default, bool namedInFull = false);
     /// <summary>Fails with AlreadyExists when the new name is taken. Never overwrites.</summary>
     Task RenameAsync(string from, string to, CancellationToken ct = default);
 }
