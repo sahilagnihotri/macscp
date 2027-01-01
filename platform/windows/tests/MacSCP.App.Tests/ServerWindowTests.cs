@@ -29,7 +29,7 @@ public sealed partial class ServerWindowTests(TestServer server) : IClassFixture
     }
 
     /// <summary>Waits for something that a dialog may hold up, and says which one did.</summary>
-    private static async Task<bool> EndAsync(Task<bool> task)
+    internal static async Task<bool> EndAsync(Task<bool> task)
     {
         if (await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(Ui.Patience))) == task) return await task;
         var open = Application.Current.Windows.OfType<Window>().Where(w => w is not MainWindow).ToList();

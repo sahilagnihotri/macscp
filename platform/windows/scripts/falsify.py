@@ -537,16 +537,16 @@ def prepare(n):
 def copy(a, b):
     data = open(a, 'rb').read()
     if not os.path.exists(b) or open(b, 'rb').read() != data: open(b, 'wb').write(data)
-def failures(tests, limit=120):
+def failures(tests, limit=210):
     p = subprocess.Popen(tests, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace')
     try: out = p.communicate(timeout=limit)[0]
     except subprocess.TimeoutExpired:   # A window that waits for an answer can outlive the time limit of the test program.
         subprocess.run(['taskkill', '/T', '/F', '/PID', str(p.pid)], capture_output=True)
-        p.communicate()
-        return {'the tests hang'}, -1
-    if p.returncode == 3: return {'the tests hang'}, 3   # They reached their own time limit.
-    if p.returncode not in (0, 2, 8): return {'the tests crash'}, p.returncode
-    return set(re.findall(r'^failed MacSCP\.(?:Core|App)\.Tests\.(\S+?)(?:\(| \()', out, re.M)), p.returncode
+        out = p.communicate()[0]; p.returncode = 3
+    # A test that failed says more than another one that never ended after it.
+    failed = set(re.findall(r'^failed MacSCP\.(?:Core|App)\.Tests\.(\S+?)(?:\(| \()', out, re.M))
+    if failed or p.returncode in (0, 2, 8): return failed, p.returncode
+    return {'the tests hang' if p.returncode == 3 else 'the tests crash'}, p.returncode
 noticed = {'MacSCP.App.Tests': set(), 'MacSCP.Core.Tests': set()}
 def sound(suite):
     """The tests that failed without any defect."""
@@ -573,7 +573,7 @@ def run(m):
             t = os.path.join(root, 'tests', suite)
             b = subprocess.run(['dotnet', 'build', t, '-v', 'quiet', '-nologo', '-p:TreatWarningsAsErrors=false', '--disable-build-servers'], capture_output=True, text=True)
             if b.returncode: return f'DOES NOT BUILD {name}: ' + ' '.join(re.findall(r'error [^\[]*', b.stdout)[:1])
-            exe = [os.path.join(t, 'bin', 'Debug', 'net11.0-windows', *(['win-x64'] if app else []), suite + '.exe'), '--timeout', '90s', '--progress', 'off', '--parallel', 'all']
+            exe = [os.path.join(t, 'bin', 'Debug', 'net11.0-windows', *(['win-x64'] if app else []), suite + '.exe'), '--timeout', '3m', '--progress', 'off', '--parallel', 'all']
             failed = set()
             for tests in ([['--filter-method', '*.' + known[name]]] if name in known else []) + [['--filter-class', flt]]:
                 failed, code = failures(exe + ['--stop-on-fail', 'on'] + tests)

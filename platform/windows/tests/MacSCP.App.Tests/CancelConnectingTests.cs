@@ -132,7 +132,7 @@ public sealed class CancelConnectingTests(TestServer server) : MainTestBase(serv
         Assert.Equal("Connecting to Slow", Named<TextBlock>(w, "ConnectingText").Text);
         if (key) Assert.True(w.Current.Press(Key.Escape, 0));
         else Named<Button>(w, "CancelConnectingButton").RaiseEvent(new(ButtonBase.ClickEvent));
-        Assert.False(await connecting);
+        Assert.False(await ServerWindowTests.EndAsync(connecting));
         await silent.HungUpAsync();
         Assert.True(empty.IsVisible && !box.IsVisible);
         Assert.True(list.IsKeyboardFocusWithin);

@@ -996,6 +996,8 @@ python scripts/falsify.py "queue:"      # only those with this text in the name
 
 It works in five copies below `artifacts/falsify`. Your source is never changed. `noticed.json` there remembers which test noticed each defect, and that test runs first the next time. The exit code is 1 when any defect was not noticed.
 
+A defect can also make a test wait for ever. Each wait in the tests of the app ends with a message after `Ui.Patience` seconds (240, and 40 in this script), and a blocked UI thread or a lost error there fails the test that runs. So do not put a fixed limit that is longer than that into a test. `the tests hang` or `the tests crash` instead of a name means that no test failed before the limit of three minutes: give the wait in that test a message.
+
 The broken code really runs, so a defect must not reach anything outside the folders of its test. This went wrong once: code that followed links changed the rights of the home folder of the test server, because the test had a link to it. Every later test failed, and so every defect looked noticed. Now the tests that noticed something run once more without a defect at the end. `PROVES NOTHING` means that one failed then too: repair the PC or the test server and run again.
 
 To add a defect, append a line to the list `M`. This one is in it already:

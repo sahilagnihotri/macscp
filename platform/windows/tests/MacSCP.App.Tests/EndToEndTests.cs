@@ -186,7 +186,7 @@ internal sealed partial class Driver : IDisposable
 
     public async Task UntilAsync(Func<Task<bool>> done, string what)
     {
-        for (var end = DateTime.UtcNow.AddSeconds(60); ; await Task.Delay(60))
+        for (var end = DateTime.UtcNow.AddSeconds(Ui.Patience); ; await Task.Delay(60))
         {
             try { if (await done()) return; } catch (ElementNotAvailableException) { }   // It was redrawn meanwhile.
             if (_process.HasExited) Assert.Fail($"The app ended ({_process.ExitCode}) while waiting for {what}: {_errors.Result}");

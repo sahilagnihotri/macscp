@@ -51,8 +51,14 @@ public sealed class WindowTests : IDisposable
         {
             Console.Error.WriteLine(e);   // Now, in case something still keeps the test from ending.
             // Without a connection and without dialogs the window closes and asks nothing.
-            foreach (var open in Application.Current.Windows.Cast<Window>().Where(o => o != w).ToList()) open.Close();
-            foreach (var s in w?.Sessions.ToList() ?? []) await Task.WhenAny(s.Model.DisconnectAsync(), Task.Delay(10_000));
+            // Again and again: an attempt to connect that ends only now opens one more dialog, and nobody would answer it.
+            var sessions = w?.Sessions.Select(s => s.Model).ToList() ?? [];
+            var ending = Task.WhenAll(sessions.Select(m => m.DisconnectAsync()));
+            for (int i = 0; i < 100 && (i == 0 || !ending.IsCompleted || sessions.Any(m => m.IsConnecting)); i++)
+            {
+                foreach (var open in Application.Current.Windows.Cast<Window>().Where(o => o != w).ToList()) open.Close();
+                await Task.Delay(100);
+            }
             throw;
         }
         finally { w?.Close(); OneWindow.Release(); }
