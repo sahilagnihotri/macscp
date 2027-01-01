@@ -6,7 +6,10 @@
     <RootNamespace>MacSCP.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>MacSCP.ico</ApplicationIcon>
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <!-- Both are in the lock file. AppRuntime is a name of our own, because RuntimeIdentifier on the command line would reach MacSCP.Core too. -->
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <AppRuntime Condition="'$(AppRuntime)' == ''">win-x64</AppRuntime>
+    <RuntimeIdentifier>$(AppRuntime)</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
     <AssemblyTitle>MacSCP</AssemblyTitle>
     <!-- ThemeMode (follow the light or dark setting of Windows) is still marked experimental. -->

@@ -717,7 +717,7 @@ flowchart TD
     src["src: MacSCP.Core and MacSCP.App"] --> publish
     props["Directory.Build.props: version and settings"] --> publish
     locks["packages.lock.json: exact packages"] --> publish
-    publish["publish.ps1: dotnet publish, Release, .NET included"] --> payload["artifacts/publish/publish/MacSCP.App/release_win-x64"]
+    publish["publish.ps1: dotnet publish, Release, .NET included"] --> payload["two folders, release_win-x64 and release_win-arm64"]
     store["Certificate store of the user"] <--> cert["certificate.ps1: find or create CN=MacSCP"]
     cert --> cer["MacSCP.cer, the public part"]
     payload --> sign["signtool: sign MacSCP.exe, MacSCP.dll, MacSCP.Core.dll"]
@@ -726,7 +726,7 @@ flowchart TD
     list --> iscc["Inno Setup: installer/MacSCP.iss"]
     props -->|"version"| iscc
     cert -->|"signs setup and uninstaller"| iscc
-    iscc --> setup["MacSCP-version-setup.exe"]
+    iscc --> setup["MacSCP-version-setup.exe and MacSCP-version-setup-arm64.exe"]
     setup --> sums["SHA256SUMS.txt"]
     cer --> sums
     setup --> test["test-installer.ps1"]
@@ -738,7 +738,7 @@ flowchart TD
 
 | Install | Version | Needed for |
 |---|---|---|
-| Windows, 64 bit Intel or AMD | 10 or later | Everything. The app is built for `win-x64` only |
+| Windows, 64 bit Intel or AMD | 10 or later | Everything. The app is built for `win-x64` and `win-arm64`, and the second was never run |
 | .NET SDK | 11.0.100, or a later 11.0 SDK (`global.json`) | Everything |
 | PowerShell | 7 or later. The Windows PowerShell 5 that comes with Windows is refused | All scripts except `icon.ps1`, `falsify.py` and `test-own.py` |
 | Git for Windows | No version is set | The source, and its bash starts the test server |
@@ -786,7 +786,7 @@ The projects:
 | Project | Settings that matter |
 |---|---|
 | `MacSCP.Core.csproj` | The only package of the app, `Tmds.Ssh`. The brackets in `[0.91.0]` allow exactly this version. Lets the Core tests see internal types |
-| `MacSCP.App.csproj` | `WinExe` and `UseWPF`: a window program. `AssemblyName` makes it `MacSCP.exe`. `RuntimeIdentifier` `win-x64`. `SelfContained` `false`, so a normal build uses the installed .NET. `NoWarn` `WPF0001`, because `ThemeMode` is still marked experimental. `app.manifest` and `MacSCP.ico` |
+| `MacSCP.App.csproj` | `WinExe` and `UseWPF`: a window program. `AssemblyName` makes it `MacSCP.exe`. `RuntimeIdentifier` comes from `AppRuntime`, a property of our own: `win-x64`, or `win-arm64` from `publish.ps1 -Arm64`. Both are in `RuntimeIdentifiers`, so one lock file serves both. `SelfContained` `false`, so a normal build uses the installed .NET. `NoWarn` `WPF0001`, because `ThemeMode` is still marked experimental. `app.manifest` and `MacSCP.ico` |
 | `MacSCP.Core.Tests.csproj` | A program that runs its own tests. xUnit v3 and the coverage extension. `NoWarn` `xUnit1051`, which would ask for a cancellation token in every call |
 | `MacSCP.App.Tests.csproj` | The same with WPF and `win-x64`. Compiles two helper files of the Core tests |
 
@@ -828,8 +828,9 @@ None of these is in git. All can be deleted.
 | `tests/<project>/bin/<build>/net11.0-windows` | The test programs. Those of the app have `win-x64` below it |
 | `*/obj` | Files between the steps |
 | `artifacts/publish/publish/MacSCP.App/release_win-x64` | `publish.ps1`: the app as it is installed |
-| `artifacts/publish-jit` | `publish.ps1 -NoReadyToRun` |
-| `artifacts/installer` | `installer.ps1`: the three files to hand out |
+| `artifacts/publish-arm64/publish/MacSCP.App/release_win-arm64` | `publish.ps1 -Arm64` |
+| `artifacts/publish-jit`, `artifacts/publish-arm64-jit` | The same with `-NoReadyToRun` |
+| `artifacts/installer` | `installer.ps1`: the four files to hand out |
 | `artifacts/falsify`, `artifacts/falsify-installer` | Working copies of the checks. The second is removed at the end |
 
 `publish.ps1` uses `--artifacts-path`, so it has its own `bin` and `obj` and does not disturb a normal build.
@@ -845,7 +846,9 @@ None of these is in git. All can be deleted.
 | `SatelliteResourceLanguages=en` | Leaves out the other languages of WPF. The app speaks English only |
 | `DebugType=none` | No `.pdb` files. They would contain folder names of the PC that built it |
 
-**Do not add `-r win-x64`.** The project names the runtime already. With `-r` the runtime would also be used for `MacSCP.Core`, and its `packages.lock.json` would change.
+The script then reads every `.exe` and `.dll` and stops when one is for another processor.
+
+**Do not add `-r win-x64` or `-r win-arm64`.** The project names the runtime already. With `-r` the runtime would also be used for `MacSCP.Core`, and its `packages.lock.json` would change.
 
 ### The scripts
 
@@ -856,10 +859,10 @@ They find their files by their own place, so you can start them from any folder.
 | `test.ps1` | Docker, Git | Starts the two test servers if they are not up, builds the solution, runs both test programs. `-Release`, `-Coverage`, `-Filter`. The exit code is not 0 when a test failed or was skipped |
 | `falsify.py` | The test server, Python | Result on the screen. Exit code 1 when a defect was not noticed |
 | `test-own.py` | The test server, Python, git | Copies in `artifacts/own`. Result on the screen. Exit code 1 or more when a test failed |
-| `publish.ps1` | The lock files | Deletes the last published folder, publishes, and returns the new folder. `-NoReadyToRun` to compare |
+| `publish.ps1` | The lock files | Deletes the last published folder, publishes, and returns the new folder. `-Arm64` for the other processor, `-NoReadyToRun` to compare |
 | `certificate.ps1` | | Returns the thumbprint. Creates a certificate if there is none. `-Export FILE` writes the public part |
-| `installer.ps1` | Inno Setup, Windows SDK | Calls the two above. Empties `artifacts/installer` and fills it again. `-Timestamp` contacts a public service |
-| `test-installer.ps1` | The test server, a debug build of the app tests, Inno Setup | Installs and removes the app. Calls `installer.ps1` when the setup file is missing or older than the sources. `-Setup FILE`, `-SkipEndToEnd`, `-Transfer`, `-Falsify`. `MACSCP_TEST_CONTAINER` and `MACSCP_TEST_PORT` name another test server for the upgrade during a transfer |
+| `installer.ps1` | Inno Setup, Windows SDK | Calls the two above, `publish.ps1` once for each processor. Empties `artifacts/installer` and fills it again. `-Timestamp` contacts a public service |
+| `test-installer.ps1` | The test server, a debug build of the app tests, Inno Setup | Installs and removes the app. Calls `installer.ps1` when the setup file is missing or older than the sources. `-Setup FILE`, `-SkipEndToEnd`, `-Transfer`, `-Arm64`, `-Falsify`. `MACSCP_TEST_CONTAINER` and `MACSCP_TEST_PORT` name another test server for the upgrade during a transfer |
 | `check-editors.ps1` | The test server, Visual Studio Code | Build in `artifacts/check-editors`. Starts its own Visual Studio Code on a desktop nobody sees, with temporary settings. Notepad is not checked: the one of Windows 11 opens the earlier tabs of the user again, so a script cannot keep apart from them. Exit code 1 or more when the check failed |
 | `check-large-drag.ps1` | The test server, 6 GB free in the temporary folder | Build in `artifacts/check-large-drag`. Takes two to four minutes. `-Configuration Release`. Exit code 1 or more when the check failed |
 | `icon.ps1` | | Draws the icon into the file named with `-Out`. Only when the icon changes: `scripts/icon.ps1 -Out src/MacSCP.App/MacSCP.ico` |
@@ -868,12 +871,12 @@ The order for a release is `test.ps1`, `falsify.py`, `installer.ps1`, `test-inst
 
 ### How the installer is put together
 
-`installer/MacSCP.iss` is the script for Inno Setup. It cannot be compiled alone, because `installer.ps1` passes the version (`/DAppVersion`), the folder with the app (`/DPayload`) and the command for signing (`--signtool`).
+`installer/MacSCP.iss` is the script for Inno Setup. It cannot be compiled alone, because `installer.ps1` passes the version (`/DAppVersion`), the folder with the app (`/DPayload`) and the command for signing (`--signtool`). `/DArm64` makes the setup for the other processor.
 
 | Part | What it does |
 |---|---|
-| `[Setup]` | Name, `AppId`, target folder, no administrator rights, `x64` only, compression, signing of setup and uninstaller |
-| `[Messages]` | Two texts of our own: the app is still open and may be asking something, and what stays after the removal |
+| `[Setup]` | Name, `AppId`, target folder, no administrator rights, the processor (`x64compatible`, or `arm64` with `/DArm64`), compression, signing of setup and uninstaller |
+| `[Messages]` | Texts of our own: the app is still open and may be asking something, what stays after the removal, and that the setup for ARM64 is the wrong one for this PC |
 | `[Tasks]`, `[Icons]` | The start menu entry, and a desktop icon if the user wants one |
 | `[Files]` | `MacSCP.exe` first, then all the rest. If the program still runs, the installation stops before anything old is replaced |
 | `[Run]` | Offers to start the app at the end, but not in a silent installation |
@@ -1020,7 +1023,7 @@ There is no build server and no script that publishes. A release is made by hand
 4. Run `scripts/installer.ps1`, with `-Timestamp` if the signatures shall outlive the certificate.
 5. Run `scripts/test-installer.ps1`.
 6. Commit the new version and push.
-7. Hand out all three files from `artifacts/installer`.
+7. Hand out all four files from `artifacts/installer`.
 
 ## 10. Troubleshooting
 

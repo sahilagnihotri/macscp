@@ -2,10 +2,11 @@
 
 | Command | What it does |
 |---|---|
-| `scripts/installer.ps1` | Publishes, signs and packs. Result in `artifacts/installer`: `MacSCP-<version>-setup.exe`, `MacSCP.cer`, `SHA256SUMS.txt` |
+| `scripts/installer.ps1` | Publishes, signs and packs. Result in `artifacts/installer`: `MacSCP-<version>-setup.exe`, `MacSCP-<version>-setup-arm64.exe`, `MacSCP.cer`, `SHA256SUMS.txt` |
 | `scripts/installer.ps1 -Timestamp` | The same with timestamps from a public service (DigiCert) |
-| `scripts/test-installer.ps1` | Installs into a temporary folder, runs the end to end tests there, upgrades, also during a transfer, removes |
-| `scripts/test-installer.ps1 -Falsify` | Builds eleven installers, ten of them broken, and checks that the test judges each correctly |
+| `scripts/test-installer.ps1` | Installs into a temporary folder, runs the end to end tests there, upgrades, also during a transfer, removes. Checks that the setup for ARM64 refuses here |
+| `scripts/test-installer.ps1 -Arm64` | Only the check of the setup for ARM64, a few seconds |
+| `scripts/test-installer.ps1 -Falsify` | Builds thirteen installers, eleven of them broken, and checks that the test judges each correctly |
 
 Needed: the .NET SDK, Inno Setup 7 and the Windows SDK (signtool). The version is the one in `Directory.Build.props`.
 
@@ -23,6 +24,15 @@ Needed: the .NET SDK, Inno Setup 7 and the Windows SDK (signtool). The version i
 * The uninstaller does not start while MacSCP runs.
 * **Uninstalling keeps your settings and sites** in `%APPDATA%\MacSCP`, saved passwords in the Windows Credential Manager, and
   your `known_hosts`. To remove those too, delete them by hand.
+
+## PCs with an ARM processor
+
+`MacSCP-<version>-setup-arm64.exe` installs the app built for ARM64. The setup itself is an x64 program, which Windows 11 on ARM
+runs, and Windows 10 on ARM does not. Both setups use the same folder and the same entry in Windows, so one replaces the other.
+
+**Nothing of this was run on a PC with an ARM processor.** Checked on an x64 PC: every program file is for ARM64 or for any
+processor, the setup is signed, and it refuses with a message on a PC without such a processor and changes nothing. On an ARM PC
+with the tools above, `scripts/test-installer.ps1 -Setup artifacts/installer/MacSCP-<version>-setup-arm64.exe` tests the rest.
 
 ## The signature
 

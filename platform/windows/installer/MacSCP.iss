@@ -1,6 +1,7 @@
 ; The installer of MacSCP for Windows, for Inno Setup 7. Run scripts/installer.ps1: it publishes and signs the app and passes
 ;   /DAppVersion   the version from Directory.Build.props
 ;   /DPayload      the folder with the published app, with files.txt, the list of everything in it
+;   /DArm64        for the installer of the ARM64 build. Without it, that of the x64 build
 ;   --signtool=macscp=...   how to sign the installer and the uninstaller
 ; It installs for one user, asks for no administrator rights and adds no certificate anywhere.
 
@@ -20,8 +21,13 @@ VersionInfoDescription=MacSCP Setup
 PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\MacSCP
 DisableProgramGroupPage=yes
+; Both setups are x64 programs. Windows 11 on ARM runs them, and the one with the x64 build is allowed there too.
 SetupArchitecture=x64
+#ifdef Arm64
+ArchitecturesAllowed=arm64
+#else
 ArchitecturesAllowed=x64compatible
+#endif
 MinVersion=10.0
 SetupIconFile=..\src\MacSCP.App\MacSCP.ico
 UninstallDisplayIcon={app}\MacSCP.exe
@@ -39,6 +45,11 @@ SignedUninstaller=yes
 ErrorCloseApplications=MacSCP is still open. It may be asking whether to stop its transfers: answer that question in the window of MacSCP, then choose Try again.
 ; The usual text says that everything is removed, and that is not so.
 ConfirmUninstall=Do you want to remove %1 from this PC?%n%nYour settings, saved sites and passwords stay, for a later installation.
+
+#ifdef Arm64
+; What Inno Setup says on a PC with another processor. Its own text speaks of the version of Windows and helps nobody.
+WindowsVersionNotSupported=This setup is for PCs with an ARM processor and Windows 11. For this PC, take the setup without arm64 in its name.
+#endif
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked

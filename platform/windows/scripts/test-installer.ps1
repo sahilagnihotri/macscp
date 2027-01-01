@@ -7,10 +7,12 @@
   scripts/test-installer.ps1                    tests artifacts/installer, builds it first when it is missing or older than the sources
   scripts/test-installer.ps1 -Falsify           builds broken installers and checks that this test refuses each of them
   scripts/test-installer.ps1 -Setup FILE        tests another installer. Its MacSCP.cer must lie next to it
+  scripts/test-installer.ps1 -Arm64             tests only that the setup for ARM64 is signed and refuses on this PC. On a PC with an ARM
+                                                processor give that setup with -Setup instead, and everything is tested
   scripts/test-installer.ps1 -SkipEndToEnd      without the four end to end tests and the upgrade during a transfer (3 min, need the disposable SFTP container)
   scripts/test-installer.ps1 -SkipEndToEnd -Transfer     with the upgrade during a transfer all the same
 #>
-param([string]$Setup, [switch]$SkipEndToEnd, [switch]$Transfer, [switch]$Falsify)
+param([string]$Setup, [switch]$SkipEndToEnd, [switch]$Transfer, [switch]$Arm64, [switch]$Falsify)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $script = Join-Path $root 'installer/MacSCP.iss'
@@ -66,6 +68,9 @@ if ($Falsify) {
             & $swap '[Code]' "[UninstallDelete]`r`nType: files; Name: `"{app}\..\profile\state.json`"`r`n`r`n[Code]" } }
         @{ Name = 'an entry in the start menu stays'; Says = 'the start menu entry is gone'; Script = {
             & $swap 'Name: "{autoprograms}\MacSCP"; Filename: "{app}\MacSCP.exe"' 'Name: "{autoprograms}\MacSCP"; Filename: "{app}\MacSCP.exe"; Flags: uninsneveruninstall' } }
+        @{ Name = 'nothing broken, for ARM64'; Says = $null; Arm64 = $true }
+        @{ Name = 'the setup for ARM64 installs on any PC'; Says = 'refuses on a PC without an ARM processor'; Arm64 = $true; Script = {
+            & $swap 'ArchitecturesAllowed=arm64' 'ArchitecturesAllowed=x64compatible' } }
     )
     $work = Join-Path $root 'artifacts/falsify-installer'
     $wrong = 0
@@ -77,10 +82,11 @@ if ($Falsify) {
         if ($b.App) { & $b.App "$work/app" }
         $changed = $b.Script ? (& $b.Script) : $text
         [IO.File]::WriteAllText("$work/installer/MacSCP.iss", $changed.Replace('..\src\MacSCP.App\MacSCP.ico', (Join-Path $root 'src\MacSCP.App\MacSCP.ico')))
-        & $iscc --quiet --no-compression --no-ide-signtools "/DAppVersion=$version" "/DPayload=$work\app" "--output-dir=$work\out" '--output-filename=broken-setup' `
+        $define = @($b.Arm64 ? '/DArm64' : $null) -ne $null
+        & $iscc --quiet --no-compression --no-ide-signtools @define "/DAppVersion=$version" "/DPayload=$work\app" "--output-dir=$work\out" '--output-filename=broken-setup' `
             "--signtool=macscp=`$q$signtool`$q sign /q /sha1 $thumbprint /fd sha256 `$f" "$work\installer\MacSCP.iss" | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "The installer for '$($b.Name)' did not build." }
-        $output = pwsh -NoProfile -File $PSCommandPath -Setup "$work\out\broken-setup.exe" -SkipEndToEnd @(@($b.More) -ne $null) 2>&1 | Out-String
+        $output = pwsh -NoProfile -File $PSCommandPath -Setup "$work\out\broken-setup.exe" -SkipEndToEnd @(@($b.More, ($b.Arm64 ? '-Arm64' : $null)) -ne $null) 2>&1 | Out-String
         $code = $LASTEXITCODE
         # The last one: PowerShell shows the line of the script before it.
         $failure = [regex]::Match($output, 'FAILED: [^\r\n\x1b]*', 'RightToLeft').Value
@@ -106,7 +112,17 @@ if (-not $Setup) {
         $sum, $name = $line -split '  ', 2
         Assert ((Get-FileHash "$folder/$name").Hash -eq $sum) "the checksum of $name"
     }
+    $armSetup = $Setup -replace '-setup\.exe$', '-setup-arm64.exe'
+    Assert (Test-Path $armSetup) 'there is a setup for ARM64 too'
+    # It cannot be unpacked here without installing it, so this looks at the folder it was built from.
+    $armApp = (Get-ChildItem (Join-Path $root 'artifacts/publish-arm64/publish') -Recurse -Filter MacSCP.exe).DirectoryName
+    foreach ($name in 'MacSCP.exe', 'coreclr.dll') {
+        $stream = [IO.File]::OpenRead("$armApp/$name")
+        try { Assert ([Reflection.PortableExecutable.PEReader]::new($stream).PEHeaders.CoffHeader.Machine -eq 'Arm64') "$name for that setup is for ARM64" } finally { $stream.Dispose() }
+    }
+    if ($Arm64) { $Setup = $armSetup }
 }
+elseif ($Arm64) { $armSetup = (Resolve-Path $Setup).Path }
 $Setup = (Resolve-Path $Setup).Path
 $thumbprint = [Security.Cryptography.X509Certificates.X509CertificateLoader]::LoadCertificateFromFile((Join-Path (Split-Path $Setup) 'MacSCP.cer')).Thumbprint
 $version = (Get-Item $Setup).VersionInfo.FileVersionRaw.ToString(3)
@@ -182,6 +198,17 @@ function Assert-Arrived([string]$name, [string]$what) {
     Assert ((Invoke-Server "sha256sum $remote/$name").Split(' ')[0] -eq (Get-FileHash "$work\files\$name").Hash) $what
 }
 
+# No PC with an ARM processor is needed for this. What the setup does on one is not tested here.
+function Assert-RefusedWithoutArm([string]$file) {
+    Write-Host "Trying $file"
+    Assert-Signed $file
+    if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { Write-Host '  SKIPPED: this PC has an ARM processor'; return }
+    $code = Install $file
+    $said = Get-Content "$work\setup-$log.log" -Raw
+    Assert ($code -ne 0 -and $said.Contains('For this PC, take the setup without arm64 in its name.')) "it refuses on a PC without an ARM processor, and says why (exit code $code)"
+    Assert (-not (Test-Path $app) -and -not (Test-Path $entry) -and -not (Test-Path $startMenu)) 'it has changed nothing'
+}
+
 # The user decides, and in both cases nothing of the transfer is lost.
 function Assert-UpgradeDuringTransfer {
     Write-Host 'Upgrading during a transfer'
@@ -236,6 +263,8 @@ function Assert-Removal {
 try {
     New-Item -ItemType Directory (Split-Path $settings) | Out-Null
     Set-Content $settings '{ "ShowHidden": false }'
+    if ($armSetup) { Assert-RefusedWithoutArm $armSetup }
+    if ($Arm64) { Write-Host 'PASSED'; return }
     Write-Host "Installing $Setup"
     Assert-Signed $Setup
     Assert ((Install $Setup) -eq 0) 'the installation succeeds'

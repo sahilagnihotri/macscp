@@ -212,13 +212,17 @@ Two switches:
 with .NET included. Uninstalling keeps your sites, settings and saved passwords. An upgrade during a transfer does not cut it off:
 MacSCP asks you first.
 
+`MacSCP-<version>-setup-arm64.exe` is the same for PCs with an ARM processor and Windows 11. **It was never run on such a PC**,
+because there was none: checked is only that all its files are for that processor and that it refuses on any other PC. If it
+gives trouble, take the usual setup, which Windows 11 on ARM should run too, more slowly. That was not tried either.
+
 It is signed with a self-signed certificate, so Windows does not know the publisher and SmartScreen can warn about a
 downloaded copy. Choose "More info" and then "Run anyway", after comparing the file with `SHA256SUMS.txt`. The installer
 adds no certificate to Windows.
 
 ```powershell
-scripts/installer.ps1        # builds and signs artifacts/installer/MacSCP-<version>-setup.exe
-scripts/test-installer.ps1   # installs it into a temporary folder, tests it there, upgrades it and removes it
+scripts/installer.ps1        # builds and signs both setups in artifacts/installer
+scripts/test-installer.ps1   # installs the usual one into a temporary folder, tests it there, upgrades it and removes it
 scripts/check-editors.ps1    # saves in the real VS Code of this PC and checks that the file reaches the server
 scripts/check-large-drag.ps1 # drags a file of 4.3 GB from the window to another program and compares all of it (minutes)
 ```
@@ -236,7 +240,7 @@ What it does in detail, and what the signature is worth: [installer/README.md](i
 - `Include` and `Match` in an OpenSSH config. They are skipped with a warning.
 - PuTTY keys (`.ppk`). Convert them with PuTTYgen first.
 - Notice a change on the server that happens within the same second and keeps the size, when a transfer is continued.
-- ARM64 builds and automatic updates.
+- Automatic updates.
 
 Not planned for the first version: FTP and other protocols, a text editor of its own, a terminal, scripting.
 
