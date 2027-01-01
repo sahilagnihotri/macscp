@@ -355,6 +355,7 @@ M=[
 ('picked link: its own name not checked',"Transfers/PickedLink.cs",'if (!upload && WindowsNames.Problem(name)','if (false && WindowsNames.Problem(name)','*PickedLinkTests'),
 ('picked link: another folder than the one in the list',"Transfers/PickedLink.cs",'if (sourceFolder is not null && around != sourceFolder)','if (false)','*PickedLinkTests'),
 ('picked link: target swapped while it waits',"Transfers/PickedLink.cs",'IsDirectory = found.IsDirectory }, folder)','IsDirectory = found.IsDirectory }, null)','*PickedLinkTests'),
+('picked link: folder on the way to it swapped',R,'if (NeedsRealFolder(job) || job.SourceFolder is not null)','if (NeedsRealFolder(job))','*PickedLinkTests'),
 ('picked link: refused one is started',Q,'State = p.Refused is null ?','State = true ?','*PickedLinkTests'),
 ('picked link: not looked up','App/Models/TransfersModel.cs','if (!all.Exists(p => p.IsLink))','if (all.Count > 0)','*PickedLinkTests'),
 ('picked link: dropped one not looked up','App/Models/MainModel.cs','.Attributes.HasFlag(System.IO.FileAttributes.ReparsePoint)','.Attributes.HasFlag(System.IO.FileAttributes.Offline)','*PickedLinkTests'),
