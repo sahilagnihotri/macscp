@@ -236,7 +236,8 @@ What it does in detail, and what the signature is worth: [installer/README.md](i
 - Continue or list a copy that Explorer makes of server files. It is not in the list of transfers, paths over 259 characters do not go
   that way (Windows has no room for more in a drag, so the app counts them and you copy such a folder to the other pane),
   and closing the app or disconnecting ends such a copy, after a question.
-- Show what a server says without a question, before its next question. Some servers send a web address to log in that way.
+- Show what a server says without a question when the transfers have to log in again by themselves. At your own login it is shown.
+- Drag a link from the server to Explorer. F5 copies what it leads to.
 - `Include` and `Match` in an OpenSSH config. They are skipped with a warning.
 - PuTTY keys (`.ppk`). Convert them with PuTTYgen first.
 - Notice a change on the server that happens within the same second and keeps the size, when a transfer is continued.

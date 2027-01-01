@@ -16,8 +16,11 @@ $configuration = $Release ? 'Release' : 'Debug'
 
 $up = docker ps --filter 'name=^macscp-test-sftp$' --format '{{.Names}}'
 if ($LASTEXITCODE -ne 0) { throw 'Docker does not answer. Start Docker Desktop: the tests need the disposable SFTP containers.' }
-# Git's own bash, because "bash" on PATH may be WSL.
-$bash = Join-Path (Split-Path (Split-Path (Get-Command git).Source)) 'bin/bash.exe'
+# Git's own bash, because "bash" on PATH may be WSL. git.exe is in cmd, or in mingw64/bin when this was started from Git Bash.
+$git = Split-Path (Get-Command git).Source
+while ($git -and -not (Test-Path "$git/bin/bash.exe")) { $git = Split-Path $git }
+if (-not $git) { throw 'The bash of Git for Windows is missing.' }
+$bash = Join-Path $git 'bin/bash.exe'
 if (-not $up) {
     & $bash (Join-Path $repo 'shared/test-server/sftp-server.sh') start
     if ($LASTEXITCODE -ne 0) { throw 'The test server did not start.' }
