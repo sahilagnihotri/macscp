@@ -199,10 +199,12 @@ public sealed partial class MainModel : Observable
         _kept = null;
         if (queue is not null) await queue.DisposeAsync();
         if (kept is not null) await kept.DisposeAsync();   // After the queue, so that it says how far each one came.
+        _listIsLost |= kept is { IsLost: true };
         Edits.End(edits);   // After the queue, which may still read a copy.
         await dragged;
         if (session is not null) await session.DisposeAsync();
         if (opener is not null) await opener.DisposeAsync();
+        if (!IsQuitting) TellLostLists([this], _dialogs);
     }
 
     // ---- transfers

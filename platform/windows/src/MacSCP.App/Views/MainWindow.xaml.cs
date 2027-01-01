@@ -135,8 +135,11 @@ public partial class MainWindow : Window
         var shown = Current.Model;
         _profile.SaveState(_profile.LoadState() with { Left = r.Left, Top = r.Top, Width = r.Width, Height = r.Height, Maximized = WindowState == WindowState.Maximized, ShowHidden = shown.Local.ShowHidden, LocalFolder = shown.Local.Path });
         Hide();
+        var models = Sessions.Select(v => v.Model).ToList();
+        foreach (var m in models) m.IsQuitting = true;
         // Part files are closed properly before the process ends. A server that no longer answers must not keep it alive.
         await Task.WhenAny(Task.WhenAll([.. Sessions.Select(v => v.EndAsync()), .. _ending]), Task.Delay(TimeSpan.FromSeconds(8)));
+        MainModel.TellLostLists(models, new Dialogs(this));
         Close();
     }
 }

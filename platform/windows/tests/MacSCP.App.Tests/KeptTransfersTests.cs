@@ -1,4 +1,6 @@
 using MacSCP.App.Models;
+using MacSCP.Core.Sftp;
+using MacSCP.Core.Sites;
 using MacSCP.Core.Tests;
 using MacSCP.Core.Transfers;
 
@@ -78,6 +80,100 @@ public sealed class KeptTransfersTests(TestServer server) : MainTestBase(server)
         Assert.Contains("starting the same transfer again continues from there.", _dialogs.Said.Last());
         Assert.Single(_dialogs.Errors);
     });
+}
+
+/// <summary>What the user is told about a list that is not kept as it was.</summary>
+public sealed class KeptTransfersLimitTests(TestServer server) : MainTestBase(server), IClassFixture<TestServer>
+{
+    private static string Folder(MainModel m) => Path.Combine(m.Profile.Folder, "transfers");
+
+    /// <summary>A transfer that waits, and nothing can write the list any more.</summary>
+    private static async Task BreakListAsync(MainModel m)
+    {
+        await Ui.UntilAsync(() => Directory.Exists(Folder(m)) && Directory.GetFiles(Folder(m), "*.lock").Length == 1, "the lock");
+        foreach (var f in Directory.GetFiles(Folder(m), "*.lock")) Directory.CreateDirectory(Path.ChangeExtension(f, ".tmp"));
+        m.Transfers.Queue!.Enqueue(new TransferRequest(TransferDirection.Upload, Path.Combine(m.Local.Path, "missing"), m.Remote.Path + "/missing"));
+        await Ui.UntilAsync(() => m.Transfers.Rows.Count == 1 && m.Transfers.Rows[0].Job.State == TransferState.Failed, "the failure");
+    }
+
+    [Fact]
+    public Task Old_ones_and_too_many_are_told_after_the_login() => WithAsync(async (m, _) =>
+    {
+        var site = m.Site!;
+        await BreakListAsync(m);
+        foreach (var d in Directory.GetDirectories(Folder(m), "*.tmp")) Directory.Delete(d);
+        await m.DisconnectAsync();
+        Assert.Empty(_dialogs.Errors);
+        var file = Assert.Single(Directory.GetFiles(Folder(m), "*.json"));
+        var list = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!;
+        list["jobs"]![0]!["since"] = DateTimeOffset.UtcNow.AddDays(-31).ToString("O");
+        list["leftOut"] = 1200;
+        File.WriteAllText(file, list.ToJsonString());
+        Assert.True(await m.ConnectAsync(site, TestServer.Password, false));
+        await Ui.UntilAsync(() => _dialogs.Errors.Count == 1, "the message");
+        Assert.Equal($"Some unfinished transfers are no longer in the list: 1 transfer waited for more than 30 days.\n{1200:N0} transfers did not fit, because the list keeps {50_000:N0} at most.\n\nNo file was deleted. Starting the same transfer again continues from where it stopped.", _dialogs.Errors[0]);
+        Assert.Empty(m.Transfers.Rows);
+    });
+
+    [Fact]
+    public Task A_question_does_not_promise_more_than_the_list_holds() => WithAsync(async (m, _) =>
+    {
+        // The server of this test answers, but nothing starts: all of them are paused before.
+        var jobs = Enumerable.Range(0, KeptTransfers.Limit + 1).Select(i => new TransferRequest(TransferDirection.Upload, Path.Combine(m.Local.Path, "missing" + i), m.Remote.Path + "/missing" + i)).ToList();
+        var ids = m.Transfers.Queue!.Enqueue(jobs);
+        foreach (var id in ids.Reverse()) m.Transfers.Queue.Pause(id);
+        _dialogs.OnConfirm = _ => false;
+        await Ui.UntilAsync(() => m.Transfers.Queue.Snapshot().All(j => j.State is TransferState.Paused or TransferState.Failed), "the pause");
+        Assert.False(m.ConfirmLeaving("Quit"));
+        Assert.Contains($"the first {50_000:N0} are in the list again, paused. Starting the others again continues from there.", _dialogs.Said.Last());
+        foreach (var id in ids) { m.Transfers.Queue.Cancel(id); m.Transfers.Queue.Remove(id); }
+    });
+
+    [Fact]
+    public Task A_last_save_that_fails_is_told_once() => WithAsync(async (m, _) =>
+    {
+        await BreakListAsync(m);
+        await m.DisconnectAsync();
+        Assert.StartsWith("The list of unfinished transfers was not saved: After the next login it can be missing", Assert.Single(_dialogs.Errors));
+        Assert.EndsWith(Folder(m), _dialogs.Errors[0]);
+        await m.DisconnectAsync();
+        Assert.Single(_dialogs.Errors);
+    });
+
+    [Fact]
+    public Task Quitting_waits_until_the_user_has_read_it() => WindowTests.WithAsync(Directory.CreateDirectory(L("quit")).FullName, async (w, _, _) =>
+    {
+        var files = Directory.CreateDirectory(L("quit-files")).FullName;
+        var m = w.Current.Model;
+        m.Profile.Trusted[await KeyAsync()] = true;
+        Assert.True(await m.ConnectAsync(new() { Name = "Test", Host = TestServer.Host, Port = TestServer.Port, Username = TestServer.User, Auth = SiteAuth.Password, LocalDirectory = files, RemoteDirectory = server.Remote }, TestServer.Password, false));
+        await BreakListAsync(m);
+        bool closed = false;
+        w.Closed += (_, _) => closed = true;
+        _ = w.Dispatcher.InvokeAsync(w.Close);
+        System.Windows.Window? box = null;
+        await Ui.UntilAsync(() => (box = System.Windows.Application.Current.Windows.OfType<System.Windows.Window>().FirstOrDefault(x => x != w && x.IsLoaded)) is not null, "the message");
+        Assert.Contains(WindowTests.All<System.Windows.Controls.TextBlock>(box!), t => t.Text == "The list of unfinished transfers was not saved");
+        await Task.Delay(9000);   // Longer than the window waits for its sessions.
+        Assert.False(closed);
+        Assert.True(box!.IsLoaded);
+        box.Close();
+        await Ui.UntilAsync(() => closed, "the window to close");
+    });
+
+    /// <summary>The key of the test server, so that no question about it comes up.</summary>
+    private static async Task<HostKeyInfo> KeyAsync()
+    {
+        HostKeyInfo? key = null;
+        await using var session = new SftpSession(new Site { Name = "Key", Host = TestServer.Host, Port = TestServer.Port, Username = TestServer.User, Auth = SiteAuth.Password }.ToConnection(TestServer.Password, new Keys(k => key = k)) with { KnownHostsPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")) });
+        await session.ConnectAsync();
+        return key!;
+    }
+
+    private sealed class Keys(Action<HostKeyInfo> seen) : IHostKeyPrompter
+    {
+        public Task<HostKeyDecision> DecideAsync(HostKeyInfo info, CancellationToken ct) { seen(info); return Task.FromResult(HostKeyDecision.TrustOnce); }
+    }
 }
 
 /// <summary>The real program is ended by force during a transfer, and started again.</summary>

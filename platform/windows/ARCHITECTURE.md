@@ -274,7 +274,7 @@ The source has 124 C# files and 10 XAML files: 38 and 10 in the app, 36 in Core,
 | `SendAgainTests.cs` | `SendAgainTests` | "Send again" while the queue is ahead of the screen. The test holds back the news of the queue and each login, so the order is always the same |
 | `LeftoverTests.cs`, `FakeDialogs.Leftovers.cs` | `LeftoverTests` | The question about copies of an earlier run |
 | `LeftoverEndToEndTests.cs` | `LeftoverEndToEndTests` | The real program, ended by force and started again |
-| `KeptTransfersTests.cs` | `KeptTransfersTests`, `KeptTransfersEndToEndTests` | Transfers of an earlier run in the list, on the model and in the real program |
+| `KeptTransfersTests.cs` | `KeptTransfersTests`, `KeptTransfersLimitTests`, `KeptTransfersEndToEndTests` | Transfers of an earlier run in the list, on the model and in the real program, and what is said about old ones, too many and a list that was not saved |
 | `PaneTests.cs` | `PaneTests` | One file list without a window |
 | `LoginTests.cs` | `LoginTests` | `LoginModel` |
 | `ShellTests.cs` | `ShellTests` | Recycle Bin, remembered settings, number formats |
@@ -406,6 +406,8 @@ sequenceDiagram
 A paused, cancelled or failed transfer keeps its part file.
 
 **Between runs.** `KeptTransfers` writes the jobs that are waiting, running, paused or failed to one file for each queue, at most once a second and only when `TransferQueue.Revision` changed. Progress does not change it. A lock file, open as long as the queue lives, shows that the list belongs to a running program. After a login, `MainModel.KeepTransfersAsync` takes over the lists without a lock that have the same host, port and user. `TransferQueue.Restore` adds their jobs as paused (`TransferJob.IsLeftOver`), so nothing starts before the user chooses Continue. Answers are not kept: a taken name is asked about again. Uploads of files open in an editor are not kept, because `EditFolder` looks after those.
+
+Each job in the file has a date: when it was last worked on. A login that only looks at it does not change the date. After `KeptTransfers.KeptFor` (30 days) it does not come back, and a file holds `KeptTransfers.Limit` (50,000) jobs at most and the number of those left out. `MainModel.KeepTransfersAsync` tells both after the login. Lists of a server that nobody logs in to any more are not touched. When the last save fails (`KeptTransfers.IsLost`), `MainModel.TellLostLists` says so, on quitting only after everything has ended, because the window closes after 8 seconds at the latest.
 
 ### The states of a transfer
 

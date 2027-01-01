@@ -177,11 +177,112 @@ public sealed class KeptTransfersTests(TestServer server) : QueueTestBase(server
     {
         await LeaveAsync(Me, Job("a"));
         var file = Files().Single();
-        var text = File.ReadAllText(file).Replace("\"version\":1", "\"version\":2,\"new\":true");
+        var text = File.ReadAllText(file).Replace("\"version\":2", "\"version\":3,\"new\":true");
         File.WriteAllText(file, text);
         var (jobs, damaged) = await ComeBackAsync(Me);
         Assert.Empty(jobs); Assert.Empty(damaged);
         Assert.Equal(text, File.ReadAllText(file));
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now = new(2030, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private async Task<(string[] Names, int Expired, int LeftOut)> ComeBackAsync(Clock clock, int limit = KeptTransfers.Limit, Action<TransferQueue>? then = null)
+    {
+        await using var q = Idle();
+        await using var kept = new KeptTransfers(Folder, Me, q, null, clock, limit);
+        Assert.Empty(await kept.Taken);
+        var names = q.Snapshot().Select(j => j.Name).ToArray();
+        then?.Invoke(q);
+        return (names, kept.Expired, kept.LeftOut);
+    }
+
+    [Fact]
+    public async Task What_nobody_has_gone_on_with_for_30_days_does_not_come_back()
+    {
+        var clock = new Clock();
+        TransferJob old = Job("old"), used = Job("used");
+        var folder = new TransferJob(old.Root, new(TransferDirection.Upload, @"C:\none", "/none", true, true)) { SourceFolder = @"C:\none" };
+        await ComeBackAsync(clock, then: q => q.Restore([old with { IsLeftOver = false }, used with { IsLeftOver = false }], [folder]));
+        clock.Now += TimeSpan.FromDays(20);
+        // Being looked at does not make it younger. Going on with it does.
+        Assert.Equal((2, 0), Counts(await ComeBackAsync(clock, then: q => q.Resume(used.Id))));
+        clock.Now += TimeSpan.FromDays(10);
+        Assert.Equal((2, 0), Counts(await ComeBackAsync(clock)));   // Exactly 30 days.
+        clock.Now += TimeSpan.FromMinutes(1);
+        var (names, expired, _) = await ComeBackAsync(clock, then: q => Assert.Empty(q.Unfinished().MovedFolders));
+        Assert.Equal(["used"], names);
+        Assert.Equal(1, expired);
+        Assert.Equal((1, 0), Counts(await ComeBackAsync(clock)));   // Told once.
+        clock.Now += TimeSpan.FromDays(40);
+        Assert.Equal((0, 1), Counts(await ComeBackAsync(clock)));
+        Assert.Empty(Directory.GetFiles(Folder));
+
+        static (int, int) Counts((string[] Names, int Expired, int) r) => (r.Names.Length, r.Expired);
+    }
+
+    [Fact]
+    public async Task A_program_that_runs_for_weeks_writes_the_day_it_ended()
+    {
+        var clock = new Clock();
+        await ComeBackAsync(clock, then: q =>
+        {
+            q.Restore([Job("a") with { IsLeftOver = false }], []);
+            SpinWait.SpinUntil(() => Files().Length == 1, TimeSpan.FromSeconds(60));
+            clock.Now += TimeSpan.FromDays(31);
+        });
+        Assert.Equal(["a"], (await ComeBackAsync(clock)).Names);
+    }
+
+    [Theory, InlineData(1, 1), InlineData(29, 1), InlineData(31, 0)]
+    public async Task A_list_without_dates_is_as_old_as_its_file(int days, int comeBack)
+    {
+        await LeaveAsync(Me, Job("a"));
+        var file = Files().Single();
+        var list = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
+        list["version"] = 1;
+        Assert.True(list.Remove("leftOut") && list["jobs"]![0]!.AsObject().Remove("since"));
+        File.WriteAllText(file, list.ToJsonString());
+        var clock = new Clock();
+        File.SetLastWriteTimeUtc(file, clock.Now.AddDays(-days).UtcDateTime);
+        var (names, expired, _) = await ComeBackAsync(clock);
+        Assert.Equal((comeBack, 1 - comeBack), (names.Length, expired));
+    }
+
+    [Fact]
+    public async Task A_list_holds_so_many_and_says_how_many_it_left_out()
+    {
+        var clock = new Clock();
+        await using (var q = Idle())
+        await using (var kept = new KeptTransfers(Folder, Me, q, r => !r.LocalPath.EndsWith("x"), clock, limit: 3))
+        {
+            await kept.Taken;
+            q.Restore([Job("x"), Job("a"), Job("b"), Job("c")], []);
+            Assert.Equal(0, kept.TooMany);
+            q.Restore([Job("d"), Job("e")], []);
+            Assert.Equal(2, kept.TooMany);
+        }
+        var (names, expired, leftOut) = await ComeBackAsync(clock, limit: 3);
+        Assert.Equal(["a", "b", "c"], names);
+        Assert.Equal((0, 2), (expired, leftOut));
+        Assert.Equal(0, (await ComeBackAsync(clock, limit: 3)).LeftOut);   // Told once.
+        Assert.Equal(50_000, KeptTransfers.Limit);
+    }
+
+    [Theory, InlineData(true), InlineData(false)]
+    public async Task A_last_save_that_fails_is_known(bool something)
+    {
+        await using var q = Idle();
+        var kept = new KeptTransfers(Folder, Me, q);
+        await kept.Taken;
+        Directory.CreateDirectory(Path.ChangeExtension(Assert.Single(Files("*.lock")), ".tmp"));
+        if (something) q.Restore([Job("a")], []);
+        await kept.DisposeAsync();
+        Assert.Equal(something, kept.IsLost);
+        Assert.Empty(Files());
     }
 
     [Fact]

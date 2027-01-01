@@ -17,7 +17,8 @@ server gets a tab of its own. The layout and the keys follow WinSCP Commander. W
   cancelled, and a broken connection is tried again twice.
 - Continue an interrupted transfer. The bytes collect in a file ending in `.macscp-part`, which gets the real name only
   when everything has arrived. Transfers that were not finished when the app ended are in the list again after the next
-  login to the same server and user. They are paused until you continue them.
+  login to the same server and user. They are paused until you continue them. What you have not gone on with for 30 days,
+  and everything after the first 50,000, is left out, and the app says so. The part files stay.
 - Ask when a file exists: replace, keep both, skip or cancel, for one file or for the rest of the transfer.
 - Create, rename and delete, and change the rights of files on the server.
 - Mark every download as coming from the internet, as a browser does, so that Windows checks a program before it runs.

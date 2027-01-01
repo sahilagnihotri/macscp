@@ -16,18 +16,21 @@ public sealed record TransferOwner(string Host, int Port, string Username)
 /// open lock beside it. Windows closes the lock when the app ends in any way, so a file without one belongs to nobody, and the next
 /// login takes it over. Two running copies of the app never write the same file.
 /// The file holds paths, never a secret. It is written at most once a second, and not for progress.
+/// What nobody has gone on with for 30 days does not come back, and a file holds 50,000 transfers at most.
 /// </summary>
 public sealed class KeptTransfers : IAsyncDisposable
 {
-    internal const int FormatVersion = 1;
+    internal const int FormatVersion = 2;   // 1 had no dates and no number of those left out.
+    internal static readonly TimeSpan KeptFor = TimeSpan.FromDays(30);
+    public const int Limit = 50_000;
 
     // Shapes of their own, so that a change in the queue cannot silently change what an old file means. Every value has to be there:
     // a missing folder would read as "not known", and the check that needs it would be left out.
     internal sealed record Stamp(long Size, DateTimeOffset Modified);
     internal sealed record Target(string Name, FileKind Kind, long Size, DateTimeOffset Modified, int Permissions, int? Uid, int? Gid);
     internal sealed record Job(Guid Id, Guid Root, Guid Batch, TransferDirection Direction, string Local, string Remote, bool Directory, bool Move, Stamp? Replaces,
-        string? TargetFolder, string? SourceFolder, string? DestinationName, Target? Replaced, bool Failed, string? Reason, long Total, long Done);
-    internal sealed record Content(int Version, string Host, int Port, string Username, IReadOnlyList<Job> Jobs, IReadOnlyList<Job> MovedFolders);
+        string? TargetFolder, string? SourceFolder, string? DestinationName, Target? Replaced, bool Failed, string? Reason, long Total, long Done, DateTimeOffset? Since = null);
+    internal sealed record Content(int Version, string Host, int Port, string Username, IReadOnlyList<Job> Jobs, IReadOnlyList<Job> MovedFolders, int LeftOut = 0);
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -46,11 +49,16 @@ public sealed class KeptTransfers : IAsyncDisposable
     private readonly FileStream? _lock;
     private readonly TaskCompletionSource<IReadOnlyList<string>> _taken = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Task _work;
+    private readonly TimeProvider _time;
+    private readonly int _limit;
+    private readonly Dictionary<Guid, DateTimeOffset> _since = [];   // Since when a transfer of an earlier run waits. Only used by the work, and after it.
     private long _saved = -1;
+    private DateTimeOffset _savedAt;
 
     /// <param name="keep">Says no for transfers that mean nothing in another run.</param>
-    public KeptTransfers(string folder, TransferOwner owner, TransferQueue queue, Func<TransferRequest, bool>? keep = null)
+    public KeptTransfers(string folder, TransferOwner owner, TransferQueue queue, Func<TransferRequest, bool>? keep = null, TimeProvider? time = null, int limit = Limit)
     {
+        (_time, _limit) = (time ?? TimeProvider.System, limit);
         (_folder, _owner, _queue, _keep) = (folder, owner, queue, keep ?? (_ => true));
         _path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".json");
         try { Directory.CreateDirectory(folder); _lock = Lock(_path); }
@@ -65,13 +73,27 @@ public sealed class KeptTransfers : IAsyncDisposable
     /// <summary>Ends when the transfers of earlier runs are in the queue. Files that could not be read were moved aside, and are named here.</summary>
     public Task<IReadOnlyList<string>> Taken => _taken.Task;
 
+    /// <summary>How many of an earlier run did not come back because they were too old. Known when <see cref="Taken"/> has ended.</summary>
+    public int Expired { get; private set; }
+    /// <summary>How many the list of an earlier run had no room for. Known when <see cref="Taken"/> has ended.</summary>
+    public int LeftOut { get; private set; }
+
+    /// <summary>How many would not come back after an end now, because the list has no room for them.</summary>
+    public int TooMany => Math.Max(0, _queue.Unfinished().Jobs.Count(j => _keep(j.Request)) - _limit);
+
+    /// <summary>The last attempt to write, at the end, failed, so the next login knows nothing of these transfers or something old.</summary>
+    public bool IsLost { get; private set; }
+
     /// <summary>Call after the queue has ended, so that the file says how far it came.</summary>
     public async ValueTask DisposeAsync()
     {
         _stop.Cancel();
         await _work.ConfigureAwait(false);
+        if (_time.GetUtcNow() - _savedAt > TimeSpan.FromDays(1)) _saved = -1;   // The dates in the file are from when it was written.
         // Another copy of the app may be looking at the file just now.
-        for (int i = 0; _lock is not null && !Save() && i < 10; i++) await Task.Delay(100).ConfigureAwait(false);
+        bool saved = _lock is not null && Save();
+        for (int i = 0; _lock is not null && !saved && i < 10; i++) { await Task.Delay(100).ConfigureAwait(false); saved = Save(); }
+        IsLost = !saved && (File.Exists(_path) || _queue.Unfinished().Jobs.Any(j => _keep(j.Request)));
         _lock?.Dispose();
     }
 
@@ -100,16 +122,18 @@ public sealed class KeptTransfers : IAsyncDisposable
         jobs = [.. jobs.Where(j => _keep(j.Request))];
         try
         {
-            if (jobs.Count == 0) File.Delete(_path);
+            if (jobs.Count == 0) { if (File.Exists(_path)) File.Delete(_path); }
             else
             {
+                int over = Math.Max(0, jobs.Count - _limit);
+                if (over > 0) jobs = [.. jobs.Take(_limit)];
                 var roots = jobs.Select(j => j.Root).ToHashSet();
-                var content = new Content(FormatVersion, _owner.Host, _owner.Port, _owner.Username, [.. jobs.Select(Pack)], [.. folders.Where(f => roots.Contains(f.Root)).Select(Pack)]);
+                var content = new Content(FormatVersion, _owner.Host, _owner.Port, _owner.Username, [.. jobs.Select(Pack)], [.. folders.Where(f => roots.Contains(f.Root)).Select(Pack)], over);
                 var fresh = Path.ChangeExtension(_path, ".tmp");
                 using (var file = new FileStream(fresh, FileMode.Create, FileAccess.Write, FileShare.None)) { JsonSerializer.Serialize(file, content, Json); file.Flush(flushToDisk: true); }
                 File.Move(fresh, _path, overwrite: true);
             }
-            _saved = revision;
+            (_saved, _savedAt) = (revision, _time.GetUtcNow());
             return IsWorking = true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return IsWorking = false; }
@@ -140,7 +164,14 @@ public sealed class KeptTransfers : IAsyncDisposable
                     File.Move(path, aside, overwrite: true);
                     damaged.Add(aside);
                 }
-                if (content is null || !_queue.Restore(content.Jobs.Select(Unpack), content.MovedFolders.Select(Unpack))) continue;
+                if (content is null) continue;
+                DateTimeOffset now = _time.GetUtcNow(), written = File.GetLastWriteTimeUtc(path);
+                DateTimeOffset Since(Job j) => (j.Since ?? written) is var since && since < now ? since : now;   // A clock that was wrong must not keep it for ever.
+                var fresh = content.Jobs.Where(j => now - Since(j) <= KeptFor).ToList();
+                var roots = fresh.Select(j => j.Root).ToHashSet();
+                foreach (var j in fresh) _since[j.Id] = Since(j);
+                if (!_queue.Restore(fresh.Select(Unpack), content.MovedFolders.Where(f => roots.Contains(f.Root)).Select(Unpack))) continue;
+                (Expired, LeftOut) = (Expired + content.Jobs.Count - fresh.Count, LeftOut + content.LeftOut);
                 // The own file first. Ended in between, both have them, and the next login takes each only once.
                 if (!Save()) continue;
                 File.Delete(path);
@@ -170,7 +201,7 @@ public sealed class KeptTransfers : IAsyncDisposable
         {
             using (var any = JsonDocument.Parse(bytes))
                 if (any.RootElement is { ValueKind: JsonValueKind.Object } root && root.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int version) && version > FormatVersion) return null;
-            if (JsonSerializer.Deserialize<Content>(bytes, Json) is { Version: FormatVersion } content && content.Jobs.Concat(content.MovedFolders).All(IsPossible)) return content;
+            if (JsonSerializer.Deserialize<Content>(bytes, Json) is { Version: 1 or FormatVersion, LeftOut: >= 0 } content && content.Jobs.Concat(content.MovedFolders).All(IsPossible)) return content;
         }
         catch (JsonException) { }
         damaged = true;
@@ -180,9 +211,10 @@ public sealed class KeptTransfers : IAsyncDisposable
     private static bool IsPossible(Job? j) => j is not null && Path.IsPathFullyQualified(j.Local) && j.Remote is ['/', ..] && j.DestinationName is not ("" or "." or "..") && j.DestinationName?.AsSpan().ContainsAny('/', '\0') != true
         && (j.Direction == TransferDirection.Upload || j.DestinationName is null || WindowsNames.Problem(j.DestinationName) is null);
 
-    private static Job Pack(TransferJob j) => new(j.Id, j.Root, j.Batch, j.Request.Direction, j.Request.LocalPath, j.Request.RemotePath, j.Request.IsDirectory, j.Request.Move,
+    private Job Pack(TransferJob j) => new(j.Id, j.Root, j.Batch, j.Request.Direction, j.Request.LocalPath, j.Request.RemotePath, j.Request.IsDirectory, j.Request.Move,
         j.Request.Replaces is { } s ? new(s.Size, s.Modified) : null, j.Request.TargetFolder, j.SourceFolder, j.DestinationName,
-        j.Replaced is { } r ? new(r.Name, r.Kind, r.Size, r.Modified, r.Permissions, r.Owner?.Uid, r.Owner?.Gid) : null, j.State == TransferState.Failed, j.Reason, j.TotalBytes, j.BytesDone);
+        j.Replaced is { } r ? new(r.Name, r.Kind, r.Size, r.Modified, r.Permissions, r.Owner?.Uid, r.Owner?.Gid) : null, j.State == TransferState.Failed, j.Reason, j.TotalBytes, j.BytesDone,
+        j.IsLeftOver && _since.TryGetValue(j.Id, out var since) ? since : _time.GetUtcNow());
 
     private static TransferJob Unpack(Job j) => new(j.Id, new(j.Direction, j.Local, j.Remote, j.Directory, j.Move, j.Replaces is { } s ? new(s.Size, s.Modified) : null, j.TargetFolder))
     {
