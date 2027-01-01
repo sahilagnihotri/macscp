@@ -9,10 +9,10 @@
 Plan, decisions, owned paths and rules: documentation/plans/2027-01-01-windows-small-items.md.
 | ID | Goal | Owned paths | Status | TODO |
 |----|------|-------------|--------|------|
-| R3.transfers | Links, older part files | see plan | in-progress | W-link-target-all, W-picked-links, W-recheck-test, W-part-orphans-old |
-| R3.server | Delete near the root, names that are not UTF-8, one time codes | see plan | in-progress | W-delete-near-root, W-bad-utf8, W-otp-real, W-otp-info, W-otp-sessions |
-| R3.window | Kept list, left copies, drag and drop | see plan | in-progress | W-kept-limits, W-edit-leftovers-rest, W-drop-first-move, W-drag-limits, W-drag-leave |
-| R3.checks | Defects seen only by a hang, ARM64 (worker checks) | see plan | in-progress | W-falsify-hang, W-arm64 |
+| R3.transfers | Links, older part files | see plan | in-progress: last item, Replace for a local link to a folder. The rest is read and waits for the final runs | W-link-target-all, W-picked-links, W-recheck-test, W-part-orphans-old |
+| R3.server | Delete near the root, names that are not UTF-8, one time codes | see plan | awaiting-verification (code read, final runs to come) | W-delete-near-root, W-bad-utf8, W-otp-real, W-otp-info, W-otp-sessions |
+| R3.window | Kept list, left copies, drag and drop | see plan | awaiting-verification (code read, final runs to come) | W-kept-limits, W-edit-leftovers-rest, W-drop-first-move, W-drag-limits, W-drag-leave |
+| R3.checks | Defects seen only by a hang, ARM64 (worker checks) | see plan | in-progress: ARM64. W-falsify-hang done (d1b0377) | W-falsify-hang, W-arm64 |
 | R3.checks-2 | Large drag, second process (worker checks-2) | tests/MacSCP.App.Tests/DragOutProcessTests.cs | awaiting-verification (5a0a3c4, script read; lines for the shared files in agent-notes/checks-2.md) | W-drag-check |
 
 ## 2027-01-01 Windows version, second round

@@ -1,5 +1,24 @@
 # Fixed
 
+## 2027-01-01 Windows version, third round: smaller items
+Plan: documentation/plans/2027-01-01-windows-small-items.md.
+- W-link-target-all (dbc836e): an answer for the rest about a file does not count for links. The first link asks again. A link with the size and time of an agreed file is no longer replaced without a question.
+- W-picked-links (a0ac539, be32469): a picked link is copied as the file or folder it leads to. It is followed once, and a folder that is swapped afterwards is not read (found by a security review). Moving a link is refused, and links inside a folder stay out. A folder copied onto a link asks first and never writes through it.
+- W-delete-near-root (1038a7b): folders at the top of a server can be deleted when that root is clearly the user's own, and at the top of a built-in disk that Windows does not start from. The question names each one in full, eight at most.
+- W-bad-utf8 (6f1a943): a request for a name that is not UTF-8 could reach another file with a similar name, also a delete. Such names are refused now, before anything is done.
+- W-otp-real (5b85fe7): logins are tested with the real module of Google Authenticator. The app needed no change.
+- W-otp-sessions (a9aacdd): on a server with one session for each login, dragged files and transfers get a login each and no longer stop each other.
+- W-otp-info (a1deb1f): what a server says without asking, such as the address of a login page, is shown while connecting, and the user gets two minutes.
+- W-kept-limits (377c211): unfinished transfers are kept for 30 days, 50,000 at most, and the user is told what was left out and when the last save failed.
+- W-edit-leftovers-rest (bfe3d9b): a copy of an earlier run that changed can be sent after the login to the same server and user, with the usual question when the file there changed.
+- W-drop-first-move (41b3337): files go to the folder under the pointer, also when no mouse movement came before the drop.
+- W-drag-limits (404ebaa): a drag to Explorer that brings nothing is told in a message, and too long paths are counted.
+- W-drag-leave (a5a4c76, 017b731): a copy counts from the drop on, and ends at once when the other program has crashed.
+- W-motw-drag (017b731): only the first of several dragged files got the mark of the web, and none when a folder was among them. Now every file gets it. Found by a test with a second process (5a0a3c4), which also copied a file over 4 GB whole.
+- W-part-orphans-old (cc041b7): part files with a name of an older version are named in the list of transfers and never deleted.
+- W-recheck-test (a8927f5): the check of a folder that was swapped while it was read has a test.
+- W-falsify-hang (d1b0377): eleven defects were noticed only because the tests hung or crashed. A named test notices each of them now.
+
 ## 2026-12-31 Windows version, second round
 - W-remote-move and W-missing: move to another folder on the same side (Shift+F6), new empty file (Shift+F7), select, deselect and invert by name, the size of folders and the rights of everything inside them in the properties, bookmarks for each server (Ctrl+B). Rights never follow a link, and a folder that its owner can no longer open comes after what is in it.
 - Rights for everything inside a folder, found by a security review of f16dde8 (b897c72, 94b7c6b, a8bf640, 06418e3, dbf37fe): files no longer get the special bits of the folder (octal 7000), folders inside keep their own, only the owner can write to a folder while its contents change and the final rights come last, and the app also asks when a chosen folder itself is open to others, and a folder of someone else is left alone with everything in it.
