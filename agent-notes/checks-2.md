@@ -13,3 +13,21 @@
 
 ### Small
 - `MainModel.IsCopyingOut` is false for a moment after the drop, until the other program asks for the list. Closing the window in that moment asks nothing.
+
+### Left to add: lines in shared files
+The claim on the shared files was never free for me between 04:54 and 05:48. Both defects were run from a copy and noticed.
+- `scripts/falsify.py`, before `'drag from the server not known to the other pane'`:
+```
+('drag: another program gets no mark','App/Shell/VirtualFiles.cs','Copy = 1, Internet = 3','Copy = 1, Internet = 0','*DragOutProcessTests'),
+('drag: another program gets an empty folder','App/Shell/VirtualFiles.cs','_dropped ? files.ListAsync().GetAwaiter().GetResult() : files.Top','files.Top','*DragOutProcessTests'),
+```
+- `README.md`, after the line of `check-editors.ps1`:
+```
+scripts/check-large-drag.ps1 # drags a file of 4.3 GB from the window to another program and compares all of it (minutes)
+```
+- `ARCHITECTURE.md`, in the three tables after `DragOutTests.cs`, `scripts/check-editors.ps1` and `check-editors.ps1`:
+```
+| `DragOutProcessTests.cs` | `DragOutProcessTests` | Dragging from the real window to another program, which the test starts itself. The file over 4 GB is only built by `scripts/check-large-drag.ps1` |
+| `scripts/check-large-drag.ps1` | Drags a whole file over 4 GB to another program. Not a part of the standard tests |
+| `check-large-drag.ps1` | The test server, 6 GB free in the temporary folder | Build in `artifacts/check-large-drag`. Takes two to four minutes. `-Configuration Release`. Exit code 1 or more when the check failed |
+```
