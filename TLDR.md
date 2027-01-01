@@ -11,7 +11,8 @@ MacSCP is an SFTP client with two panes, like WinSCP: your PC on the left, a ser
 ## Use it on Windows
 
 1. Run `platform/windows/artifacts/installer/MacSCP-<version>-setup.exe`. No administrator rights needed. Windows may warn about an
-   unknown publisher, because the certificate is self-signed.
+   unknown publisher, because the certificate is self-signed. For a PC with an ARM processor there is
+   `MacSCP-<version>-setup-arm64.exe`, which was never run on one.
 2. Enter server, user and password or key. Compare the fingerprint the first time.
 3. F5 copies, F6 moves, F4 edits in your editor, F8 deletes, Ctrl+S synchronises, Ctrl+N opens another server.
 
@@ -26,7 +27,7 @@ Needs .NET SDK 11, PowerShell 7, Git and Docker, and Inno Setup 7 and the Window
 | `dotnet run --project src/MacSCP.App -- --profile C:\Temp\macscp` | Runs the app with settings of its own |
 | `scripts/test.ps1` | Builds and tests everything. `-Release` for the optimised build |
 | `python scripts/falsify.py` | Puts defects in, one at a time, and checks that a test notices |
-| `scripts/installer.ps1` | Builds the signed installer |
+| `scripts/installer.ps1` | Builds the two signed installers, x64 and ARM64 |
 | `scripts/test-installer.ps1` | Installs, tests, upgrades and removes it |
 
 ## Where to look

@@ -4,8 +4,8 @@ Last Updated: 2027-01-01. Live version: none (pre-alpha).
 
 Paths in older entries are from before the folder split: read `Sources/`, `Tests/`, `Vendor/` and `scripts/` as `platform/osx/...`, and `scripts/test/` as `shared/test-server/`.
 
-## 2027-01-01 Windows version, third round (in progress)
-Plan: documentation/plans/2027-01-01-windows-small-items.md. Who does what: tasks.md.
+## 2027-01-01 Windows version, third round
+The smaller items that can be done on a Windows PC are done, see Fixed.md. Plan: documentation/plans/done/2027-01-01-windows-small-items.md. What is left needs a Mac, other hardware, the user's own hands, a change in a library, or is rare: all in the list below.
 
 ## 2026-12-31 Windows version
 Design: docs/superpowers/specs/2026-12-31-windows-version-design.md. Plan: documentation/plans/done/2026-12-31-windows-version.md (done).
@@ -42,7 +42,8 @@ Design: docs/superpowers/specs/2026-12-31-windows-version-design.md. Plan: docum
 - [ ] W-delete-top-sync DEFER(W-delete-top-sync): synchronising never deletes a folder at the top of a drive or server, because its question does not name the full path. The file list can.
 - [ ] W-ssh-ignore DEFER(W-ssh-ignore): Tmds.Ssh 0.91.0 cannot connect to a server that sends an SSH ignore message before it accepts the login service, such as asyncssh 2.14.2. The user sees "The packet contains an unexpected value". Seen with a small asyncssh server. To be fixed in the library.
 - [ ] W-motw-disks DEFER(W-motw-disks): the mark of the web was not tried on a real FAT disk or network drive. There it is left out without a message.
-- [ ] W-arm64 DEFER(W-arm64): only x64 is built. It should run emulated on ARM PCs, which is not tested.
+- [ ] W-arm64-run DEFER(W-arm64-run): the setup for ARM64 was built and checked on an x64 PC, but never run on a PC with an ARM processor. Neither was the x64 version on such a PC. There: `scripts/test-installer.ps1 -Setup artifacts/installer/MacSCP-<version>-setup-arm64.exe`.
+- [ ] W-cov-rest DEFER(W-cov-rest): of 433 changed lines of the third round 4 never run in the tests: a folder link on this PC that cannot be read (SftpSession.Transfer.cs:227), a picked link that still leads to a link, and one whose folder cannot be looked up (PickedLink.cs:45, 53), and a folder that cannot be read while older part files are looked for (TransferRunner.cs:175). All four only refuse or leave something out.
 - [ ] W-installer-seen DEFER(W-installer-seen): every page of the wizard was looked at on Windows 11. Not seen: the SmartScreen warning on a downloaded copy (Windows would ask Microsoft about the file), Windows 10, "Ignore the error and continue" in the setup, and a real sign-out during a transfer.
 - [ ] W-inno-licence DEFER(W-inno-licence): Inno Setup asks for a paid licence when it is used commercially (https://jrsoftware.org/isorder.php). Decide before MacSCP is used or sold commercially.
 

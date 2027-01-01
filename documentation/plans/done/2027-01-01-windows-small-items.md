@@ -1,5 +1,7 @@
 # Windows, third round: the smaller open items
 
+> **Status:** DONE
+
 Goal: close the small Windows items in TODO.md that can be done on the Windows PC. Each item is one commit with its tests. Paths are below platform/windows.
 
 ## Decisions

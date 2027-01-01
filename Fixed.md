@@ -1,7 +1,7 @@
 # Fixed
 
 ## 2027-01-01 Windows version, third round: smaller items
-Plan: documentation/plans/2027-01-01-windows-small-items.md.
+Plan: documentation/plans/done/2027-01-01-windows-small-items.md.
 - W-link-target-all (dbc836e): an answer for the rest about a file does not count for links. The first link asks again. A link with the size and time of an agreed file is no longer replaced without a question. "Replace" also works for a link to a folder on this PC: only the link goes, what it leads to stays (9556a06).
 - W-picked-links (a0ac539, be32469): a picked link is copied as the file or folder it leads to. It is followed once, and a folder that is swapped afterwards is not read (found by a security review). Moving a link is refused, and links inside a folder stay out. A folder copied onto a link asks first and never writes through it.
 - W-delete-near-root (1038a7b): folders at the top of a server can be deleted when that root is clearly the user's own, and at the top of a built-in disk that Windows does not start from. The question names each one in full, eight at most.
@@ -18,6 +18,10 @@ Plan: documentation/plans/2027-01-01-windows-small-items.md.
 - W-part-orphans-old (cc041b7): part files with a name of an older version are named in the list of transfers and never deleted.
 - W-recheck-test (a8927f5): the check of a folder that was swapped while it was read has a test.
 - W-falsify-hang (d1b0377): eleven defects were noticed only because the tests hung or crashed. A named test notices each of them now.
+- W-arm64 (df25916): a second setup for PCs with an ARM processor. Built and checked on an x64 PC, never run on an ARM one.
+- W-drag-check (5a0a3c4, 276c3b4): dragging to another program is tested with a second process, and `scripts/check-large-drag.ps1` copies a file over 4 GB and compares all of it.
+- Found in the last runs, all in tests and scripts, not in the app: a test searched the folder that all tests share and met a circle of links, and `falsify.py` kept files that were gone from the sources (d4f6732). `test.ps1` did not start from Git Bash (83889b7). `test-own.py` broke on characters the console does not have (22717ec). A drag test did not wait for the question of the shell, and test programs that ran side by side disturbed each other's drag (5f8b845).
+- The notes of the workers of this round are in git at 8a34f2d (agent-notes/).
 
 ## 2026-12-31 Windows version, second round
 - W-remote-move and W-missing: move to another folder on the same side (Shift+F6), new empty file (Shift+F7), select, deselect and invert by name, the size of folders and the rights of everything inside them in the properties, bookmarks for each server (Ctrl+B). Rights never follow a link, and a folder that its owner can no longer open comes after what is in it.
